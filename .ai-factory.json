@@ -1,0 +1,335 @@
+{
+  "version": "2.23.0",
+  "agents": [
+    {
+      "id": "opencode",
+      "skillsDir": ".opencode/skills",
+      "installedSkills": [
+        "aif",
+        "aif-architecture",
+        "aif-archive",
+        "aif-best-practices",
+        "aif-build-automation",
+        "aif-ci",
+        "aif-commit",
+        "aif-distillation",
+        "aif-dockerize",
+        "aif-docs",
+        "aif-evolve",
+        "aif-explore",
+        "aif-fix",
+        "aif-grounded",
+        "aif-implement",
+        "aif-improve",
+        "aif-loop",
+        "aif-plan",
+        "aif-plan-overview",
+        "aif-qa",
+        "aif-qa-check",
+        "aif-quality-setup",
+        "aif-reference",
+        "aif-review",
+        "aif-roadmap",
+        "aif-roadmap-next",
+        "aif-rules",
+        "aif-rules-check",
+        "aif-security-checklist",
+        "aif-skill-generator",
+        "aif-skills-audit",
+        "aif-transfer",
+        "aif-verify",
+        "aif-warmup"
+      ],
+      "mcp": {
+        "github": true,
+        "filesystem": true,
+        "postgres": false,
+        "chromeDevtools": false,
+        "playwright": false
+      },
+      "managedSkills": {
+        "aif": {
+          "sourceHash": "529dbb7ed4991363111f054a46208ca0a1dc2e8a8d8d12a9a6d53c4dc3a49440",
+          "installedHash": "6d3966437f98426c46da9ce06bdf7ccae38f07b12f6bd1c77b8c75e632bf06c5",
+          "renderContextHash": "73883bac4084aba2f9f165eff80c5f69b4f22e92715c13a37d23fc4e44c105f3",
+          "rawInstalledHash": "f1979fa0ab6524233ee0a77d9d1f3d4071b065768297a8f6dfea320f869602ef"
+        },
+        "aif-architecture": {
+          "sourceHash": "985c486f563f3dd1f897bc2bc8703e875c51993a85c52d4c464648ae7c024a5b",
+          "installedHash": "b25025d30d07087a127572c6ba4fe1372b1b93393843acb10ed049345d03b787",
+          "renderContextHash": "73883bac4084aba2f9f165eff80c5f69b4f22e92715c13a37d23fc4e44c105f3",
+          "rawInstalledHash": "985c486f563f3dd1f897bc2bc8703e875c51993a85c52d4c464648ae7c024a5b"
+        },
+        "aif-archive": {
+          "sourceHash": "6668b145ab5b0ea001324255c4084a6c0e76eaa5fd9c732b4980365ef2fceec2",
+          "installedHash": "3514b81d3946dc13ef410ce98b8683994cee206152bb1405fb299b599bc44401",
+          "renderContextHash": "73883bac4084aba2f9f165eff80c5f69b4f22e92715c13a37d23fc4e44c105f3",
+          "rawInstalledHash": "6668b145ab5b0ea001324255c4084a6c0e76eaa5fd9c732b4980365ef2fceec2"
+        },
+        "aif-best-practices": {
+          "sourceHash": "b305ffc1663882c0596e43efa28d11962ce4b4d6c1c222bc57ac4c532cce5066",
+          "installedHash": "37ff3f683b05bf602af3ef044a1cad802d8663e8e76555159d6abdba25330415",
+          "renderContextHash": "73883bac4084aba2f9f165eff80c5f69b4f22e92715c13a37d23fc4e44c105f3",
+          "rawInstalledHash": "b305ffc1663882c0596e43efa28d11962ce4b4d6c1c222bc57ac4c532cce5066"
+        },
+        "aif-build-automation": {
+          "sourceHash": "03a18c21d8b5d715751fefc4ad4b4536342eca44757d07aab84f07831e359463",
+          "installedHash": "d9cb3eccf887cb235e0ae85b56fc457a2e0cc1ccebad77088dd73a1d45accdfd",
+          "renderContextHash": "73883bac4084aba2f9f165eff80c5f69b4f22e92715c13a37d23fc4e44c105f3",
+          "rawInstalledHash": "03a18c21d8b5d715751fefc4ad4b4536342eca44757d07aab84f07831e359463"
+        },
+        "aif-ci": {
+          "sourceHash": "f46fe37f57b1bec80c1c8bb22de4b16e0813ecbb51a049ba24c641813a875f5c",
+          "installedHash": "1aa5cf224e01420cc58fd8611a43011afa949c7e392f2ee9e1590013f0cd203f",
+          "renderContextHash": "73883bac4084aba2f9f165eff80c5f69b4f22e92715c13a37d23fc4e44c105f3",
+          "rawInstalledHash": "f46fe37f57b1bec80c1c8bb22de4b16e0813ecbb51a049ba24c641813a875f5c"
+        },
+        "aif-commit": {
+          "sourceHash": "0c62de2ff5261d64b0c8047cf4e4e950748be6efb69b5668cd260e7da39b895a",
+          "installedHash": "aea77e8952e2d882e48579a35fba271f9aef7309cb3d19099909d432b56945c1",
+          "renderContextHash": "73883bac4084aba2f9f165eff80c5f69b4f22e92715c13a37d23fc4e44c105f3",
+          "rawInstalledHash": "0c62de2ff5261d64b0c8047cf4e4e950748be6efb69b5668cd260e7da39b895a"
+        },
+        "aif-distillation": {
+          "sourceHash": "6db7316ef21872a74527afd446a5c8b4c8e52840fed66bdda985d1ff8e738978",
+          "installedHash": "d349da54977791ce80eadcdca48e2b95c26280fdee5499ecdf05c417cbee96bf",
+          "renderContextHash": "73883bac4084aba2f9f165eff80c5f69b4f22e92715c13a37d23fc4e44c105f3",
+          "rawInstalledHash": "368ae67b4a99ffa97881537f0e4bc6c8c0f226bc2b5cc46bc735daeaef220d41"
+        },
+        "aif-dockerize": {
+          "sourceHash": "b7d7777c2a7985f4bb4ae70cb08d67a20c32f3bfcebb83f3960600953c265981",
+          "installedHash": "391bdab81ff1fcd365e72254117d2f9dfbcf8bf2b9ec97248745e1c5ee471340",
+          "renderContextHash": "73883bac4084aba2f9f165eff80c5f69b4f22e92715c13a37d23fc4e44c105f3",
+          "rawInstalledHash": "b7d7777c2a7985f4bb4ae70cb08d67a20c32f3bfcebb83f3960600953c265981"
+        },
+        "aif-docs": {
+          "sourceHash": "9e1136a8693859566a69dab3e0e436b94c47bab5cd3464ac0b5df87e5dde0813",
+          "installedHash": "490aff601ae29fdf30edc7cd08da03233296a84850e02b7b20e91c31a1cff121",
+          "renderContextHash": "73883bac4084aba2f9f165eff80c5f69b4f22e92715c13a37d23fc4e44c105f3",
+          "rawInstalledHash": "9e1136a8693859566a69dab3e0e436b94c47bab5cd3464ac0b5df87e5dde0813"
+        },
+        "aif-evolve": {
+          "sourceHash": "1e77258684b7496d9c798fc25d206b9dcb935ba44434ef80cd5d37c9f7e41fc8",
+          "installedHash": "2eb594e123059d0529521f30475f1d092cf9426092816c002d226223c17dc421",
+          "renderContextHash": "73883bac4084aba2f9f165eff80c5f69b4f22e92715c13a37d23fc4e44c105f3",
+          "rawInstalledHash": "69f4f764ab7561ca1b0305cf5cc35c8a4aa4f597c64da190b1bbc17296274e7b"
+        },
+        "aif-explore": {
+          "sourceHash": "43a2e98251b7badd74a199ef44904a5524957d619e8bad338ada776b179ab239",
+          "installedHash": "c3d1dc12fd3bf6e9bf446d2fa87352bd1cade49ce324c697412327671b8252d9",
+          "renderContextHash": "73883bac4084aba2f9f165eff80c5f69b4f22e92715c13a37d23fc4e44c105f3",
+          "rawInstalledHash": "43a2e98251b7badd74a199ef44904a5524957d619e8bad338ada776b179ab239"
+        },
+        "aif-fix": {
+          "sourceHash": "1fbda9f8ef1987901d75ef8c37e8b332a9491837fc991e224d639485caa8f8d2",
+          "installedHash": "b6868a4aea1c7fcc4ac90fba927eed493f34847dd3bf6c82d5efea6a95bfe27f",
+          "renderContextHash": "73883bac4084aba2f9f165eff80c5f69b4f22e92715c13a37d23fc4e44c105f3",
+          "rawInstalledHash": "1fbda9f8ef1987901d75ef8c37e8b332a9491837fc991e224d639485caa8f8d2"
+        },
+        "aif-grounded": {
+          "sourceHash": "a51064a017b405e60ad3e3b0e4d1b0d8b45c110364de80a8b8035cfc6863a831",
+          "installedHash": "1334784db108840a229e5caa279d2c69cdb6b04e417133fc3cc2f7a997819a6c",
+          "renderContextHash": "73883bac4084aba2f9f165eff80c5f69b4f22e92715c13a37d23fc4e44c105f3",
+          "rawInstalledHash": "a51064a017b405e60ad3e3b0e4d1b0d8b45c110364de80a8b8035cfc6863a831"
+        },
+        "aif-implement": {
+          "sourceHash": "d4ba3bca3a1262583e578bf605efa69acd72770c010624c0df47d55fc9fdccac",
+          "installedHash": "ffcf0e024481ef16c13179817d87ea63e4c01a4231eead3286b486c166d7b23d",
+          "renderContextHash": "73883bac4084aba2f9f165eff80c5f69b4f22e92715c13a37d23fc4e44c105f3",
+          "rawInstalledHash": "d4ba3bca3a1262583e578bf605efa69acd72770c010624c0df47d55fc9fdccac"
+        },
+        "aif-improve": {
+          "sourceHash": "5d1e50e28716116e608efe7344b6f938f141b2b14b28789adfd49a045682308f",
+          "installedHash": "9100495607cdd6e38ae4e80b6d6b09760b93a0c9218fe827b2d14e591a2dcb19",
+          "renderContextHash": "73883bac4084aba2f9f165eff80c5f69b4f22e92715c13a37d23fc4e44c105f3",
+          "rawInstalledHash": "5d1e50e28716116e608efe7344b6f938f141b2b14b28789adfd49a045682308f"
+        },
+        "aif-loop": {
+          "sourceHash": "8c696322b7acdd0a8f8885eeee64935422a745435c84624777403a7d44c6ac7b",
+          "installedHash": "cb19581c19ca66b781609494c8270b2f470796ab059badbafa191cf1d582ece7",
+          "renderContextHash": "73883bac4084aba2f9f165eff80c5f69b4f22e92715c13a37d23fc4e44c105f3",
+          "rawInstalledHash": "8c696322b7acdd0a8f8885eeee64935422a745435c84624777403a7d44c6ac7b"
+        },
+        "aif-plan": {
+          "sourceHash": "3a3a27860aba20918c30bc2769ddc392b102958245fd63c23b40849914a9b7b7",
+          "installedHash": "eedb46fbdedf584957364beadb0dcb420f3f4940033b924e68bc860ee2808dad",
+          "renderContextHash": "73883bac4084aba2f9f165eff80c5f69b4f22e92715c13a37d23fc4e44c105f3",
+          "rawInstalledHash": "3a3a27860aba20918c30bc2769ddc392b102958245fd63c23b40849914a9b7b7"
+        },
+        "aif-plan-overview": {
+          "sourceHash": "99429d3c10347a270a8bd4475263734a909899affbdcee2676e70c57d625e946",
+          "installedHash": "8844f785887a8ad678779e0f728af10d237afeadaf4a0878c8bbc07146a5a9c8",
+          "renderContextHash": "73883bac4084aba2f9f165eff80c5f69b4f22e92715c13a37d23fc4e44c105f3",
+          "rawInstalledHash": "99429d3c10347a270a8bd4475263734a909899affbdcee2676e70c57d625e946"
+        },
+        "aif-qa": {
+          "sourceHash": "4b69d80c81f5ada89f6bdadf0987bd2493a88b8fef96be5dde794d9a8b5b471a",
+          "installedHash": "e8e377cfdba6d826220cd36bf5cec533d2d0c241a429bf0c3bf277ae177d1de8",
+          "renderContextHash": "73883bac4084aba2f9f165eff80c5f69b4f22e92715c13a37d23fc4e44c105f3",
+          "rawInstalledHash": "4b69d80c81f5ada89f6bdadf0987bd2493a88b8fef96be5dde794d9a8b5b471a"
+        },
+        "aif-qa-check": {
+          "sourceHash": "a57d25491b23b33dacd1d77ba87dda1c9701704365b9c7c30f717042c9cd618a",
+          "installedHash": "d05a227e586b22152f2c5ab4f6268c06470ce5dea77779f2e28bd5e5823a48f2",
+          "renderContextHash": "73883bac4084aba2f9f165eff80c5f69b4f22e92715c13a37d23fc4e44c105f3",
+          "rawInstalledHash": "a57d25491b23b33dacd1d77ba87dda1c9701704365b9c7c30f717042c9cd618a"
+        },
+        "aif-quality-setup": {
+          "sourceHash": "9f60b1f23dae16c05862e56c71f494c085945f8df9eb256206989d833243d714",
+          "installedHash": "6c85a3f293fdee545e3ac8dc393c89b76c629b55c3efb1b03f09d78e948bc9e1",
+          "renderContextHash": "73883bac4084aba2f9f165eff80c5f69b4f22e92715c13a37d23fc4e44c105f3",
+          "rawInstalledHash": "9f60b1f23dae16c05862e56c71f494c085945f8df9eb256206989d833243d714"
+        },
+        "aif-reference": {
+          "sourceHash": "d5b25500bb60db73436e087090c3a9e81dc63de553b1f637b126888b6d2fc5c5",
+          "installedHash": "5f0cc959e99d16cdf5ceaac03d3e25e04c72302e8195951eb0fb2fb9e8cecc64",
+          "renderContextHash": "73883bac4084aba2f9f165eff80c5f69b4f22e92715c13a37d23fc4e44c105f3",
+          "rawInstalledHash": "d5b25500bb60db73436e087090c3a9e81dc63de553b1f637b126888b6d2fc5c5"
+        },
+        "aif-review": {
+          "sourceHash": "d83c2fbce0f35e495bbd5d788a203803d6591670e2ce4fdbd18bc5f7fe779e1a",
+          "installedHash": "fcb7d0e2078ff71c48186d8d853de8f25b556cab5a81a88165fd0063dd3a1fc3",
+          "renderContextHash": "73883bac4084aba2f9f165eff80c5f69b4f22e92715c13a37d23fc4e44c105f3",
+          "rawInstalledHash": "d83c2fbce0f35e495bbd5d788a203803d6591670e2ce4fdbd18bc5f7fe779e1a"
+        },
+        "aif-roadmap": {
+          "sourceHash": "a701efdaf9a5df5f12cf0e4319458506eaa614e72213d2aad1690d50272e6b98",
+          "installedHash": "72b5e441af3de06ed19c06c8e4e2c513881b0fb42b858efc12d189b41274c9e9",
+          "renderContextHash": "73883bac4084aba2f9f165eff80c5f69b4f22e92715c13a37d23fc4e44c105f3",
+          "rawInstalledHash": "a701efdaf9a5df5f12cf0e4319458506eaa614e72213d2aad1690d50272e6b98"
+        },
+        "aif-roadmap-next": {
+          "sourceHash": "26f33916e3db51ddd53c082e5680170eac558ae41acb1249b07184e22813b9c4",
+          "installedHash": "5492b196adef8f8ef3714d92772f5e052f841bd29b9f1963863d20fc25f97a20",
+          "renderContextHash": "73883bac4084aba2f9f165eff80c5f69b4f22e92715c13a37d23fc4e44c105f3",
+          "rawInstalledHash": "26f33916e3db51ddd53c082e5680170eac558ae41acb1249b07184e22813b9c4"
+        },
+        "aif-rules": {
+          "sourceHash": "5da4851bbd2f972fc0e8429af65d500ea56f27cf305b6493630f386e857bbf67",
+          "installedHash": "a3d56082a3267fa4fb7da656f8113e01ef4149c4ca212bcd2b64e7850b850e05",
+          "renderContextHash": "73883bac4084aba2f9f165eff80c5f69b4f22e92715c13a37d23fc4e44c105f3",
+          "rawInstalledHash": "5da4851bbd2f972fc0e8429af65d500ea56f27cf305b6493630f386e857bbf67"
+        },
+        "aif-rules-check": {
+          "sourceHash": "f13a9caa0dcf82acb02f9dfb9c4e94ac7b1891da151e25748105328fd7b497b1",
+          "installedHash": "dde7a700bd769b99670b2d299ec81f5beb3adf1cfa0557be1d601bb3f3589a4a",
+          "renderContextHash": "73883bac4084aba2f9f165eff80c5f69b4f22e92715c13a37d23fc4e44c105f3",
+          "rawInstalledHash": "f13a9caa0dcf82acb02f9dfb9c4e94ac7b1891da151e25748105328fd7b497b1"
+        },
+        "aif-security-checklist": {
+          "sourceHash": "f2b6b16870eb2f4f5ba375cca09a965c053d6ae23e66d3399e59162cfb88de81",
+          "installedHash": "756b7c3f8debdbdd01e5634120cb557fd2b23f27f70abf8f674fbfa9fba64044",
+          "renderContextHash": "73883bac4084aba2f9f165eff80c5f69b4f22e92715c13a37d23fc4e44c105f3",
+          "rawInstalledHash": "9afaff0c39f3c9a44331f35f4408b69f24af61c74469f905cb8b36e9b8128786"
+        },
+        "aif-skill-generator": {
+          "sourceHash": "2c4954e319b453c3548580ec0a4b1768b495cc2cae4a1b05a4c56cf7af8a40cd",
+          "installedHash": "5096fcf318efdc50996e5369836a45dc4c7baca2a1540ca4f66f0b85cb5e2bcb",
+          "renderContextHash": "73883bac4084aba2f9f165eff80c5f69b4f22e92715c13a37d23fc4e44c105f3",
+          "rawInstalledHash": "d47da9491994f70696ad9f5727a2dd5d446f3935b7db8fae81aaed0af3e6bb2a"
+        },
+        "aif-skills-audit": {
+          "sourceHash": "3d999495ec09871c664c540a1fdb3740ddaf3b360b5fe7a27e6e64658284f0db",
+          "installedHash": "015bf622a9585a73a2566144de3c8771fc9bba6fb103f6474220803d43b46c4c",
+          "renderContextHash": "73883bac4084aba2f9f165eff80c5f69b4f22e92715c13a37d23fc4e44c105f3",
+          "rawInstalledHash": "6ea2aee0ae382855be73af66b1e0339f63da848d1368a7521e6cfac368d45c62"
+        },
+        "aif-transfer": {
+          "sourceHash": "76637c0976f9f360621ef790fe72e6f7f66df3e07ad337d948a63cb76b10b533",
+          "installedHash": "c97922d050d5dff34ef6c45dd6c25f81988c6daba86feabe4c8afab38689bfbf",
+          "renderContextHash": "73883bac4084aba2f9f165eff80c5f69b4f22e92715c13a37d23fc4e44c105f3",
+          "rawInstalledHash": "d76a182e1ab64f064e57b5468f769666d8ed7781bcfe07104b60b0bd3fc1307c"
+        },
+        "aif-verify": {
+          "sourceHash": "913e4f24e5e8c0a82bc3374e253744df89ee32afe77a727feeaf96c6f7bc7706",
+          "installedHash": "2993e820c9b09f8074cca92b33b0ec1f29d129d2be2ea28c6bccee05840d709b",
+          "renderContextHash": "73883bac4084aba2f9f165eff80c5f69b4f22e92715c13a37d23fc4e44c105f3",
+          "rawInstalledHash": "913e4f24e5e8c0a82bc3374e253744df89ee32afe77a727feeaf96c6f7bc7706"
+        },
+        "aif-warmup": {
+          "sourceHash": "a227c76e83c3be4c98ac00e2613243bf7fb4ac6da5139019ea766bb7cd2608aa",
+          "installedHash": "432bd1df3fca051a1fd1d05caffc8b5dce789f3a9fc798319a60f6c2a1207741",
+          "renderContextHash": "73883bac4084aba2f9f165eff80c5f69b4f22e92715c13a37d23fc4e44c105f3",
+          "rawInstalledHash": "a227c76e83c3be4c98ac00e2613243bf7fb4ac6da5139019ea766bb7cd2608aa"
+        }
+      },
+      "agentFileSources": {}
+    }
+  ],
+  "extensions": [],
+  "useSymlinks": true,
+  "skillSymlinks": {
+    "links": {
+      ".opencode/skills/aif": ".agents/skills/aif",
+      ".opencode/skills/aif-architecture": ".agents/skills/aif-architecture",
+      ".opencode/skills/aif-archive": ".agents/skills/aif-archive",
+      ".opencode/skills/aif-best-practices": ".agents/skills/aif-best-practices",
+      ".opencode/skills/aif-build-automation": ".agents/skills/aif-build-automation",
+      ".opencode/skills/aif-ci": ".agents/skills/aif-ci",
+      ".opencode/skills/aif-commit": ".agents/skills/aif-commit",
+      ".opencode/skills/aif-distillation": ".agents/skills/aif-distillation",
+      ".opencode/skills/aif-dockerize": ".agents/skills/aif-dockerize",
+      ".opencode/skills/aif-docs": ".agents/skills/aif-docs",
+      ".opencode/skills/aif-evolve": ".agents/skills/aif-evolve",
+      ".opencode/skills/aif-explore": ".agents/skills/aif-explore",
+      ".opencode/skills/aif-fix": ".agents/skills/aif-fix",
+      ".opencode/skills/aif-grounded": ".agents/skills/aif-grounded",
+      ".opencode/skills/aif-implement": ".agents/skills/aif-implement",
+      ".opencode/skills/aif-improve": ".agents/skills/aif-improve",
+      ".opencode/skills/aif-loop": ".agents/skills/aif-loop",
+      ".opencode/skills/aif-plan": ".agents/skills/aif-plan",
+      ".opencode/skills/aif-plan-overview": ".agents/skills/aif-plan-overview",
+      ".opencode/skills/aif-qa": ".agents/skills/aif-qa",
+      ".opencode/skills/aif-qa-check": ".agents/skills/aif-qa-check",
+      ".opencode/skills/aif-quality-setup": ".agents/skills/aif-quality-setup",
+      ".opencode/skills/aif-reference": ".agents/skills/aif-reference",
+      ".opencode/skills/aif-review": ".agents/skills/aif-review",
+      ".opencode/skills/aif-roadmap": ".agents/skills/aif-roadmap",
+      ".opencode/skills/aif-roadmap-next": ".agents/skills/aif-roadmap-next",
+      ".opencode/skills/aif-rules": ".agents/skills/aif-rules",
+      ".opencode/skills/aif-rules-check": ".agents/skills/aif-rules-check",
+      ".opencode/skills/aif-security-checklist": ".agents/skills/aif-security-checklist",
+      ".opencode/skills/aif-skill-generator": ".agents/skills/aif-skill-generator",
+      ".opencode/skills/aif-skills-audit": ".agents/skills/aif-skills-audit",
+      ".opencode/skills/aif-transfer": ".agents/skills/aif-transfer",
+      ".opencode/skills/aif-verify": ".agents/skills/aif-verify",
+      ".opencode/skills/aif-warmup": ".agents/skills/aif-warmup"
+    },
+    "shared": {
+      ".agents/skills/aif": "f16b47400219a312fe424760e7a4f7a9a4d7add6658e70fc141ac126ec83ee45",
+      ".agents/skills/aif-architecture": "83c5f5cbbd8ad8f7fa3a680cd06c0a068069de8188702565f94159adbf08864c",
+      ".agents/skills/aif-archive": "dcee96064a2274a850a999a224bc53e27ec399e454134261051044c856ac7b5b",
+      ".agents/skills/aif-best-practices": "903531ed5d15d57128d433f7c940e7a18132ca70c4c59f048aebc7e20b3a8f66",
+      ".agents/skills/aif-build-automation": "9f714587cef4855328c1f33d117dc6b75206248b298271d189feeb6e091139a4",
+      ".agents/skills/aif-ci": "2046759c90775a1b26ebc9a87f3cf96f3db70f6558e87850623a1e98db041ec2",
+      ".agents/skills/aif-commit": "9dbe931bfc3fe0059b81245cd3adb7eb86d593dfd6f9ef977c4770c18f08784d",
+      ".agents/skills/aif-distillation": "0cf7c4c748ab0888f75d8a2075ad8c4ef7632b4dd158e61df6eee0669359eb82",
+      ".agents/skills/aif-dockerize": "ef9ebdae5481f59875a151abc74ee8c6db8dbde79a16214bb3b1583af6c996aa",
+      ".agents/skills/aif-docs": "0b90a7f05a309dafdad8abf9d9be8ae55b11a8b12348deab9c5d8db5d2ee2bc5",
+      ".agents/skills/aif-evolve": "8ea997435f84d871c3da4652052d2b9e6b38aa3f837342c873458a16bc0bc096",
+      ".agents/skills/aif-explore": "9bbb9baef1d4e1c36c6f713928f935e27a7836b34e20784faaae4ad2e2599adb",
+      ".agents/skills/aif-fix": "3d25fff6cb04e41054a9556fc17a5c9da6ac98184dad54c8f8f93d5bd1a5e596",
+      ".agents/skills/aif-grounded": "7ae4903184d3ecd62267c034c4480b96f3c0de7b08d500125d79e54af2a11159",
+      ".agents/skills/aif-implement": "9201bff09b5c42e783f2386d0233d596418582e72789615c7f87a8d6bfe419f7",
+      ".agents/skills/aif-improve": "8bd9a2c2e96702b399e2a0dbd8e3d87404968d77c85c783432dd5d8793e1ded7",
+      ".agents/skills/aif-loop": "77d190189158e41e74482411c5626346809ed94ba29f4c6f13132227f3622812",
+      ".agents/skills/aif-plan": "34b8ca0bc1df3c2561925090848aa5bfa5549c6eb52b4e4f2c2766821c5905c7",
+      ".agents/skills/aif-plan-overview": "d0791775e458755c3bb4f09d9589601777e51da893b5c1d2db414b4b5e2cabd6",
+      ".agents/skills/aif-qa": "5db35d2f3fd9af8f15ef5d47a87ebbc3eda416cc4badd2f3174df82208b7ebab",
+      ".agents/skills/aif-qa-check": "d67be66e3dfa2d79ea9031814f5022bb9bab1abb44a0906a6ca7d13aa5af2b77",
+      ".agents/skills/aif-quality-setup": "b51c32301e2323e51605363755e3da6db77681049db41827ce307673f868a02e",
+      ".agents/skills/aif-reference": "cfa1860f12dce2d1fa8d4bb6343c6ace45fef70a86a671a7be12894e56997871",
+      ".agents/skills/aif-review": "a523d2cced09f0cb4b2064399c14cf1447c11fb718b45724e28e56be99fd5a85",
+      ".agents/skills/aif-roadmap": "4f75a0a97d6439b37697ae202ad9b48adf59e66e88569bf4d7051aae4fc60505",
+      ".agents/skills/aif-roadmap-next": "dfc669a87f5efc6dc35553bf6e2c9ab06598c4763bc9cdb16dc7ded8c5b384c0",
+      ".agents/skills/aif-rules": "da6fc9c2d96fd087ffede72cddf2802faab57d165ce3d6e48296070c1e457231",
+      ".agents/skills/aif-rules-check": "b1543345f091da80cd269e0e4ffa9072f814e670cae8988fd10a24df26a4cd39",
+      ".agents/skills/aif-security-checklist": "661fa94fac96662f25e08a52b97074cb7e88435c6a440f12e00204813af98731",
+      ".agents/skills/aif-skill-generator": "61d3c1fcbb2b60fd397320f620e2d83459d07867a4fd854f1eadfb3537749b50",
+      ".agents/skills/aif-skills-audit": "746772f741370888ca76d163354fd5cf48251998d7c1954ec29f99bf74c91476",
+      ".agents/skills/aif-transfer": "832632c1975fe07969ad3fe524f955b21c681d46a7096f4a526b943cdd161110",
+      ".agents/skills/aif-verify": "ffdcbcda0607258aa27aa97e7831198d3f6cf9f68222e806b11132fcbbfab795",
+      ".agents/skills/aif-warmup": "7d5ca1c7994eba01f86d901a269a2e48772a78ac229f1c409ec5ce5d9e35b961"
+    }
+  }
+}
