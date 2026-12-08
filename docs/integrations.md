@@ -1,0 +1,154 @@
+# Интеграции povly-stream — справочник по API и пакетам
+
+> Справочник для самостоятельной реализации. Версии пакетов — ориентиры на 2026-12; перед использованием сверяйтесь с crates.io и официальными доками. Нигде не вставляйте реальные токены в код/доки — только плейсхолдеры (`${TWITCH_TOKEN}` и т.п.) и файлы с правами 0600.
+
+## 1. Сводка
+
+| Платформа | Протокол чата | Авторизация для чтения | Официальность | Основной крейт |
+|-----------|--------------|--------------------------|---------------|----------------|
+| Twitch | IRC over WSS | Не нужна (аноним) / OAuth | ✅ официально | `twitch-irc` 6.2 |
+| YouTube | HTTP polling (innertube) | Не нужна (неофиц.) или OAuth (офиц.) | ⚠️ два пути | `reqwest` |
+| Kick | WebSocket (Pusher) | Не нужна | ❌ неофиц. API | `tokio-tungstenite` |
+| VK Play Live | WebSocket | Не нужна | ❌ неофиц. API | `tokio-tungstenite` |
+| Смайлы BTTV / 7TV | REST + CDN | Не нужна | полуофиц. | `reqwest` |
+| Досье зрителя (Twitch) | REST Helix + EventSub WS | OAuth user token | ✅ официально | `reqwest` / `twitch_api` |
+
+Общий каркас: `tokio` (rt-multi-thread, macros, sync), `futures`, `serde` + `serde_json`, `async-trait`, `thiserror`, `anyhow`, `tracing` + `tracing-subscriber` (env-filter) — уже в `Cargo.toml`. UI — `gpui-kit` 0.13 (пример окна: см. README крейта, `gpui_kit::application().run(...)` → `gpui_kit::init(cx)` → `open_window`).
+
+Параллелизм сборки уже ограничен через `.cargo/config.toml` (`[build] jobs = 12`).
+
+## 2. Twitch
+
+### 2.1 Чат — IRC (крейт `twitch-irc`)
+
+- WSS: `wss://irc-ws.chat.twitch.tv:443`. Крейт `twitch-irc` делает это сам.
+- Анонимный вход: `ANONYMOUS_LOGIN` (ник `justinfan<random>`) — чтение без токена.
+- Отправка сообщений и полный функционал — логин через OAuth: `RefreshingLoginCredentials` (refresh-токен в файле 0600; **токен никогда не логировать**).
+- Запрос capabilities: `caps` (tags) — крейт включает сам; из tags берутся бейджи (`badges`), цвет (`color`), display-name.
+- Типы сообщений крейта: `ServerMessage::Privmsg` (обычное), `::Notice`, `::RoomState` и др. — маппить в доменные `ChatEvent`.
+- Rate limit отправки: ~20 сообщений/30 c (для обычного пользователя), у модераторов выше — крейт учитывает.
+
+### 2.2 Helix REST (`api.twitch.tv/helix`)
+
+Заголовки: `Client-Id: ${TWITCH_CLIENT_ID}`, `Authorization: Bearer ${TWITCH_TOKEN}`.
+
+| Что | Endpoint | Scope |
+|-----|----------|-------|
+| Профиль/ID пользователя | `GET /helix/users?login=<name>` | не нужен (app-токен) |
+| Эмодзи Twitch глобальные | `GET /helix/chat/emotes/global` | не нужен |
+| Эмодзи канала | `GET /helix/chat/emotes?broadcaster_id=` | не нужен |
+| Бейджи | `GET /helix/chat/badges/global` и `?broadcaster_id=` | не нужен |
+| Список банов канала | `GET /helix/moderation/banned?broadcaster_id=&user_id=` (до 100 user_id за раз) | `moderator:read:banned_users` |
+
+- App access token (client credentials) — для «публичных» данных; user access token — для модерации.
+- Rate limit: ~800 очков/мин на токен; веса запросов считать по докам Helix.
+- OAuth flow для десктопа: **Authorization Code + PKCE** с redirect на `http://localhost:<порт>`. Device code flow Twitch отменил — не использовать.
+- Готовые крейты вместо ручного HTTP: `twitch_api` (Helix-клиент), `twitch_oauth2` (флоу+refresh), `twitch_types` (типы ID). Либо `reqwest` руками — меньше зависимостей.
+
+### 2.3 EventSub WebSocket (статусы suspicious / ban evasion)
+
+- WSS: `wss://eventsub-websockets.twitch.tv/ws` → в welcome-сообщении приходит `session_id`.
+- Подписка: `POST /helix/eventsub/subscriptions` (`transport.websocket.session_id`), типы `channel.suspicious_user.update` и `channel.suspicious_user.message`, scope `moderator:read:suspicious_users`.
+- Даёт: monitored/restricted, `banned_in_shared_channel` (ban evasion) — то есть официальную замену «общих банов» на ваших каналах.
+
+## 3. YouTube
+
+### 3.1 Без токена (рекомендуемый путь для чтения) — innertube
+
+Работает для любого публичного стрима, без OAuth, без квот. Ограниченно = неофициально: YouTube может менять контракт в любой момент.
+
+1. `GET https://www.youtube.com/watch?v=<videoId>` (плюс `/live` по хэндлу: `https://www.youtube.com/@<handle>/live` редиректит на активный стрим). UA как у браузера; для EU может понадобиться cookie `CONSENT=YES+`; cookie `PREF=tz=...`.
+2. Из HTML вытащить `ytInitialData = {...};` (JSON) и `ytcfg.set({...})` → `INNERTUBE_API_KEY`, `INNERTUBE_CONTEXT` (clientName/clientVersion).
+3. Начальный continuation: `ytInitialData.contents.twoColumnWatchNextResults.conversationBar.liveChatRenderer.continuations[0].reloadContinuationData.continuation`.
+4. Polling: `POST https://www.youtube.com/youtubei/v1/live_chat/get_live_chat?prettyPrint=false`, тело = `{context: INNERTUBE_CONTEXT, continuation}`. В ответе: `continuationContents.liveChatContinuation.actions[]` → `addChatItemAction.item.liveChatTextMessageRenderer` (автор, `message.runs[]` — текст/эмодзи), новый `continuation` и `timeoutMs` — **спать ровно timeoutMs** (обычно ~5-10 c), не быстрее.
+5. Конец стрима: пустой `continuations`. Невалидный токен → перечитать watch-страницу.
+
+Референсы-реализации: Go — `abhinavxd/youtube-live-chat-downloader`, `pedrosatin/ttv-tui` (internal/youtube); JS — `LinaTsukusu/youtube-chat` (и его живой форк `youtube-chat-next`). В Rust крейта-обёртки нет — писать на `reqwest` + `serde_json` (JSON из HTML доставать аккуратным сканом `{...}`/serde, не жадным regex).
+
+Суперчат/стикеры: `liveChatPaidMessageRenderer`, `liveChatPaidStickerRenderer`, `liveChatMembershipItemRenderer` — на первом этапе можно маппить в системное сообщение.
+
+### 3.2 Официальный путь (только если нужен полный функционал)
+
+- Data API v3: `GET /youtube/v3/liveChatMessages?liveChatId=&part=snippet` — **требует OAuth** (scopes `youtube.readonly` / `youtube.force-ssl`), расходует квоту проекта (лимит по умолчанию 10 000 ед./день; polling каждые 5 c квоту сжигает быстро). `pollingIntervalMillis` из ответа соблюдать.
+- OAuth2: Authorization Code (installed app), refresh-токен в файле 0600.
+- Вывод: для чтения чужих чатов официальный API не подходит — только innertube (п. 3.1).
+
+## 4. Kick
+
+Всё неофициально: API прикрыт Cloudflare — нужен реалистичный браузерный `User-Agent`; иногда помечают запросы как бот-трафик. Контракт менять не обещали, но и не гарантируют.
+
+1. Канал: `GET https://kick.com/api/v2/channels/<slug>` → `chatroom.id`, `livestream` (онлайн?), `user` (аватар и пр.).
+2. Чат — WebSocket Pusher: `wss://ws-us2.pusher.com/app/32cbd69e4b950bf97679?protocol=7&client=js&version=8.4.0-rc2&flash=false` (ключ публичный, зашит в их веб-клиенте).
+3. После `pusher:connection_established` отправить `pusher:subscribe` c `auth: ""`, `channel: "chatrooms.<chatroom-id>.v2"`.
+4. События: `App\\Events\\ChatMessageEvent` (текст, author — username/identity.color/badges), `App\\Events\\DeleteMessageEvent`, `App\\Events\\SubscriptionEvent`. Данные приходят строкой JSON внутри поля `data`.
+
+Крейт: `tokio-tungstenite` (rustls). Ребут/реконнект с экспоненциальным backoff. Альтернатива на будущее: у Kick заявлялся официальный публичный API — проверить на kick.com/dev на момент реализации.
+
+## 5. VK Play Live (VK Видео Live) — экспериментально
+
+Полностью неофициально, контракт нестабильный. Известная схема (проверить актуальность на момент реализации — сервис переехал под VK Видео):
+
+1. `GET https://live.vkplay.ru/<channel>/` — в HTML/JSON-конфиге страницы искать `config`/`cdnData` → адрес чат-сервера (`ws://...`/`wss://...`) и `chatToken`.
+2. Подключиться к WebSocket чата (протокол JSON-сообщений: types `hello`/`message`/`subscribe`), подписаться на канал чата `channel_id`.
+3. Сообщения: type `message` с полем `data` (текст, автор, смайлы платформы).
+
+Референсы: JS-библиотеки `vkplay-live` / `@vbots/vkplay-live` (посмотреть их протокол). Вся логика — за feature-флагом, сломаться может в любой момент.
+
+## 6. Кастомные смайлы
+
+Все провайдеры бесплатные, без авторизации, отдача — JSON; картинки — CDN.
+
+### BetterTTV (BTTV)
+
+- Глобальные: `GET https://api.betterttv.net/3/cached/emotes/global`
+- Канал (по Twitch user id): `GET https://api.betterttv.net/3/cached/users/twitch/<userId>` → `channelEmotes[]` + `sharedEmotes[]`
+- Картинка: `https://cdn.betterttv.net/emote/<emoteId>/<1|2|3>x.<png|gif|webp>`
+- Активные коды: поле `code`; анимированные — `animated: true`.
+
+### 7TV
+
+- Канал (по Twitch user id): `GET https://7tv.io/v3/users/twitch/<userId>` → `emote_set.emotes[]` (имя в `name`, id в `id`)
+- Глобальный набор: `GET https://7tv.io/v3/emote-sets/global`
+- Картинка: `https://cdn.7tv.app/emote/<emoteId>/<1x|2x|3x|4x>.webp`
+- Живые обновления (опционально): EventAPI `wss://events.7tv.app/v1/channel-events/<channelId>` (subscribe/unsubscribe, события `emote_create/update/delete`).
+
+### FrankerFaceZ (опционально, «для полноты»)
+
+- Глобальные: `GET https://api.frankerfacez.com/v1/set/global`; канал: `GET https://api.frankerfacez.com/v1/room/id/<userId>`
+- Картинка: `https://cdn.frankerfacez.com/emote/<emoteId>/<1|2|4>`
+
+### Рендер
+
+- Токенизация: текст сообщения → сегменты `Text`/`Emote` по словарю кодов (HashMap) с приоритетом «длиннейший код» и учётом границ (кириллица/эмодзи).
+- Кеш картинок на диске (`dirs::cache_dir()`) + в памяти; TTL и инвалидация при событиях провайдера.
+- Декод: крейт `image` (webp — feature `image-webp`, gif — анимация разбирать кадрами). В gpui-kit — `img()`/`ImageSource` из декодированных кадров; анимации — таймер смены кадров.
+
+## 7. Досье зрителя (Twitch)
+
+- **eblo.id (Chatterino+) использовать нельзя** — их ToS прямо запрещает доступ к их сервисам сторонними клиентами.
+- Официально: Helix `moderation/banned` (п. 2.2) по каналам, где ваш аккаунт модератор, + EventSub suspicious users (п. 2.3: monitored / restricted / ban evasion / «забанен в N общих каналах»).
+- Публичные проверяльщики (twitchinsights.net/checkuser и т.п.) — без API и гарантий; только как ручной fallback.
+- Карточка: `helix/users` (профиль, дата создания) + статусы банов + история сообщений текущей сессии (локально).
+
+## 8. Пакеты (Cargo) — сводка
+
+| Крейт | Зачем | Статус |
+|-------|-------|--------|
+| `gpui-kit` 0.13 | UI (окно, рендер, `img()`) | ✅ в Cargo.toml |
+| `twitch-irc` 6.2 | IRC-чат Twitch (аноним/логин) | ✅ в Cargo.toml |
+| `tokio`, `futures` | async-руntime, потоки событий | ✅ |
+| `reqwest` (json, rustls-tls) | Helix, BTTV/7TV, YouTube innertube | ✅ |
+| `serde`, `serde_json` | все JSON-контракты | ✅ |
+| `async-trait`, `thiserror`, `anyhow` | порт `ChatTransport`, ошибки | ✅ |
+| `tracing` + `tracing-subscriber` (env-filter) | verbose-логи через `RUST_LOG` | ✅ |
+| `tokio-tungstenite` (rustls) | Kick (Pusher), VK Play, 7TV EventAPI, Twitch EventSub | ⬜ добавить |
+| `image` (+webp) | декод картинок смайлов | ⬜ добавить |
+| `dirs` | пути кеша/конфига | ⬜ добавить |
+| `twitch_api` + `twitch_oauth2` | опционально: готовый Helix/OAuth | ⬜ по желанию |
+| `keyring` | опционально: токены в системном хранилище | ⬜ по желанию |
+
+## 9. Безопасность токенов
+
+- Хранение: файл конфига с правами 0600 (или `keyring`); в git не коммитить никогда.
+- Логи: печатать только маски (`<redacted>`); заголовки Authorization не логировать.
+- В коде — только переменные окружения/плейсхолдеры: `${TWITCH_CLIENT_ID}`, `${TWITCH_TOKEN}`, `${YT_*}` и т.п.
