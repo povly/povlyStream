@@ -1,4 +1,4 @@
-use gpui_kit::{component::init, *};
+use gpui_kit::{component::init, component::TitleBar, *};
 
 use crate::ui::main::BaseRender;
 
@@ -11,7 +11,7 @@ fn main() {
 		.run(|cx| {
 			init(cx);
 
-			open_window(WindowOptions::default(), cx, |_, cx| {
+			open_window(TitleBar::window_options(), cx, |_, cx| {
 				cx.new(|_| BaseRender)
 			}).detach_and_log_err(cx);
 		});
