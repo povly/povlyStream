@@ -1,0 +1,267 @@
+//! Доменные модели ядра чата: платформа, автор, сообщение, события.
+//!
+//! Rich-модели по ARCHITECTURE.md: инварианты (валидация) живут внутри
+//! моделей, а не в сервисах или вьюхах. Модуль не знает о платформенных
+//! SDK — адаптеры (`twitch/`, `youtube/`, `kick/`, `vk/`) маппят свои
+//! данные в эти типы. Поля `ChatMessage` приватные — доступ через
+//! геттеры, чтобы состояние нельзя было испортить снаружи.
+
+use thiserror::Error;
+
+/// Максимальная длина сообщения — по самому строгому лимиту платформ
+/// (Twitch: 500 символов). YouTube/Kick/VK укладываются в него.
+pub const MAX_MESSAGE_LEN: usize = 500;
+
+/// Ошибки валидации доменной модели сообщения.
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum MessageError {
+	#[error("пустой текст сообщения")]
+	Empty,
+	#[error("слишком длинное сообщение: {0} символов (лимит {MAX_MESSAGE_LEN})")]
+	TooLong(usize),
+	#[error("неизвестная платформа: {0}")]
+	UnknownPlatform(String),
+}
+
+/// Платформа мультичата. Доменный ключ: UI-enum (`ui/platforms.rs`)
+/// остаётся ключом отображения и маппится в этот 1:1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Platform {
+	Twitch,
+	YouTube,
+	Kick,
+	VkLive,
+}
+
+impl Platform {
+	/// Отображаемое имя платформы (логи, системные сообщения).
+	pub fn label(self) -> &'static str {
+		match self {
+			Self::Twitch => "Twitch",
+			Self::YouTube => "YouTube",
+			Self::Kick => "Kick",
+			Self::VkLive => "VkLive",
+		}
+	}
+
+	/// Разбор платформы из текстового идентификатора (конфиг, CLI, адаптеры).
+	pub fn from_label(label: &str) -> Result<Self, MessageError> {
+		let normalized = label.trim().to_ascii_lowercase();
+		match normalized.as_str() {
+			"twitch" => Ok(Self::Twitch),
+			"youtube" | "yt" => Ok(Self::YouTube),
+			"kick" => Ok(Self::Kick),
+			"vklive" | "vk" | "vkplay" | "vk video" => Ok(Self::VkLive),
+			other => Err(MessageError::UnknownPlatform(other.to_owned())),
+		}
+	}
+}
+
+/// Бейджи автора (модератор, стример и т.п.). Конкретные наборы
+/// платформ маппятся сюда адаптерами; незнакомые — `Other`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Badge {
+	Broadcaster,
+	Moderator,
+	Subscriber,
+	Vip,
+	Other(String),
+}
+
+/// Автор сообщения.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Author {
+	/// Идентификатор на платформе (у каждой свои форматы).
+	pub id: String,
+	/// Логин (ник в нижнем регистре, если платформа его различает).
+	pub login: String,
+	/// Отображаемое имя (может отличаться регистром/юникодом от логина).
+	pub display: String,
+	pub badges: Vec<Badge>,
+	/// Цвет ника платформы (hex-строка вида "#FF0000"), если есть.
+	pub color: Option<String>,
+}
+
+impl Author {
+	/// Имя для отображения в чате: display, иначе login.
+	pub fn display_name(&self) -> &str {
+		if self.display.is_empty() { &self.login } else { &self.display }
+	}
+
+	/// Бизнес-правило на модели: автор — модератор канала.
+	pub fn is_moderator(&self) -> bool {
+		self.badges.contains(&Badge::Moderator)
+	}
+}
+
+/// Сообщение чата. Создаётся только через [`ChatMessage::new`] —
+/// конструктор валидирует инварианты (ARCHITECTURE.md, Rich-модели).
+#[derive(Debug, Clone)]
+pub struct ChatMessage {
+	platform: Platform,
+	channel: String,
+	author: Author,
+	text: String,
+}
+
+impl ChatMessage {
+	/// Создание с валидацией: текст не пустой и не длиннее лимита.
+	///
+	/// Отбраковка логируется с причиной [`MessageError`] (требования
+	/// логирования задачи); создание — DEBUG с платформой и длиной.
+	pub fn new(
+		platform: Platform,
+		channel: impl Into<String>,
+		author: Author,
+		text: impl Into<String>,
+	) -> Result<Self, MessageError> {
+		let trimmed = text.into().trim().to_owned();
+
+		if trimmed.is_empty() {
+			tracing::warn!("[chat.models] сообщение отбраковано: пустой текст");
+			return Err(MessageError::Empty);
+		}
+
+		let len = trimmed.chars().count();
+		if len > MAX_MESSAGE_LEN {
+			tracing::warn!("[chat.models] сообщение отбраковано: {len} символов > {MAX_MESSAGE_LEN}");
+			return Err(MessageError::TooLong(len));
+		}
+
+		let message = Self {
+			platform,
+			channel: channel.into(),
+			author,
+			text: trimmed,
+		};
+
+		tracing::debug!(
+			platform = platform.label(),
+			channel = %message.channel,
+			len,
+			"[chat.models] сообщение создано"
+		);
+
+		Ok(message)
+	}
+
+	pub fn platform(&self) -> Platform {
+		self.platform
+	}
+
+	pub fn channel(&self) -> &str {
+		&self.channel
+	}
+
+	pub fn author(&self) -> &Author {
+		&self.author
+	}
+
+	pub fn text(&self) -> &str {
+		&self.text
+	}
+}
+
+/// Событие чата: нормализованный поток из всех платформ для хаба и UI.
+#[derive(Debug, Clone)]
+pub enum ChatEvent {
+	Message(ChatMessage),
+	/// Системное сообщение платформы (суперчат, подписка, notice и т.п.).
+	System {
+		platform: Platform,
+		channel: String,
+		text: String,
+	},
+	Connected {
+		platform: Platform,
+		channel: String,
+	},
+	Disconnected {
+		platform: Platform,
+		channel: String,
+	},
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn author() -> Author {
+		Author {
+			id: "123".to_owned(),
+			login: "viewer".to_owned(),
+			display: "Viewer".to_owned(),
+			badges: vec![Badge::Moderator],
+			color: Some("#FF0000".to_owned()),
+		}
+	}
+
+	#[test]
+	fn valid_message_passes_invariants() {
+		let message =
+			ChatMessage::new(Platform::Twitch, "povly", author(), "  привет мир  ").unwrap();
+
+		assert_eq!(message.platform(), Platform::Twitch);
+		assert_eq!(message.channel(), "povly");
+		assert_eq!(message.text(), "привет мир");
+		assert_eq!(message.author().display_name(), "Viewer");
+		assert!(message.author().is_moderator());
+	}
+
+	#[test]
+	fn empty_text_is_rejected() {
+		let err = ChatMessage::new(Platform::Kick, "kickchannel", author(), "").unwrap_err();
+		assert_eq!(err, MessageError::Empty);
+
+		let err = ChatMessage::new(Platform::Kick, "kickchannel", author(), "   ").unwrap_err();
+		assert_eq!(err, MessageError::Empty);
+	}
+
+	#[test]
+	fn message_length_boundary() {
+		let ok = ChatMessage::new(Platform::Twitch, "povly", author(), "а".repeat(MAX_MESSAGE_LEN));
+		assert!(ok.is_ok(), "ровно {MAX_MESSAGE_LEN} символов — валидно");
+
+		let err = ChatMessage::new(
+			Platform::Twitch,
+			"povly",
+			author(),
+			"а".repeat(MAX_MESSAGE_LEN + 1),
+		)
+		.unwrap_err();
+		assert_eq!(err, MessageError::TooLong(MAX_MESSAGE_LEN + 1));
+	}
+
+	#[test]
+	fn unicode_counts_chars_not_bytes() {
+		// 500 кириллических символов = 1000 байт в UTF-8: лимит должен
+		// считаться по символам, иначе валидные кириллические сообщения
+		// отбраковывались бы ошибочно.
+		let ok = ChatMessage::new(Platform::VkLive, "vkchannel", author(), "ж".repeat(500));
+		assert!(ok.is_ok(), "500 кириллических символов (1000 байт) — валидно");
+
+		let err =
+			ChatMessage::new(Platform::VkLive, "vkchannel", author(), "ж".repeat(501)).unwrap_err();
+		assert_eq!(err, MessageError::TooLong(501));
+	}
+
+	#[test]
+	fn platform_from_label_is_case_and_trim_tolerant() {
+		assert_eq!(Platform::from_label("twitch").unwrap(), Platform::Twitch);
+		assert_eq!(Platform::from_label("  YouTube ").unwrap(), Platform::YouTube);
+		assert_eq!(Platform::from_label("yt").unwrap(), Platform::YouTube);
+		assert_eq!(Platform::from_label("Kick").unwrap(), Platform::Kick);
+		assert_eq!(Platform::from_label("vk").unwrap(), Platform::VkLive);
+		assert_eq!(Platform::from_label("VKPlay").unwrap(), Platform::VkLive);
+
+		let err = Platform::from_label("discord").unwrap_err();
+		assert_eq!(err, MessageError::UnknownPlatform("discord".to_owned()));
+	}
+
+	#[test]
+	fn author_display_falls_back_to_login() {
+		let mut no_display = author();
+		no_display.display.clear();
+		assert_eq!(no_display.display_name(), "viewer");
+	}
+}

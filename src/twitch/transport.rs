@@ -1,0 +1,363 @@
+//! `TwitchIrcTransport` — адаптер порта `ChatTransport` на крейте `twitch-irc`.
+//!
+//! Один транспорт = одно подключение к одному каналу (контракт порта).
+//! MVP — чтение без токена: `ClientConfig::default()` крейта подключается
+//! анонимно (ник `justinfan…`). Автопереподключение и rejoin делает сам
+//! крейт (connection pool), поэтому ручной backoff здесь не нужен.
+//!
+//! Будущая фаза авторизации (см. Requirements Reconciliation плана):
+//! `ClientConfig::new_simple(RefreshingLoginCredentials::new(...))` —
+//! refresh-токен в файле 0600, токены никогда не логируются. Тогда `send`
+//! включается через `client.say(...)` вместо `TransportError::Unsupported`.
+
+use async_trait::async_trait;
+use twitch_irc::message::{RGBColor, ServerMessage, TwitchUserBasics};
+use twitch_irc::{ClientConfig, SecureTCPTransport, TwitchIRCClient};
+
+use crate::chat::models::{Author, Badge, ChatEvent, ChatMessage, Platform};
+use crate::chat::transport::{ChatTransport, TransportError};
+
+type Client = TwitchIRCClient<SecureTCPTransport, StaticLoginCredentials>;
+type Incoming = tokio::sync::mpsc::UnboundedReceiver<ServerMessage>;
+
+use twitch_irc::login::StaticLoginCredentials;
+
+/// Нормализация имени канала: trim, без ведущего `#`, нижний регистр
+/// (IRC-логины Twitch всегда в нижнем регистре).
+fn normalize_channel(channel: &str) -> String {
+	channel.trim().trim_start_matches('#').to_lowercase()
+}
+
+/// Бейджи Twitch → доменные `Badge`; незнакомые — `Other(name)`.
+fn map_badges(badges: Vec<twitch_irc::message::Badge>) -> Vec<Badge> {
+	badges
+		.into_iter()
+		.map(|b| match b.name.as_str() {
+			"broadcaster" => Badge::Broadcaster,
+			"moderator" => Badge::Moderator,
+			"subscriber" => Badge::Subscriber,
+			"vip" => Badge::Vip,
+			other => Badge::Other(other.to_owned()),
+		})
+		.collect()
+}
+
+/// Цвет ника Twitch (RGB) → hex-строка вида "#FF0000" для доменной модели.
+fn color_to_hex(color: RGBColor) -> String {
+	format!("#{:02X}{:02X}{:02X}", color.r, color.g, color.b)
+}
+
+/// `TwitchUserBasics` + бейджи + цвет → доменный `Author`.
+fn author_from_twitch(
+	user: &TwitchUserBasics,
+	badges: Vec<twitch_irc::message::Badge>,
+	color: Option<RGBColor>,
+) -> Author {
+	Author {
+		id: user.id.clone(),
+		login: user.login.clone(),
+		display: user.name.clone(),
+		badges: map_badges(badges),
+		color: color.map(color_to_hex),
+	}
+}
+
+/// Маппинг `ServerMessage` → доменное событие. `None` — сообщение
+/// не содержательное для MVP (RoomState/Ping/…) или отбраковано моделью.
+fn server_message_to_event(msg: ServerMessage) -> Option<ChatEvent> {
+	match msg {
+		ServerMessage::Privmsg(m) => {
+			let author = author_from_twitch(&m.sender, m.badges, m.name_color);
+			match ChatMessage::new(Platform::Twitch, m.channel_login, author, m.message_text) {
+				Ok(message) => Some(ChatEvent::Message(message)),
+				Err(err) => {
+					tracing::warn!("[twitch.transport] сообщение отбраковано моделью: {err}");
+					None
+				}
+			}
+		}
+		// Notice — системные сообщения платформы (лимиты, ошибки команд).
+		ServerMessage::Notice(n) => Some(ChatEvent::System {
+			platform: Platform::Twitch,
+			channel: n.channel_login.unwrap_or_default(),
+			text: n.message_text,
+		}),
+		// UserNotice — событие пользователя (подписка, рейд и т.п.).
+		ServerMessage::UserNotice(n) => Some(ChatEvent::System {
+			platform: Platform::Twitch,
+			channel: n.channel_login,
+			text: n.system_message,
+		}),
+		ServerMessage::RoomState(_) => {
+			tracing::debug!("[twitch.transport] RoomState (настройки канала) — пропущено");
+			None
+		}
+		ServerMessage::Join(_) | ServerMessage::Part(_) => None,
+		ServerMessage::Ping(_) | ServerMessage::Pong(_) | ServerMessage::Reconnect(_) => None,
+		ServerMessage::UserState(_) | ServerMessage::GlobalUserState(_) => None,
+		// Служебные ответы IRC при подключении (CAP/001-004/MOTD/NAMES) —
+		// известный шум: тихо пропускаем; остальное неизвестное — WARN.
+		ref generic @ ServerMessage::Generic(_) => {
+			let command = generic.source().command.to_string();
+			match command.as_str() {
+				"CAP" | "001" | "002" | "003" | "004" | "353" | "366" | "372" | "375" | "376" => {
+					tracing::debug!("[twitch.transport] служебное IRC-сообщение {command} — пропущено");
+					None
+				}
+				_ => {
+					tracing::warn!(command, "[twitch.transport] непримапленный тип сообщения");
+					None
+				}
+			}
+		}
+		other => {
+			tracing::warn!(kind = ?other, "[twitch.transport] непримапленный тип сообщения");
+			None
+		}
+	}
+}
+
+/// Адаптер чата Twitch на крейте `twitch-irc`.
+#[derive(Debug)]
+pub struct TwitchIrcTransport {
+	channel: Option<String>,
+	client: Option<Client>,
+	incoming: Option<Incoming>,
+}
+
+impl TwitchIrcTransport {
+	/// Новый неподключённый транспорт.
+	pub fn new() -> Self {
+		tracing::debug!("[twitch.transport] транспорт создан (режим: анонимный)");
+		Self {
+			channel: None,
+			client: None,
+			incoming: None,
+		}
+	}
+}
+
+impl Default for TwitchIrcTransport {
+	fn default() -> Self {
+		Self::new()
+	}
+}
+
+#[async_trait]
+impl ChatTransport for TwitchIrcTransport {
+	async fn connect(&mut self, channel: &str) -> Result<(), TransportError> {
+		let channel = normalize_channel(channel);
+
+		if self.client.is_some() {
+			return Err(TransportError::AlreadyConnected(
+				self.channel.clone().unwrap_or_default(),
+			));
+		}
+
+		tracing::info!("[twitch.connect] подключение к #{channel} (вход: анонимный, чтение без токена)");
+
+		// Паттерн из доков крейта 6.2 (Getting started): конфиг по умолчанию
+		// подключается анонимно; join ошибку даёт только на кривом имени канала.
+		let config = ClientConfig::default();
+		let (incoming, client) =
+			TwitchIRCClient::<SecureTCPTransport, StaticLoginCredentials>::new(config);
+
+		client
+			.join(channel.clone())
+			.map_err(|err| {
+				tracing::error!("[twitch.connect] join #{channel} не удался: {err}");
+				TransportError::Connection(err.to_string())
+			})?;
+
+		self.channel = Some(channel);
+		self.client = Some(client);
+		self.incoming = Some(incoming);
+		Ok(())
+	}
+
+	async fn disconnect(&mut self) -> Result<(), TransportError> {
+		let (channel, client) = match (self.channel.take(), self.client.take()) {
+			(Some(channel), Some(client)) => (channel, client),
+			_ => {
+				self.incoming = None;
+				return Err(TransportError::NotConnected);
+			}
+		};
+
+		// Закрываем поток чтения первым: recv() после этого отдаст None.
+		self.incoming = None;
+
+		// part() синхронный: просто отсылает LEAVE в пул крейта.
+		client.part(channel.clone());
+		tracing::info!("[twitch.connect] отключено от #{channel}");
+		Ok(())
+	}
+
+	async fn send(&mut self, text: &str) -> Result<(), TransportError> {
+		tracing::debug!(len = text.len(), "[twitch.transport] send вызван");
+		// Future (авторизация): self.client.say(channel, text.to_owned()) —
+		// требуется OAuth-логин (RefreshingLoginCredentials).
+		tracing::error!("[twitch.transport] отправка не поддерживается до фазы авторизации");
+		Err(TransportError::Unsupported)
+	}
+
+	async fn next_event(&mut self) -> Option<ChatEvent> {
+		let incoming = self.incoming.as_mut()?;
+
+		loop {
+			match incoming.recv().await {
+				Some(msg) => {
+					tracing::debug!("[twitch.transport] входящее IRC-сообщение");
+					// Непримапленное — читаем поток дальше.
+					if let Some(event) = server_message_to_event(msg) {
+						return Some(event);
+					}
+				}
+				None => {
+					// Пул крейта закрылся (клиент дропнут/не восстановим).
+					tracing::warn!("[twitch.transport] поток сообщений закрыт");
+					self.client = None;
+					self.channel = None;
+					self.incoming = None;
+					return None;
+				}
+			}
+		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::chat::models::{MAX_MESSAGE_LEN, MessageError};
+
+	/// Сырая IRC-строка → `ServerMessage` (путь из доков крейта:
+	/// `IRCMessage::parse` → `ServerMessage::try_from`). Используется
+	/// тестами маппинга без реальной сети (Task 9).
+	fn parse_raw(raw: &str) -> ServerMessage {
+		use twitch_irc::message::IRCMessage;
+		let irc = IRCMessage::parse(raw).expect("строка должна парситься как IRC");
+		ServerMessage::try_from(irc).expect("IRC-сообщение должно маппиться в ServerMessage")
+	}
+
+	const PRIVMSG_MODERATOR: &str = concat!(
+		"@badge-info=;badges=moderator/1,turbo/1;color=#1E90FF;display-name=PovMod;",
+		"emotes=;id=abc123;mod=1;room-id=111;subscriber=0;tmi-sent-ts=1700000000000;",
+		"turbo=1;user-id=42;user-type=mod ",
+		":povmod!povmod@povmod.tmi.twitch.tv PRIVMSG #povly :привет чат :)"
+	);
+
+	const PRIVMSG_BROADCASTER: &str = concat!(
+		"@badge-info=;badges=broadcaster/1;color=#0000FF;display-name=Povly;",
+		"emotes=;id=def456;mod=0;room-id=111;subscriber=0;tmi-sent-ts=1700000001000;",
+		"turbo=0;user-id=7;user-type= ",
+		":povly!povly@povly.tmi.twitch.tv PRIVMSG #povly :запуск стрима"
+	);
+
+	#[test]
+	fn privmsg_maps_author_badges_and_color() {
+		let event = server_message_to_event(parse_raw(PRIVMSG_MODERATOR)).expect("Privmsg маппится");
+
+		let ChatEvent::Message(message) = event else {
+			panic!("ожидали ChatEvent::Message");
+		};
+
+		assert_eq!(message.platform(), Platform::Twitch);
+		assert_eq!(message.channel(), "povly");
+		assert_eq!(message.text(), "привет чат :)");
+		assert_eq!(message.author().login, "povmod");
+		assert_eq!(message.author().display, "PovMod");
+		assert!(message.author().is_moderator(), "badge moderator/1 → Moderator");
+		assert!(message.author().badges.contains(&Badge::Other("turbo".to_owned())));
+		assert_eq!(message.author().color.as_deref(), Some("#1E90FF"));
+	}
+
+	#[test]
+	fn privmsg_broadcaster_badge_and_utf8_text() {
+		let event = server_message_to_event(parse_raw(PRIVMSG_BROADCASTER)).unwrap();
+		let ChatEvent::Message(message) = event else {
+			panic!("ожидали ChatEvent::Message");
+		};
+
+		assert!(message.author().badges.contains(&Badge::Broadcaster));
+		assert!(!message.author().is_moderator());
+		assert_eq!(message.text(), "запуск стрима");
+	}
+
+	#[test]
+	fn notice_maps_to_system_event() {
+		let raw = ":tmi.twitch.tv NOTICE #povly :Login authentication failed";
+		let event = server_message_to_event(parse_raw(raw)).expect("Notice маппится");
+
+		match event {
+			ChatEvent::System { platform, channel, text } => {
+				assert_eq!(platform, Platform::Twitch);
+				assert_eq!(channel, "povly");
+				assert_eq!(text, "Login authentication failed");
+			}
+			_ => panic!("ожидали ChatEvent::System"),
+		}
+	}
+
+	#[test]
+	fn usernotice_maps_system_message_to_text() {
+		let raw = concat!(
+			"@badge-info=;badges=subscriber/3;color=;display-name=SubUser;emotes=;id=x1;",
+			"login=subuser;mod=0;msg-id=sub;msg-param-cumulative-months=3;",
+			"msg-param-should-share-streak=0;msg-param-sub-plan=1000;",
+			"msg-param-sub-plan-name=Tier\\s1;room-id=111;",
+			"subscriber=1;system-msg=SubUser\\ssubscribed;tmi-sent-ts=1700000003000;user-id=99;user-type= ",
+			":jtv!jtv@jtv.tmi.twitch.tv USERNOTICE #povly"
+		);
+
+		let event = server_message_to_event(parse_raw(raw)).expect("UserNotice маппится");
+		match event {
+			ChatEvent::System { text, .. } => assert_eq!(text, "SubUser subscribed"),
+			_ => panic!("ожидали ChatEvent::System"),
+		}
+	}
+
+	#[test]
+	fn service_messages_are_skipped() {
+		// RoomState/Ping/Join — не содержательные для чата: None.
+		// ROOMSTATE требует room-id, JOIN — полный префикс с ником
+		// (как в реальных строках Twitch).
+		let roomstate = concat!(
+			"@room-id=111;emote-only=0;followers-only=-1;r9k=0;slow=0;subs-only=0 ",
+			":tmi.twitch.tv ROOMSTATE #povly"
+		);
+		assert!(server_message_to_event(parse_raw(roomstate)).is_none());
+		assert!(server_message_to_event(parse_raw("PING :tmi.twitch.tv")).is_none());
+		assert!(server_message_to_event(parse_raw(":povly!povly@povly.tmi.twitch.tv JOIN #povly")).is_none());
+	}
+
+	#[test]
+	fn long_privmsg_is_rejected_by_domain_model() {
+		let long_text = "а".repeat(MAX_MESSAGE_LEN + 1);
+		let raw = format!(
+			concat!(
+				"@badge-info=;badges=;color=;display-name=Povly;emotes=;id=long1;mod=0;",
+				"room-id=111;subscriber=0;tmi-sent-ts=1700000002000;turbo=0;user-id=7;",
+				"user-type= ",
+				":povly!povly@povly.tmi.twitch.tv PRIVMSG #povly :{text}"
+			),
+			text = long_text
+		);
+
+		// Маппинг отдаёт None; модель при этом логирует причину отбраковки.
+		assert!(server_message_to_event(parse_raw(&raw)).is_none());
+	}
+
+	#[test]
+	fn normalize_channel_trims_hash_and_case() {
+		assert_eq!(normalize_channel("Povly"), "povly");
+		assert_eq!(normalize_channel("  #Povly "), "povly");
+		assert_eq!(normalize_channel("povly"), "povly");
+	}
+
+	#[test]
+	fn message_error_is_displayable() {
+		let err = MessageError::TooLong(501);
+		assert!(err.to_string().contains("501"));
+	}
+}

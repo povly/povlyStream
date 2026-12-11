@@ -19,12 +19,19 @@
 ```
 povly-stream/
 ├── src/                  # исходный код
-│   ├── main.rs           # точка входа: логирование, окно, корневой view
+│   ├── main.rs           # точка входа: логирование → app (Composition Root)
+│   ├── app/              # каркас приложения: tokio-рантайм, хаб, окно (глобалы GPUI)
+│   ├── chat/             # ядро чата (фича): модели, порт ChatTransport, хаб
+│   ├── infrastructure/   # кросс-модульная инфраструктура: логирование
+│   ├── state/            # AppState: сообщения + статусы связей (Entity)
+│   ├── twitch/           # адаптер Twitch (IRC, twitch-irc) — единственный знающий крейт
 │   └── ui/               # UI-модуль (gpui-kit / gpui-component)
-│       ├── chat.rs       # визуальная модель сообщения чата
-│       ├── main.rs       # корневой view: сайдбар, вкладки, чат, тема
-│       ├── platforms.rs  # платформы и состояния подключения (визуал)
-│       └── theme.rs      # акцентные цвета
+│       ├── main.rs       # корневой view: сайдбар, вкладки, чат, подключения
+│       ├── platforms.rs  # реэкспорт доменного Platform + цвета/подсказки, LinkState
+│       ├── view_models.rs# вкладки-фильтры (Tab)
+│       ├── views/        # chat_panel: рендер списка сообщений
+│       ├── chat.rs       # заготовка (пустой файл)
+│       └── theme.rs      # заготовка акцентов (пустой файл)
 ├── docs/                 # документация (integrations.md и др.)
 ├── target/               # артефакты сборки Cargo (не редактировать)
 ├── .ai-factory/          # контекст AI Factory: описание, правила, планы
@@ -39,8 +46,10 @@ povly-stream/
 
 | Файл | Назначение |
 |------|-----------|
-| `src/main.rs` | Точка входа приложения: env_logger, GPUI-окно |
-| `src/ui/main.rs` | Корневой view `BaseRender`: сайдбар платформ, чат, тема (визуал) |
+| `src/main.rs` | Точка входа: tracing-subscriber → `app::run()` (Composition Root) |
+| `src/app/mod.rs` | Запуск GPUI-платформы, окно, корневой view |
+| `src/chat/` | Ядро чата: модели (`models.rs`), порт `ChatTransport` + `MockTransport` (`transport.rs`) |
+| `src/infrastructure/logging.rs` | Инициализация логов: tracing + мост `log` (gpui) |
 | `Cargo.toml` | Манифест пакета: имя, версия, зависимости |
 | `opencode.json` | Конфигурация MCP-серверов проекта |
 

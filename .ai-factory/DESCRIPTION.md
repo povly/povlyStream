@@ -20,13 +20,18 @@
 ```
 povly-stream/
 ├── src/
-│   └── main.rs        # точка входа (каркас)
-├── target/            # артефакты сборки Cargo
-├── Cargo.toml         # манифест и зависимости
+│   ├── main.rs           # точка входа: tracing-subscriber → app (Composition Root)
+│   ├── app/              # запуск GPUI-платформы, окно
+│   ├── chat/             # ядро чата: модели (models.rs), порт ChatTransport (transport.rs)
+│   ├── infrastructure/   # logging.rs: tracing + мост log→tracing
+│   └── ui/               # UI-модуль (каркас: сайдбар платформ)
+├── target/               # артефакты сборки Cargo
+├── docs/                 # документация
+├── Cargo.toml            # манифест и зависимости
 └── Cargo.lock
 ```
 
-Проект на ранней стадии: `src/main.rs` — пустая функция `main`. Репозиторий git инициализирован (ветка `master`, удалённый репозиторий не настроен).
+Каркас: ядро чата (модели, порт) готово к адаптерам платформ; UI — визуальный сайдбар. Репозиторий git: ветка `main`, remote `origin` (GitHub).
 
 ## Замеченные паттерны
 

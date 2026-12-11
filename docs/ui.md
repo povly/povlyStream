@@ -1,159 +1,182 @@
 # Как устроен интерфейс — разбор по коду
 
-> Для разработчика, знающего базу Rust. Здесь объяснено, как связаны файлы `src/ui/`, как gpui рисует и обновляет интерфейс, и где что менять. Смежное: `docs/integrations.md` — внешние API платформ.
+> Для разработчика, знающего базу Rust. Здесь — как связаны файлы `src/ui/`, как gpui
+> рисует и обновляет интерфейс, как происходит подключение к чатам и почему именно так.
+> Справочник по каждому типу/функции — `docs/src-reference.md`; API gpui-kit — `docs/gpui-kit.md`;
+> внешние API платформ — `docs/integrations.md`. Документ соответствует коду на 2026-12-11.
 
-## 1. Карта модуля
+## 1. Карта модулей
 
 | Файл | Роль |
 |------|------|
-| `src/main.rs` | Точка входа: установка логгера, создание окна, запуск event loop |
-| `src/ui.rs` | Корень модуля `ui` — только `pub mod` объявления |
-| `src/ui/main.rs` | `BaseRender` — корневой view: состояние + вся вёрстка + обработчики |
-| `src/ui/chat.rs` | `ChatMessage` — модель сообщения, демо-данные, `now_hhmm()` |
-| `src/ui/platforms.rs` | `Platform` и `LinkState` — enum'ы платформ и состояний подключения |
-| `src/ui/theme.rs` | `Accent` — палитра акцентов (наша надстройка над темой) |
+| `src/main.rs` | Точка входа: tracing-логирование → `app::run()` |
+| `src/app/mod.rs` | **Composition Root**: tokio-рантайм, хаб чата, `AppState`, окно — все глобалы GPUI |
+| `src/state/mod.rs` | `AppState` (сообщения + статусы связей) + `ChatMessageView` + `StateGlobal` |
+| `src/chat/models.rs` | Домен: `Platform`, `Author`, `ChatMessage`, `ChatEvent` (валидация внутри) |
+| `src/chat/transport.rs` | Порт `ChatTransport` + `MockTransport` (UI и тесты без сети) |
+| `src/chat/hub.rs` | Хаб-агрегатор: актор на каждую связь, backoff, единый поток событий |
+| `src/twitch/transport.rs` | `TwitchIrcTransport` — единственный модуль, знающий twitch-irc |
+| `src/infrastructure/logging.rs` | tracing-subscriber + мост `log` (gpui пишет в `log`) |
+| `src/ui/main.rs` | `BaseRender` — корневой view: TitleBar, сайдбар, вкладки, чат, подключения |
+| `src/ui/views/chat_panel.rs` | Рендер списка сообщений (чистая функция состояния → дерево) |
+| `src/ui/settings.rs` | Окно настроек: выбор темы из стандартных наборов gpui-kit |
+| `src/ui/theme.rs` | Хелперы тем: список из `ThemeRegistry`, применение по имени |
+| `src/ui/platforms.rs` | Реэкспорт доменного `Platform` + цвета/подсказки + `LinkState` |
+| `src/ui/view_models.rs` | `Tab` — вкладки-фильтры сообщений |
+| `themes/*.json` | 21 стандартный набор тем gpui-kit (с cmap от репозитория gpui-kit), грузятся в реестр при старте |
 
-Зависимости направлены в одну сторону: `main.rs → ui/main.rs → {chat, platforms, theme}`.
+Зависимости — в одну сторону: `ui → state/chat → transport(порт) → адаптеры(twitch)`. Циклы запрещены (ARCHITECTURE.md).
 
-## 2. Минимум теории gpui (что отличается от «обычного» Rust)
+## 2. Как приложение запускается (полный путь)
 
-**View** — структура, реализующая трейт `Render` с одним методом:
-
-```rust
-impl Render for BaseRender {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement { ... }
-}
+```
+main()
+ ├─ infrastructure::logging::init()      tracing-subscriber + мост log→tracing
+ └─ app::run()
+     ├─ init(cx)                         компонентный слой gpui-kit (темы, виджеты)
+     ├─ ThemeRegistry::watch_dir("themes")  21 набор стандартных тем → реестр
+     ├─ tokio Runtime (multi-thread)     TokioGlobal — живут транспорты
+     ├─ mpsc::channel(256)               общий поток ChatEvent: хаб → UI
+     ├─ ChatHub::new(tx, Backoff)        HubGlobal (Mutex — UI дергает через block_on)
+     ├─ StateGlobal(Entity<AppState>)    демо-сообщения до первого подключения
+     └─ open_window(TitleBar::window_options(), BaseRender::new(event_rx, window_handle))
 ```
 
-- `render` вызывается фреймворком **многократно** (при каждом изменении состояния, resize и т.д.). Он не «рисует сам» — он **строит дерево элементов** (дескрипторы `div()`, `Button::new(...)`, …), а рисует их gpui.
-- `render` **не должен** менять видимое состояние и блокироваться — это чистая функция «состояние → дерево».
-- Всё интерактивное работает через **события**: замыкания `on_click` и т.п., которые вызываются **вне** render и имеют право мутировать состояние.
+Почему так: gpui владеет главным потоком, а сети нужен tokio — поэтому рантайм
+держится живым в GPUI-глобале (`Drop` рантайма убил бы задачи хаба). Канал
+`tokio::sync::mpsc` не требует tokio-реактора (это просто синхронизация), поэтому
+pump-задача gpui спокойно `.await`-ит его (docs/gpui-kit.md §4).
 
-**Entity<T>** — «живой» указатель на состояние view. Доступ к данным только через `entity.read(cx)` / `entity.update(cx, |data, cx| ...)`. Прямых `&mut` наружу нет — это гарантирует корректные перерисовки.
+## 3. Модель UI gpui — четыре факта
 
-**Context<T>** — доступ к «миру» gpui: `cx.new(...)` создать entity, `cx.entity()` получить handle на себя, `cx.theme()` цвета (через трейт `ActiveTheme`). `Context<T>` разыменовывается до `App` — поэтому `&mut Context<T>` передаётся туда, где ждут `&mut App`.
+1. **`render` — чистая функция** «состояние → дерево элементов». Вызывается
+   многократно; мутировать состояние и блокироваться в нём нельзя.
+2. **`Entity<T>`** — единственный доступ к данным: `read(cx)` / `update(cx, |s, cx| …)`.
+   Изменение через `update` само назначает перерисовку — «обновить UI вручную» не существует.
+3. **Замыкания обработчиков** забирают **клон entity** (`let view = cx.entity()` + `move`),
+   потому что живут дольше render. В каждом обработчике (`on_click`) — `view.update(...)`.
+4. **`window` есть только в render и обработчиках** — поэтому инпуты (`InputState::new(window, cx)`)
+   создаются **лениво** в первом render с проверкой `is_none()` (пересоздание сбрасывало
+   бы текст и фокус на каждом кадре).
 
-**Window** — операции конкретного окна: `window` нужен только там, где действие физически относится к окну (например, фокус или содержимое инпута).
+## 4. `BaseRender` — состояние корневого view
 
-## 3. Точка входа (`src/main.rs`)
+| Поле | Тип | Зачем |
+|------|-----|-------|
+| `state` | `Entity<AppState>` | общий источник правды (сообщения + `links`) |
+| `tab` | `Tab` | активная вкладка-фильтр (`All` / `Channel(Platform)`) |
+| `chat_only` | `bool` | режим «только чат» — сайдбар и вкладки исключаются из дерева |
+| `window_handle` | `AnyWindowHandle` | уведомления из pump-задачи (там нет `window`) |
+| `message_input` | `Option<Entity<InputState>>` | поле сообщения, ленивое |
+| `channel_inputs` | `[Option<Entity<InputState>>; 4]` | поля «канал» платформ, ленивые |
 
-```rust
-env_logger::init();                      // лог-бэкенд для фасада `log` — ДО окна
-application()                            // платформа gpui (Wayland/X11/…)
-  .with_assets(assets::Assets)           // иконки/ресурсы gpui-kit
-  .run(|cx| {                            // колбэк до старта event loop
-    init(cx);                            // инициализация компонентного слоя (темы, виджеты)
-    open_window(TitleBar::window_options(), cx, |_, cx| {
-      cx.new(|_| BaseRender::new())      // создаём корневой view → Entity<BaseRender>
-    })
-    .detach_and_log_err(cx);             // см. ниже — почему не .expect()
-  });
+`BaseRender::new(event_rx, window_handle, cx)` стартует **UI-pump** — `cx.spawn`-задачу,
+которая в цикле читает события хаба: обновляет `AppState` (→ перерисовка) и, для
+`Connected`/`Disconnected`, шлёт toast-уведомление через
+`cx.update_window(handle, |_, window, cx| window.push_notification(...))`.
+
+## 5. Render по порядку (src/ui/main.rs)
+
+1. **Ленивые инпуты** — поля канала с подсказкой платформы (`placeholder()`).
+2. **`let view = cx.entity()`** — клоны уходят во все замыкания.
+3. **Цвета темы** — `cx.theme().colors` (ActiveTheme), собираются в `PanelColors`
+   (панель остаётся чистой функцией, не ходит в тему сама).
+4. **Сайдбар**: для каждой `Platform::ALL` — карточка: точка статуса (`LinkState::color()`),
+   имя, поле канала, кнопка:
+   - `Online` → красная «Отключить»: состояние → `Disconnecting` («отключение…»,
+     оранжевая точка — чтобы не путалось с подключением), `hub.disconnect()`;
+     ошибка → откат в `Offline` + Error-уведомление.
+   - иначе → «Подключить»/«Подключение…»: читаем канал, `hub.connect(key, factory)`;
+     пустой канал → Warning-уведомление и никакого запуска.
+5. **Вкладки**: `Tab::All` + по платформе; активная подчёркивается цветом платформы.
+6. **Список сообщений** — `chat_panel::messages_list(state, tab, colors)`:
+   фильтрация — обычный `filter` при построении дерева; `.id("messages")` обязателен
+   для `overflow_y_scroll` (gpui привязывает скролл к идентификатору).
+7. **Поле ввода + «Отправить»**: текст из инпута → эхо-сообщение в `AppState`
+   (MVP: реальная отправка появится в фазе авторизации — адаптеры логируют
+   `Unsupported`) → `set_value("")` → перерисовка.
+8. **Режим «только чат»**: `chat_only=true` — сайдбар и вкладки **не попадают в дерево**
+   (state-driven вёрстка), чат занимает всё окно. Тумблер в TitleBar меняет иконку
+   (`PanelRightClose` ↔ `PanelRightOpen`).
+9. **TitleBar**: заголовок + тумблер + кнопка настроек (иконка `Settings` —
+   открывает отдельное окно). Контролы закрытия/растягивания рисует gpui-kit сам.
+
+## 6. Как работает подключение — и почему именно так
+
+Порт и адаптер (DIP, ARCHITECTURE.md): домен объявляет трейт `ChatTransport`
+(`connect`/`disconnect`/`send`/`next_event`), адаптеры реализуют, конкретный тип
+выбирается только в **фабрике** (`ui/main.rs::transport_factory`): Twitch — реальный
+`TwitchIrcTransport` (крейт twitch-irc, анонимный вход `ClientConfig::default()` —
+чтение без токена), остальные платформы — `MockTransport` с демо-скриптом до своих фаз.
+
+**Почему актор**: методы порта принимают `&mut self`, значит один транспорт не может
+читать события и принимать команды одновременно из разных мест. Поэтому хаб
+(`chat/hub.rs`) создаёт на каждую связь «(платформа, канал)» отдельную tokio-задачу,
+которая **единолично владеет** транспортом и слушает командный канал:
+
+```
+UI-кнопка → hub.connect(key, factory)        hub.disconnect(key)          hub.send(key, text)
+                   │ spawn                               │ cmd                  │ cmd
+                   ▼                                     ▼                      ▼
+        ┌── задача связи (владелец транспорта) ───────────────────────────────┐
+        │ connect → Ok → ChatEvent::Connected → tx                            │
+        │ loop select { cmd(Send/Disconnect), transport.next_event() }        │
+        │   событие → tx → UI-pump → AppState.apply → перерисовка             │
+        │   поток кончился → ChatEvent::Disconnected → backoff → factory()    │
+        └─────────────────────────────────────────────────────────────────────┘
 ```
 
-- `open_window` возвращает `Task<Result<...>>` — окно откроется **позже**, когда закрутится event loop, поэтому распаковки нет: таск отсоединяется, ошибку залогирует `detach_and_log_err`.
-- `TitleBar::window_options()` вместо `WindowOptions::default()` — включает прозрачный нативный титлбар и передаёт перетаскивание окна нашему `TitleBar` (панель сверху).
+- **Connected/Disconnected синтезирует хаб** (контракт порта) — транспорт отдаёт
+  только содержательные события; пара Connected/Disconnected всегда сбалансирована.
+- **Backoff** (1 c → ×2 → 30 c): неудачный `connect` и обрыв потока перезапускают
+  подключение через фабрику (старый клиент twitch-irc после обрыва непригоден —
+  нужен свежий). В тестах задержки инъецируются (`Backoff::test` — 10 мс).
+- **Twitch — исключение по переподключению**: пул twitch-irc сам пере-подключается
+  и делает rejoin; наш backoff срабатывает только при полном закрытии потока.
+- **Состояния в UI** (`LinkState`): `Offline` → `Connecting` → `Online`; при
+  отключении — `Disconnecting`. Точка в сайдбаре красится `LinkState::color()`,
+  подпись — `label()`. Событие Connected/Disconnected переводит точку из pump —
+  UI никогда не «угадывает» успех по факту клика.
+- **Twitch-специфика маппинга** (`twitch/transport.rs::server_message_to_event`):
+  `Privmsg` → `ChatMessage` (автор, бейджи, цвет из tags — валидацию делает модель,
+  невалидные сообщения отбраковываются с WARN), `Notice`/`UserNotice` → системные,
+  `RoomState`/`Join`/`Ping` и служебные IRC-ответы (CAP, 001–004, MOTD, NAMES) — тихо
+  пропускаются; незнакомые типы — WARN в лог.
 
-## 4. Состояние (`BaseRender`, `src/ui/main.rs`)
+## 7. Окно настроек и темы
 
-| Поле | Тип | Что хранит |
-|------|-----|-----------|
-| `tab` | `Tab` (enum: `All` / `Channel(Platform)`) | активная вкладка-фильтр |
-| `messages` | `Vec<ChatMessage>` | все сообщения (демо + отправленные) |
-| `links` | `[LinkState; 4]` | визуальное состояние каждого подключения |
-| `channel_inputs` | `[Option<Entity<InputState>>; 4]` | поля «канал» каждой платформы |
-| `message_input` | `Option<Entity<InputState>>` | поле ввода сообщения |
-| `dark` | `bool` | тёмная/светлая тема |
-| `accent` | `Accent` | выбранный акцентный цвет |
-| `sidebar_open` | `bool` | свёрнут ли сайдбар |
+- `ui/settings.rs::open_settings_window(cx)` открывает **второе окно** (`open_window`
+  + `SettingsView`) — gpui-приложения свободно держат несколько окон. Важно: в каждом
+  окне `TitleBar` должен **рисоваться в дереве view** — `TitleBar::window_options()`
+  лишь отдаёт компоненту drag/контролы, сам бар без элемента не появится (грабля
+  2026-12-11: окно настроек осталось без кнопок закрытия, пока не добавили `TitleBar::new()`).
+- Список тем — `ThemeRegistry::global(cx).themes()` (реестр): встроенные
+  Default Light/Dark **плюс** 21 стандартный набор gpui-kit, загруженный при старте
+  из `themes/` (`ThemeRegistry::watch_dir` — правка файлов тем на диске подхватывается
+  на лету). Клик по кнопке: `Theme::update(cx, |t| t.apply_config(&cfg))` — gpui-kit
+  синхронизирует colors/tokens/Base, перерисовываются все окна.
+- Тумблер «Тёмная тема» — `Theme::change(ThemeMode::Dark|Light, None, cx)`.
+- Почему Switch хранит `dark: bool` дублирующе: прочитать текущий режим темы из
+  gpui-kit напрямую нельзя (см. docs/gpui-kit.md §7).
 
-`Option<Entity<...>>` у инпутов — не случайность: `InputState::new(window, cx)` требует `&mut Window`, а он доступен только внутри `render`. Поэтому инпуты создаются **лениво** в первом render'е:
+## 8. Уведомления
 
-```rust
-if self.message_input.is_none() {
-    self.message_input = Some(cx.new(|cx| {
-        InputState::new(window, cx).placeholder("…").default_value("")
-    }));
-}
-```
+Тосты справа сверху (`NotificationType::Info/Success/Warning/Error`, autohide 5 с).
+Из обработчиков — `window.push_notification(...)` (trait `WindowExt`); из pump —
+через `cx.update_window(window_handle, …)`. Держим `AnyWindowHandle` в `BaseRender`
+именно поэтому. Полный разбор — `docs/gpui-kit.md` §12–13.
 
-Проверка `is_none()` не даёт пересоздавать поля на каждый фрейм (иначе сбрасывался бы текст и фокус).
+## 9. Кухонные грабли (уже встретились)
 
-## 5. Render-конвейер (`render` по порядку)
-
-1. **Ленивые инпуты** (см. выше).
-2. **`let view = cx.entity();`** — handle на себя. Он клонируется во все замыкания-обработчики, чтобы они могли обновить состояние: `view.update(cx, |root, cx| { root.поле = … })`.
-3. **Цвета темы**: `let colors = &cx.theme().colors;` — трейт `ActiveTheme` возвращает текущую тему (учитывает dark/light). Локальные `let`-псевдонимы (`background`, `border`, …) — просто для читаемости, это копии `Hsla`.
-4. **Сайдбар**: цикл по `Platform::ALL` — карточка = статус-точка (`state.color()`), имя, поле канала, кнопка с тремя вариантами (`.primary()` / `.secondary()` / `.danger()` в зависимости от `LinkState`).
-5. **Блок «Тема»**: `Switch` (тёмная тема) + свотчи `Accent::ALL` (кликабельные кружки `div` с `.id(...)`).
-6. **Шапка**: кнопка ☔/«☰» сворачивания сайдбара + вкладки. Активная вкладка получает акцентное подчёркивание — `div().h(px(2.)).bg(rgb(accent_hex))` под кнопкой.
-7. **Список сообщений**: `div().id("messages").overflow_y_scroll()` — **id обязателен** для скролла в gpui. Сообщения фильтруются по `self.tab` — фильтрация это просто `iter().filter()` при построении дерева.
-8. **Поле ввода**: `Input::new(&message_input)` + кнопка «Отправить».
-9. **Сборка корня**: `flex_col`: TitleBar → (`sidebar?` + контент). `if self.sidebar_open` решает, попадает ли сайдбар в дерево.
-
-## 6. Обработчики событий — главный паттерн
-
-```rust
-let view = cx.entity();                    // в render
-let btn = Button::new("id")
-    .label("…")
-    .on_click(move |_, _window, cx| {      // (&ClickEvent, &mut Window, &mut App)
-        view.update(cx, |root, cx| {       // мутируем состояние корня
-            root.messages.push(…);
-        });
-    });
-```
-
-- `move` — замыкание забирает **клон** entity (сам `cx.entity()` живёт недолго, клон живёт в дереве элементов).
-- Сигнатуры обработчиков зависят от компонента: у `Button` — `(&ClickEvent, &mut Window, &mut App)`, у `Switch` — `(&bool, &mut Window, &mut App)` (первый аргумент — новое значение чекбокса).
-
-### Отправка сообщения — полный цикл
-
-```rust
-send_view.update(cx, |root, rcx| {
-    let text = input.read(rcx).value().trim().to_string();  // 1. прочитать поле
-    if text.is_empty() { return; }                          // 2. гвард
-    root.messages.push(ChatMessage { … });                  // 3. изменить состояние
-    input.update(rcx, |s, scx| s.set_value("", window, scx)); // 4. очистить поле
-});
-```
-
-После `update` gpui сам вызовет `render` — в списке появится новое сообщение. Никакого «обновить UI вручную» в gpui нет: **поменял состояние → перерисовалось**.
-
-## 7. Тема: два уровня
-
-**Уровень 1 — глобальная тема gpui-component.** Переключатель «Тёмная тема» вызывает:
-
-```rust
-Theme::change(ThemeMode::Dark, None, cx);   // или Light
-```
-
-Это меняет тему **всех** компонентов (кнопки, инпуты, фон, TitleBar). Цвета берутся только через `cx.theme().colors` — никаких захардкоженных `0x…` для фона/текста.
-
-**Уровень 2 — акцент (наша надстройка, `theme.rs`).** gpui-component не даёт менять свой primary-цвет «на лету» через простую ручку, поэтому акцент — это отдельное состояние `BaseRender.accent`, которое мы применяем **к собственным элементам**:
-
-| Где виден акцент | Код |
-|------------------|-----|
-| Подчёркивание активной вкладки | `div().h(px(2.)).bg(rgb(accent_hex))` |
-| Кольцо выбранного свотча | `base.border_1().border_color(rgb(accent.hex()))` |
-| Счётчик «онлайн: N/4» | `.text_color(rgb(accent_hex))` |
-
-Акцент — это просто `u32`-hex: `rgb(0x9146FF)` превращает его в цвет gpui.
-
-## 8. Кухонные заметки (грабли, на которые уже вставали)
-
-- **`.expect()` на `open_window` не компилируется** — метод возвращает `Task`, результат появится позже. Только `.detach_and_log_err(cx)`.
-- **`.id(...)` обязателен** для `overflow_y_scroll` — скролл привязан к идентификатору элемента.
-- **Не логируйте токены** — поля `InputState` могут содержать секреты; в логи идёт только факт действия.
-- **`render` — чистый**: никаких `push` в векторы, сети, `println` на каждый фрейм.
-- **Замыкания во view** — всегда `move` + клон `Entity`; иначе получите borrow-checker ад.
-- **`window` доступен только в render и в обработчиках** — поэтому всё, что требует окна (фокус, текст инпута), делается в этих двух местах.
-
-## 9. Рецепты
-
-**Добавить платформу** (`platforms.rs` → 3 match'а + `Platform::ALL`): всё остальное — карточка, вкладка, фильтр — подхватится само, потому что везде циклы по `Platform::ALL`.
-
-**Добавить новый акцент**: один вариант в `Accent` + hex в `ALL`/`hex()`. Применений ищите поиском `accent_hex`.
-
-**Настоящее подключение вместо визуала**: `LinkState::Connecting` — точка, где по плану (`docs/integrations.md`) создаётся транспорт; его события через канал дойдут до `BaseRender` и заменят демо-сообщения.
-
-**Сделать цвет из hex**: `rgb(0xRRGGBB)`; полупрозрачность — `.opacity(0.5)` на элементе.
+- Замыкания: `move` + клон entity, иначе borrow-checker ад (каждый on_click).
+- Guard `MutexGuard` хаба нельзя держать через мутации `cx` — блокируем область `{}`
+  (send-обработчик).
+- `handle.block_on` допустим только для **спавн-операций** хаба (без сетевого IO
+  на вызывающем потоке) — тяжёлые вещи делает задача связи.
+- `Div` → `Stateful<Div>`: `.id(...)` должен идти **до** `overflow_y_scroll`
+  (метод скролла есть только у stateful-обёртки).
+- Два разных enum `Platform` (доменный и UI) — путь к вечным маппингам; у нас один
+  доменный тип + UI-методы через `impl` в `ui/platforms.rs`.
+- У twitch-irc строгий парсер тегов: PRIVMSG требует `badge-info`, USERNOTICE —
+  `msg-param-sub-plan`/`should-share-streak`/`tmi-sent-ts`, ROOMSTATE — `room-id`
+  (в фикстурах тестов это учтено).

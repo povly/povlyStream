@@ -22,10 +22,11 @@
 ### 2.1 Чат — IRC (крейт `twitch-irc`)
 
 - WSS: `wss://irc-ws.chat.twitch.tv:443`. Крейт `twitch-irc` делает это сам.
-- Анонимный вход: `ANONYMOUS_LOGIN` (ник `justinfan<random>`) — чтение без токена.
+- Анонимный вход: `ANONYMOUS_LOGIN` (ник `justinfan<random>`) — чтение без токена. Официально доки требуют токен со scope `chat:read` (чтение) / `chat:edit` (отправка), но аноним justinfan работает и является де-факто стандартом для read-only клиентов.
+- Capabilities IRCv3 (запрашивает крейт): `twitch.tv/commands` (+ `/me` и спец-сообщения), `twitch.tv/membership` (JOIN/PART), `twitch.tv/tags` (метаданные; требует commands).
 - Отправка сообщений и полный функционал — логин через OAuth: `RefreshingLoginCredentials` (refresh-токен в файле 0600; **токен никогда не логировать**).
-- Запрос capabilities: `caps` (tags) — крейт включает сам; из tags берутся бейджи (`badges`), цвет (`color`), display-name.
-- Типы сообщений крейта: `ServerMessage::Privmsg` (обычное), `::Notice`, `::RoomState` и др. — маппить в доменные `ChatEvent`.
+- Типы сообщений крейта: `ServerMessage::Privmsg` (обычное), `::Notice`, `::RoomState`, `::UserNotice` (подписки/рейды: `system_message`) и др. — маппить в доменные `ChatEvent`.
+- Требования парсера крейта 6.2 к тегам (проверено тестами 2026-12-11): PRIVMSG требует `badge-info`; ROOMSTATE — `room-id`; USERNOTICE — `msg-param-should-share-streak`, `msg-param-sub-plan`, `tmi-sent-ts`; JOIN — полный префикс с ником. У реального Twitch эти теги всегда есть.
 - Rate limit отправки: ~20 сообщений/30 c (для обычного пользователя), у модераторов выше — крейт учитывает.
 
 ### 2.2 Helix REST (`api.twitch.tv/helix`)
@@ -47,9 +48,13 @@
 
 ### 2.3 EventSub WebSocket (статусы suspicious / ban evasion)
 
-- WSS: `wss://eventsub-websockets.twitch.tv/ws` → в welcome-сообщении приходит `session_id`.
-- Подписка: `POST /helix/eventsub/subscriptions` (`transport.websocket.session_id`), типы `channel.suspicious_user.update` и `channel.suspicious_user.message`, scope `moderator:read:suspicious_users`.
-- Даёт: monitored/restricted, `banned_in_shared_channel` (ban evasion) — то есть официальную замену «общих банов» на ваших каналах.
+- **URL обновлён (проверено 2026-12-11): `wss://eventsub.wss.twitch.tv/ws`** (старый `eventsub-websockets.twitch.tv` устарел). Опционально `?keepalive_timeout_seconds=<10..600>`.
+- Первое сообщение — `session_welcome` c `session_id`; **по умолчанию 10 секунд на подписку**, иначе сервер закроет соединение.
+- Дальше приходят: `notification` (событие), `keepalive`, `reconnect` (сервер требует переподключения), `revocation`, close. Наружу слать можно только `Pong` — любое другое сообщение закрывает соединение.
+- При обрыве связи — переподключение и **повторная подписка** (replay потерянных событий нет).
+- Подписка: `POST /helix/eventsub/subscriptions` (`transport.method: websocket`, `transport.session_id`), типы `channel.suspicious_user.update` и `channel.suspicious_user.message`, version `1`, scope `moderator:read:suspicious_users` (user-токен должен принадлежать `moderator_user_id` из condition; либо app-токен с этим scope). Condition: `broadcaster_user_id` + `moderator_user_id`.
+- Даёт: monitored/restricted, ban evasion — официальную замену «общих банов» на ваших каналах. Нюанс (проверено 2026-12-11): `update` приходит **только при ручной** смене статуса модератором; автоматические статусы Twitch (ban evader detection) им не передаются — при реализации Task 18 проверить наличие GET-эндпоинта suspicious users в Helix `moderation` для текущих статусов.
+- Сопутствующие Helix-эндпоинты модерации: `Add/Remove Suspicious Status to Chat User` (для будущих мод-действий).
 
 ## 3. YouTube
 
