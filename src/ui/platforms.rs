@@ -30,6 +30,18 @@ impl Platform {
 		}
 	}
 
+	/// Путь к SVG-иконке платформы в ассетах приложения
+	/// (`assets/icons/platform/…`, Task 15.9). Файл — монотонный глиф:
+	/// цвет задаётся в месте отрисовки фирменным цветом платформы.
+	pub fn icon_path(self) -> &'static str {
+		match self {
+			Platform::Twitch => "icons/platform/twitch.svg",
+			Platform::YouTube => "icons/platform/youtube.svg",
+			Platform::Kick => "icons/platform/kick.svg",
+			Platform::VkLive => "icons/platform/vk.svg",
+		}
+	}
+
 	/// Подсказка поля канала: у каждой платформы свой формат идентификатора.
 	pub fn placeholder(self) -> &'static str {
 		match self {

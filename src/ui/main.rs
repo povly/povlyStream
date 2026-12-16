@@ -4,6 +4,8 @@
 //! Сетевые события приходят из хаба через mpsc и применяются к
 //! `AppState` в pump-задаче (никаких `.await` в render).
 
+use gpui_kit::component::Icon;
+use gpui_kit::component::message_scroller::MessageScrollerState;
 use gpui_kit::component::{
 	button::{Button, ButtonVariants},
 	input::{Input, InputState},
@@ -18,11 +20,12 @@ use gpui_kit::*;
 
 use tokio::sync::mpsc::Receiver;
 
-use crate::app::{HubGlobal, TokioGlobal};
+use crate::app::{EmoteGlobal, HubGlobal, TokioGlobal};
 use crate::chat::hub::{ConnectionKey, TransportFactory};
 use crate::chat::models::ChatEvent;
 use crate::chat::transport::MockTransport;
-use crate::state::{AppState, ChatMessageView, StateGlobal};
+use crate::emotes::tokenize::EmoteDictionary;
+use crate::state::{AppState, StateGlobal};
 use crate::twitch::transport::TwitchIrcTransport;
 use crate::ui::platforms::{LinkState, Platform};
 use crate::ui::view_models::Tab;
@@ -42,6 +45,11 @@ pub struct BaseRender {
 	message_input: Option<Entity<InputState>>,
 	/// Поля «канал» каждой платформы (ленивые).
 	channel_inputs: [Option<Entity<InputState>>; Platform::ALL.len()],
+	/// Состояние чатового скроллера (виртуализация + скроллбар + follow-tail,
+	/// Task 15.4).
+	chat_scroller: Entity<MessageScrollerState>,
+	/// Сколько prune'ов истории скроллер уже знает (Task 15.6).
+	synced_pruned: usize,
 }
 
 impl BaseRender {
@@ -55,6 +63,8 @@ impl BaseRender {
 	) -> Self {
 		cx.spawn(async move |_this, cx| {
 			let mut event_rx = event_rx;
+			let tokio_handle = cx
+				.update(|app| app.global::<TokioGlobal>().0.handle().clone());
 			while let Some(event) = event_rx.recv().await {
 				cx.update(|app| {
 					let state = app.global::<StateGlobal>().state.clone();
@@ -63,6 +73,55 @@ impl BaseRender {
 						s_cx.notify();
 					});
 				});
+
+				// Канальные наборы смайлов (Task 15.7): pump узнал Twitch
+				// user id нового канала — фоново грузим канальные наборы
+				// BTTV/7TV/FFZ и вливаем в словарь (канальные коды
+				// перезаписывают глобальные), история пересобирается.
+				let pending_ids = cx.update(|app| {
+					let state = app.global::<StateGlobal>().state.clone();
+					state.update(app, |s, _| s.take_pending_channel_ids())
+				});
+				let pending_count = pending_ids.len();
+				if !pending_ids.is_empty() {
+					let (cache, providers) = cx.update(|app| {
+						let emotes = app.global::<EmoteGlobal>();
+						(emotes.cache.clone(), emotes.providers.clone())
+					});
+					let sets = tokio_handle
+						.spawn(async move {
+							let mut all = Vec::new();
+							for user_id in &pending_ids {
+								all.extend(
+									crate::emotes::load_channel_sets(
+										cache.clone(),
+										providers.clone(),
+										user_id,
+									)
+									.await,
+								);
+							}
+							all
+						})
+						.await
+						.unwrap_or_default();
+					if !sets.is_empty() {
+						cx.update(|app| {
+							let state = app.global::<StateGlobal>().state.clone();
+							state.update(app, |s, s_cx| {
+								let mut dict = s.emote_dictionary.clone();
+								dict.extend_from_sets(&sets);
+								s.set_emote_dictionary(dict);
+								s_cx.notify();
+							});
+						});
+						tracing::debug!(
+							channels = pending_count,
+							sets = sets.len(),
+							"[app.pump] канальные наборы загружены"
+						);
+					}
+				}
 				// Уведомления о смене жизненного цикла — справа сверху.
 				let note = match &event {
 					ChatEvent::Connected { platform, channel } => Some((
@@ -85,6 +144,56 @@ impl BaseRender {
 		})
 		.detach();
 
+		// Фоновая загрузка глобальных наборов смайлов (BTTV/7TV/FFZ):
+		// кеш → сеть, словарь токенизатора — в состояние для рендера.
+		// Сеть — в tokio-рантайме (docs/gpui-kit.md §4: без .await в render).
+		// Retry с backoff (Task 15.6): сеть могла быть недоступна при старте.
+		let (cache, providers) = {
+			let emotes = cx.global::<EmoteGlobal>();
+			(emotes.cache.clone(), emotes.providers.clone())
+		};
+		let tokio_handle = cx.global::<TokioGlobal>().0.handle().clone();
+		cx.spawn(async move |_this, cx| {
+			let dictionary = tokio_handle
+				.spawn(async move {
+					let mut attempt = 0usize;
+					loop {
+						let dict = crate::emotes::bootstrap_dictionary(
+							cache.clone(),
+							providers.clone(),
+						)
+						.await;
+						if !dict.is_empty() || attempt >= 2 {
+							break dict;
+						}
+						let backoff = [15, 30][attempt.min(1)];
+						tracing::warn!(
+							"[app.emotes] словарь пуст — повтор через {backoff}с (попытка {})",
+							attempt + 2
+						);
+						tokio::time::sleep(std::time::Duration::from_secs(backoff)).await;
+						attempt += 1;
+					}
+				})
+				.await
+				.unwrap_or_else(|err| {
+					tracing::error!("[app.emotes] задача загрузки смайлов упала: {err}");
+					EmoteDictionary::empty()
+				});
+			cx.update(|app| {
+				let state = app.global::<StateGlobal>().state.clone();
+				state.update(app, |s, s_cx| {
+					s.set_emote_dictionary(dictionary);
+					s_cx.notify();
+				});
+			});
+			tracing::debug!("[app.emotes] глобальные наборы загружены, словарь применён");
+		})
+		.detach();
+
+		let chat_scroller = cx
+			.new(|cx| MessageScrollerState::new(0, cx).with_alignment(ListAlignment::Bottom));
+
 		Self {
 			state: cx.global::<StateGlobal>().state.clone(),
 			tab: Tab::All,
@@ -92,6 +201,8 @@ impl BaseRender {
 			window_handle,
 			message_input: None,
 			channel_inputs: Default::default(),
+			chat_scroller,
+			synced_pruned: 0,
 		}
 	}
 
@@ -153,7 +264,13 @@ impl Render for BaseRender {
 				.flex_row()
 				.items_center()
 				.gap_1()
-				.child(div().size(px(8.)).rounded_full().bg(rgb(link.color())))
+				.child(
+					// Иконка платформы в фирменном цвете (Task 15.9).
+					svg()
+						.path(platform.icon_path())
+						.text_color(rgb(platform.color()))
+						.size(px(16.)),
+				)
 				.child(Label::new(platform.label()))
 				.child(div().text_color(panel.border).child(link.label()));
 
@@ -184,8 +301,40 @@ impl Render for BaseRender {
 			tabs = tabs.child(tab_button(view.clone(), tab, self.tab));
 		}
 
-		// 6. Список сообщений (фильтрация — при построении дерева).
-		let list = messages_list(&self.state.read(cx), self.tab, &panel);
+		// 6. Список сообщений: MessageScroller — виртуализация (Task 15.3)
+		// + видимая полоса прокрутки (Task 15.4). Синхронизация количества
+		// строк и prune'ов головы истории (Task 15.6).
+		let (visible_count, pruned_total) = {
+			let s = self.state.read(cx);
+			(
+				s.messages.iter().filter(|m| self.tab.matches(m.platform)).count(),
+				s.pruned_total(),
+			)
+		};
+		if visible_count > 0 {
+			let dropped = pruned_total.saturating_sub(self.synced_pruned);
+			self.chat_scroller.update(cx, |s, scx| {
+				let old = s.item_count();
+				if dropped > 0 && dropped >= old {
+					// Голова уехала дальше, чем знает список — пересборка.
+					s.reset(visible_count, scx);
+					s.scroll_to_end(scx);
+				} else {
+					if dropped > 0 {
+						s.splice(0..dropped, 0, scx);
+					}
+					let now = s.item_count();
+					if visible_count > now {
+						s.append(visible_count - now, scx);
+					} else if visible_count < now {
+						s.reset(visible_count, scx);
+						s.scroll_to_end(scx);
+					}
+				}
+			});
+			self.synced_pruned = pruned_total;
+		}
+		let list = messages_list(self.state.read(cx), self.tab, &panel, &self.chat_scroller);
 
 		// 7. Поле ввода + отправка.
 		let message_input = self.message_input.clone().expect("инпут создан выше");
@@ -203,37 +352,44 @@ impl Render for BaseRender {
 					let handle = cx.global::<TokioGlobal>().0.handle().clone();
 					let keys: Vec<ConnectionKey> =
 						cx.global::<HubGlobal>().hub.lock().unwrap().connections();
+					let targets = keys.len();
 
-					// Эхо-сообщение в список (MVP: реальная отправка появится
-					// в фазе авторизации; адаптеры залогируют Unsupported).
+					// Честное эхо (Task 15.6): сначала отправляем, потом
+					// показываем сообщение со статусом доставки.
+					let mut delivered = 0usize;
+					{
+						let hub = cx.global::<HubGlobal>().hub.lock().unwrap();
+						handle.block_on(async {
+							for key in keys {
+								match hub.send(&key, text.clone()).await {
+									Ok(()) => delivered += 1,
+									Err(err) => tracing::warn!(
+										"[app] отправка в {} не удалась: {err}",
+										key.label()
+									),
+								}
+							}
+						});
+					}
+					let author = if targets == 0 {
+						"вы (нет подключения)"
+					} else if delivered == 0 {
+						"вы (не отправлено)"
+					} else {
+						"вы"
+					};
+
 					view.update(cx, |root, rcx| {
 						let echo_platform = match root.tab {
 							Tab::Channel(p) => p,
 							Tab::All => Platform::Twitch,
 						};
 						root.state.update(rcx, |s, s_cx| {
-							s.messages.push(ChatMessageView {
-								platform: echo_platform,
-								author: "вы".to_owned(),
-								color: None,
-								text: text.clone(),
-								time: ChatMessageView::now_hhmm(),
-								system: false,
-							});
+							s.push_view(echo_platform, author.to_owned(), None, text.clone(), false, Vec::new());
 							s_cx.notify();
 						});
 					});
 
-					{
-						let hub = cx.global::<HubGlobal>().hub.lock().unwrap();
-						handle.block_on(async {
-							for key in keys {
-								if let Err(err) = hub.send(&key, text.clone()).await {
-									tracing::warn!("[app] отправка в {} не удалась: {err}", key.label());
-								}
-							}
-						});
-					} // guard хаба отпущен до мутации cx
 					input.update(cx, |s, s_cx| s.set_value("", window, s_cx));
 				})
 		};
@@ -253,7 +409,7 @@ impl Render for BaseRender {
 			.flex_1()
 			.min_h_0()
 			.child(if self.chat_only { div() } else { tabs })
-			.child(list.flex_1())
+			.child(list)
 			.child(composer);
 
 		// 9. TitleBar: заголовок + тумблер «только чат» (иконка меняется)
@@ -410,28 +566,32 @@ fn connect_button(
 
 /// Кнопка вкладки с активным подчёркиванием.
 fn tab_button(view: Entity<BaseRender>, tab: Tab, active: Tab) -> Div {
-	let underline_color = match tab {
-		Tab::All => 0x808080,
-		Tab::Channel(p) => p.color(),
+	// Вкладка канала — с иконкой платформы (Task 15.9); «Все» — без.
+	let button = match tab {
+		Tab::All => Button::new(format!("tab-{}", tab.label())).label(tab.label()),
+		Tab::Channel(p) => Button::new(format!("tab-{}", tab.label()))
+			.icon(Icon::default().path(p.icon_path()))
+			.label(tab.label()),
 	};
-	let is_active = tab == active;
-
-	let button = Button::new(format!("tab-{}", tab.label()))
-		.label(tab.label())
-		.on_click(move |_, _window, cx| {
+	// Активная вкладка — сама кнопка в активном стиле (Task 15.9):
+	// не подчёркивание, а состояние кнопки.
+	let button = if tab == active {
+		button.primary()
+	} else {
+		button
+	};
+	let button = button.on_click(move |_, _window, cx| {
 			view.update(cx, |root, rcx| {
 				root.tab = tab;
+				// При смене вкладки показываем свежие сообщения хвоста.
+				root.chat_scroller.update(rcx, |s, scx| {
+					s.scroll_to_end(scx);
+				});
 				rcx.notify();
 			});
 		});
 
-	let underline = if is_active {
-		div().h(px(2.)).bg(rgb(underline_color))
-	} else {
-		div().h(px(2.))
-	};
-
-	div().flex().flex_col().child(button).child(underline)
+	div().flex().flex_col().child(button)
 }
 
 /// Фабрика транспорта по платформе: Twitch — реальный IRC-транспорт;

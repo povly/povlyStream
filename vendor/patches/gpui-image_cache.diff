@@ -1,0 +1,176 @@
+diff --git a/src/elements/image_cache.rs b/src/elements/image_cache.rs
+index 615b682..9951348 100644
+--- a/src/elements/image_cache.rs
++++ b/src/elements/image_cache.rs
+@@ -211,13 +211,41 @@ impl<T: ImageCache> ImageCacheProvider for Entity<T> {
+     }
+ }
+ 
++// PATCH(povly-stream): upstream «retain-all» никогда не выгружает
++// декодированные изображения — сотни гифок = сотни мегабайт навсегда
++// (документация выше обещает LRU, реализации нет). Добавлен expiration
++// pool: бюджет на суммарный объём декодированных кадров + LRU-выгрузка
++// с освобождением GPU-текстур (подход Chatterino). Вытесненная картинка
++// возвращается мгновенно: bytes остаются в дисковом кеше приложения.
++const IMAGE_CACHE_BUDGET_BYTES: usize = 96 * 1024 * 1024;
++/// Не выгружать то, что использовалось совсем недавно (живые элементы).
++const IMAGE_CACHE_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(30);
++
++/// PATCH(povly-stream): объём декодированных кадров картинки (RGBA на кадр).
++fn image_bytes(image: &RenderImage) -> usize {
++	(0..image.frame_count())
++		.map(|i| {
++			let size = image.size(i);
++			size.width.0 as usize * size.height.0 as usize * 4
++		})
++		.sum()
++}
++
+ /// An implementation of ImageCache, that uses an LRU caching strategy to unload images when the cache is full
+-pub struct RetainAllImageCache(FxHashMap<u64, ImageCacheItem>);
++pub struct RetainAllImageCache {
++	items: FxHashMap<u64, ImageCacheItem>,
++	/// PATCH(povly-stream): время последнего использования (для LRU).
++	last_used: FxHashMap<u64, std::time::Instant>,
++	/// PATCH(povly-stream): учтённый объём декодированных кадров по хешам.
++	decoded_bytes: FxHashMap<u64, usize>,
++	/// PATCH(povly-stream): суммарный объём учтённых кадров.
++	total_bytes: usize,
++}
+ 
+ impl fmt::Debug for RetainAllImageCache {
+     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+         f.debug_struct("HashMapImageCache")
+-            .field("num_images", &self.0.len())
++            .field("num_images", &self.items.len())
+             .finish()
+     }
+ }
+@@ -226,9 +254,14 @@ impl RetainAllImageCache {
+     /// Create a new image cache.
+     #[inline]
+     pub fn new(cx: &mut App) -> Entity<Self> {
+-        let e = cx.new(|_cx| RetainAllImageCache(FxHashMap::default()));
++        let e = cx.new(|_cx| RetainAllImageCache {
++            items: FxHashMap::default(),
++            last_used: FxHashMap::default(),
++            decoded_bytes: FxHashMap::default(),
++            total_bytes: 0,
++        });
+         cx.observe_release(&e, |image_cache, cx| {
+-            for (_, item) in std::mem::take(&mut image_cache.0) {
++            for (_, item) in std::mem::take(&mut image_cache.items) {
+                 if let Some(Ok(image)) = item.get() {
+                     cx.drop_image(image, None);
+                 }
+@@ -249,39 +282,102 @@ impl RetainAllImageCache {
+     ) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
+         let hash = hash(source);
+ 
+-        self.0
+-            .entry(hash)
+-            .or_insert_with(|| ImageCacheItem::new(source, cx))
+-            .use_image(window)
++        // PATCH(povly-stream): без двойного Borrow — вставка, штамп LRU,
++        // учёт объёма декодированных кадров и выгрузка по бюджету.
++        if !self.items.contains_key(&hash) {
++            self.items.insert(hash, ImageCacheItem::new(source, cx));
++        }
++        self.last_used.insert(hash, std::time::Instant::now());
++
++        let result = self.items.get(&hash).and_then(|item| item.use_image(window));
++
++        if let Some(Ok(image)) = self.items.get(&hash).and_then(|item| item.get()) {
++            if !self.decoded_bytes.contains_key(&hash) {
++                let bytes = image_bytes(&image);
++                self.decoded_bytes.insert(hash, bytes);
++                self.total_bytes += bytes;
++            }
++        }
++        self.evict_over_budget(hash, window, cx);
++
++        result
++    }
++
++    /// PATCH(povly-stream): expiration pool — при превышении бюджета
++    /// выгружаем самые давно неиспользуемые изображения (старше
++    /// `IMAGE_CACHE_MIN_AGE`, кроме текущего), освобождая GPU-текстуры.
++    fn evict_over_budget(&mut self, keep_hash: u64, window: &mut Window, cx: &mut App) {
++        if self.total_bytes <= IMAGE_CACHE_BUDGET_BYTES {
++            return;
++        }
++        let now = std::time::Instant::now();
++        let mut candidates: Vec<(u64, std::time::Instant)> = self
++            .last_used
++            .iter()
++            .map(|(hash, used)| (*hash, *used))
++            .filter(|(hash, used)| {
++                *hash != keep_hash && now.duration_since(*used) >= IMAGE_CACHE_MIN_AGE
++            })
++            .collect();
++        candidates.sort_by_key(|(_, used)| *used);
++
++        for (hash, _) in candidates {
++            if self.total_bytes <= IMAGE_CACHE_BUDGET_BYTES {
++                break;
++            }
++            let Some(bytes) = self.decoded_bytes.get(&hash).copied() else {
++                continue;
++            };
++            if let Some(item) = self.items.remove(&hash)
++                && let Some(Ok(image)) = item.get()
++            {
++                cx.drop_image(image, Some(window));
++            }
++            self.total_bytes -= bytes;
++            self.last_used.remove(&hash);
++            self.decoded_bytes.remove(&hash);
++            log::debug!(
++                "[patch(povly-stream)] image cache eviction: освободено {} байт, осталось {}",
++                bytes,
++                self.total_bytes
++            );
++        }
+     }
+ 
+     /// Clear the image cache.
+     pub fn clear(&mut self, window: &mut Window, cx: &mut App) {
+-        for (_, item) in std::mem::take(&mut self.0) {
++        for (_, item) in std::mem::take(&mut self.items) {
+             if let Some(Ok(image)) = item.get() {
+                 cx.drop_image(image, Some(window));
+             }
+         }
++        self.last_used.clear();
++        self.decoded_bytes.clear();
++        self.total_bytes = 0;
+     }
+ 
+     /// Remove the image from the cache by the given source.
+     pub fn remove(&mut self, source: &Resource, window: &mut Window, cx: &mut App) {
+         let hash = hash(source);
+-        if let Some(item) = self.0.remove(&hash)
++        if let Some(item) = self.items.remove(&hash)
+             && let Some(Ok(image)) = item.get()
+         {
+             cx.drop_image(image, Some(window));
+         }
++        if let Some(bytes) = self.decoded_bytes.remove(&hash) {
++            self.total_bytes -= bytes;
++        }
++        self.last_used.remove(&hash);
+     }
+ 
+     /// Returns the number of images in the cache.
+     pub fn len(&self) -> usize {
+-        self.0.len()
++        self.items.len()
+     }
+ 
+     /// Returns true if the cache is empty.
+     pub fn is_empty(&self) -> bool {
+-        self.0.is_empty()
++        self.items.is_empty()
+     }
+ }
+ 

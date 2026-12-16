@@ -11,8 +11,10 @@
 | Компонент | Технология | Версия |
 |-----------|-----------|--------|
 | Язык | Rust (edition 2024) | 0.1.0 |
-| UI-фреймворк | gpui-kit (экосистема GPUI / Zed) | 0.13.0 |
+| UI-фреймворк | gpui-kit (экосистема GPUI / Zed) | 1.0.0 |
 | Интеграция | twitch-irc (клиент IRC-чата Twitch) | 6.2.0 |
+| Кеш путей | dirs (`cache_dir` для кеша смайлов) | 6 |
+| HTTP gpui-мост | http_client (`gpui-pre-http-client`) + http + bytes | 0.3 / 1 / 1 |
 | Сборка | Cargo | — |
 
 ## Структура
@@ -23,7 +25,8 @@ povly-stream/
 │   ├── main.rs           # точка входа: tracing-subscriber → app (Composition Root)
 │   ├── app/              # запуск GPUI-платформы, окно
 │   ├── chat/             # ядро чата: модели (models.rs), порт ChatTransport (transport.rs)
-│   ├── infrastructure/   # logging.rs: tracing + мост log→tracing
+│   ├── emotes/           # смайлы BTTV/7TV/FFZ: модели, порт EmoteProvider, кеш (память+диск)
+│   ├── infrastructure/   # logging.rs: tracing + мост log→tracing; http_client.rs: мост gpui→reqwest
 │   └── ui/               # UI-модуль (каркас: сайдбар платформ)
 ├── target/               # артефакты сборки Cargo
 ├── docs/                 # документация

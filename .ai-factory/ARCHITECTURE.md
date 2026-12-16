@@ -30,6 +30,11 @@ src/
 │   ├── service.rs                 # «Сервис»: сценарии — подключение, подписка, обработка сообщений
 │   ├── transport.rs               # «Репозиторий»: порт (trait) + адаптер twitch-irc
 │   └── models.rs                  # Rich-модели домена: ChatMessage, Channel, Chatter, Badges
+├── emotes/                          # ── МОДУЛЬ СМАЙЛОВ (BTTV/7TV/FFZ) ──
+│   ├── mod.rs                     # публичный API модуля
+│   ├── models.rs                  # Rich-модели: Emote, EmoteSet, Provider, EmoteScope
+│   ├── provider.rs                # порт EmoteProvider: глобальный + канальный наборы
+│   └── cache.rs                   # двухуровневый кеш: память + диск (TTL, инвалидация)
 ├── state/                         # модуль состояния приложения (настройки, сессии)
 │   └── mod.rs
 └── infrastructure/                # ── кросс-модульная инфраструктура ──

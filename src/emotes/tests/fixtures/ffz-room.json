@@ -1,0 +1,12 @@
+{
+  "room": { "id": "123456", "set": "12345" },
+  "sets": {
+    "12345": {
+      "id": 12345,
+      "title": "Povly Room",
+      "emoticons": [
+        { "id": 42, "name": "povlyFFZ", "urls": { "1": "/emote/42/1", "2": "/emote/42/2" } }
+      ]
+    }
+  }
+}

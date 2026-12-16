@@ -5,7 +5,7 @@
 //! тему немедленно (State-driven: поменялся реестр/тема → перерисовка).
 
 use gpui_kit::component::{
-	button::{Button, ButtonVariants},
+	button::Button,
 	label::Label,
 	switch::Switch,
 	Theme, ThemeMode,

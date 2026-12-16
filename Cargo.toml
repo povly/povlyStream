@@ -4,17 +4,65 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-gpui-kit = "0.13.0"
+gpui-kit = "1.0.0"
 twitch-irc = "6.2.0"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-async-trait = "0.1"
-thiserror = "2"
-anyhow = "1"
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-futures = "0.3"
-log = "0.4"
-tracing-log = "0.2"
+tokio = { version = "1.54.2", features = [
+  "rt-multi-thread",
+  "macros",
+  "sync",
+  "time",
+] }
+reqwest = { version = "0.13.5", default-features = false, features = [
+  "json",
+  "rustls",
+] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+async-trait = "0.1.92"
+thiserror = "2.0.21"
+anyhow = "1.0.105"
+bytes = "1.12.2"
+dirs = "7.0.0"
+http = "1.6.0"
+http_client = { version = "0.3.0", package = "gpui_http_client" }
+rust-embed = "8.14.0"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+futures = "0.3.34"
+log = "0.4.35"
+tracing-log = "0.2.0"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
+[patch.crates-io]
+# Локальные патчи gpui: анимация GIF в неактивном/перекрытом окне + LRU-кеш
+# картинок (Task 15.2/15.6, решение пользователя 2026-12-12; перенос на
+# gpui-kit 1.0.0 / gpui 0.3.0 — 2026-12-16).
+#
+# vendor/gpui (движок, копия crates.io gpui-0.3.0):
+#   - src/elements/img.rs: кадры GIF продвигаются по wall-clock всегда
+#     (без гейта `window.is_window_active()`); wake-таймер на длительность
+#     GIF-кадра (`window.refresh()`) вместо vsync — экономит CPU; после сна
+#     дольше 3 кадров — продолжение с места остановки, без бёрст-промотки;
+#   - src/elements/image_cache.rs: RetainAllImageCache получил реальный
+#     LRU — бюджет 96 МБ декодированных кадров, выгрузка по возрасту с
+#     освобождением GPU-текстур (cx.drop_image).
+#   Патчи-диффы: vendor/patches/gpui-*.diff
+#
+# vendor/gpui_platform_linux (платформенный слой, копия gpui_platform_linux-0.3.0):
+#   - src/linux/x11/client.rs: update_refresh_loop — таймер кадров не
+#     останавливается для скрытого окна (RefreshState::Hidden не строится);
+#   - src/linux/wayland/window.rs: complete_frame — ветка
+#     PresentationFailed+RetryAfterPresent идёт в локальный retry
+#     (schedule_frame_retry) вместо compositor-колбэка, который для
+#     перекрытых поверхностей не приходит никогда.
+#   Патчи-диффы: vendor/patches/gpui_platform_linux-*.diff
+#
+# При обновлении gpui / gpui_platform_linux патчи нужно перенести в новые
+# вендорные копии заново (пометки `PATCH(povly-stream)`, см. рецепт в
+# docs/how-it-works.md).
+gpui = { path = "vendor/gpui" }
+gpui_platform_linux = { path = "vendor/gpui_platform_linux" }

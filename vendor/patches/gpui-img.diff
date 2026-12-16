@@ -1,0 +1,115 @@
+diff --git a/src/elements/img.rs b/src/elements/img.rs
+index 161bbf3..59538a8 100644
+--- a/src/elements/img.rs
++++ b/src/elements/img.rs
+@@ -1,9 +1,9 @@
+ use crate::{
+-    AnyElement, AnyImageCache, App, Asset, AssetLogger, Bounds, DefiniteLength, Element, ElementId,
+-    Entity, GlobalElementId, Hitbox, Image, ImageCache, InspectorElementId, InteractiveElement,
+-    Interactivity, LayoutId, Length, ObjectFit, Pixels, RenderImage, Resource, SharedString,
+-    SharedUri, StyleRefinement, Styled, Task, Window, decode_gif_image, decode_static_image,
+-    decode_webp_image, px,
++    AnyElement, AnyImageCache, App, AppContext as _, Asset, AssetLogger, Bounds, DefiniteLength,
++    Element, ElementId, Entity, GlobalElementId, Hitbox, Image, ImageCache, InspectorElementId,
++    InteractiveElement, Interactivity, LayoutId, Length, ObjectFit, Pixels, RenderImage, Resource,
++    SharedString, SharedUri, StyleRefinement, Styled, Task, Window, decode_gif_image,
++    decode_static_image, decode_webp_image, px,
+ };
+ use anyhow::{Result, anyhow};
+ 
+@@ -327,27 +327,45 @@ impl Element for Img {
+                             let frame_count = data.frame_count();
+                             let max_frame_index = frame_count.saturating_sub(1);
+ 
++                            let mut frame_due_in: Option<Duration> = None;
+                             if let Some(state) = &mut state {
+                                 state.frame_index = state.frame_index.min(max_frame_index);
+                                 if frame_count > 1 && !cx.reduce_motion() {
+-                                    if window.is_window_active() {
+-                                        let current_time = Instant::now();
+-                                        if let Some(last_frame_time) = state.last_frame_time {
+-                                            let elapsed = current_time - last_frame_time;
+-                                            let frame_duration =
+-                                                Duration::from(data.delay(state.frame_index));
+-
+-                                            if elapsed >= frame_duration {
+-                                                state.frame_index =
+-                                                    (state.frame_index + 1) % frame_count;
++                                    // PATCH(povly-stream): animate GIFs even when
++                                    // the window is not active — upstream freezes
++                                    // frame advancement for inactive windows, which
++                                    // stopped emote GIFs while another app had focus.
++                                    let current_time = Instant::now();
++                                    if let Some(last_frame_time) = state.last_frame_time {
++                                        let elapsed = current_time - last_frame_time;
++                                        let frame_duration =
++                                            Duration::from(data.delay(state.frame_index));
++
++                                        if elapsed >= frame_duration {
++                                            state.frame_index =
++                                                (state.frame_index + 1) % frame_count;
++                                            // PATCH(povly-stream): возврат из скрытого
++                                            // окна (niri/workspaces): накопленная пауза
++                                            // больше 3 кадров — не проматывать кадры
++                                            // бёрстом, а продолжить с места
++                                            // остановки (как видео на паузе).
++                                            if elapsed
++                                                > frame_duration.saturating_mul(3)
++                                            {
++                                                state.last_frame_time = Some(current_time);
++                                            } else {
++                                                let overshoot = elapsed - frame_duration;
+                                                 state.last_frame_time =
+-                                                    Some(current_time - (elapsed - frame_duration));
++                                                    Some(current_time - overshoot);
+                                             }
++                                            frame_due_in = Some(frame_duration);
+                                         } else {
+-                                            state.last_frame_time = Some(current_time);
++                                            frame_due_in = Some(frame_duration - elapsed);
+                                         }
+                                     } else {
+-                                        state.last_frame_time = None;
++                                        state.last_frame_time = Some(current_time);
++                                        frame_due_in =
++                                            Some(Duration::from(data.delay(state.frame_index)));
+                                     }
+                                 } else {
+                                     state.last_frame_time = None;
+@@ -392,10 +410,34 @@ impl Element for Img {
+ 
+                             if global_id.is_some()
+                                 && data.frame_count() > 1
+-                                && window.is_window_active()
++                                // PATCH(povly-stream): next frame regardless of
++                                // window focus (upstream gated on
++                                // is_window_active()), AND paced by the GIF's
++                                // own frame delay: NEVER ride vsync — always
++                                // arm a wake timer for the exact moment of the
++                                // gif's next frame. Requesting the next paint
++                                // right after an advance caused a second
++                                // non-advancing paint per gif frame (vsync
++                                // rate); timers alone paint at the gif rate,
++                                // cutting the CPU cost of continuous animation
++                                // (Chatterino paces the same way, 20ms tick).
+                                 && !cx.reduce_motion()
+                             {
+-                                window.request_animation_frame();
++                                if let Some(due_in) = frame_due_in {
++                                    let handle = window.window_handle();
++                                    cx.spawn(async move |cx| {
++                                        cx.background_executor().timer(due_in).await;
++                                        // `request_animation_frame()` is
++                                        // phase-gated (reads current_view) and
++                                        // PANICKED from this timer outside a
++                                        // frame — `refresh()` is the safe wake.
++                                        let _ = cx.update_window(
++                                            handle,
++                                            |_, window, _| window.refresh(),
++                                        );
++                                    })
++                                    .detach();
++                                }
+                             }
+                         }
+                         Some(_err) => {

@@ -21,6 +21,8 @@ pub enum MessageError {
 	TooLong(usize),
 	#[error("неизвестная платформа: {0}")]
 	UnknownPlatform(String),
+	#[error("битая позиция смайла: {start}..{end}")]
+	BadRange { start: usize, end: usize },
 }
 
 /// Платформа мультичата. Доменный ключ: UI-enum (`ui/platforms.rs`)
@@ -94,14 +96,54 @@ impl Author {
 	}
 }
 
+/// Позиционная аннотация родного смайла платформы: диапазон символов
+/// `[start, end)` в тексте сообщения + идентификатор для CDN платформы
+/// (Twitch передаёт их в теге `emotes`; картинка без токена —
+/// `static-cdn.jtvnw.net/emoticons/v2/<id>/default/dark/<n>.0`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeEmote {
+	pub id: String,
+	pub start: usize,
+	pub end: usize,
+}
+
+impl NativeEmote {
+	/// Создание с валидацией: id не пустой, `start < end` (DEBUG-лог
+	/// количества — у [`ChatMessage::with_native_emotes`], WARN отбраковки
+	/// здесь — требования логирования Task 15.1).
+	pub fn new(id: impl Into<String>, start: usize, end: usize) -> Result<Self, MessageError> {
+		let id = id.into();
+		if id.trim().is_empty() {
+			tracing::warn!("[chat.models] аннотация смайла отбракована: пустой id");
+			return Err(MessageError::BadRange { start, end });
+		}
+		if start >= end {
+			tracing::warn!(
+				id = %id,
+				start,
+				end,
+				"[chat.models] аннотация смайла отбракована: битая позиция"
+			);
+			return Err(MessageError::BadRange { start, end });
+		}
+		Ok(Self { id, start, end })
+	}
+}
+
 /// Сообщение чата. Создаётся только через [`ChatMessage::new`] —
 /// конструктор валидирует инварианты (ARCHITECTURE.md, Rich-модели).
 #[derive(Debug, Clone)]
 pub struct ChatMessage {
 	platform: Platform,
 	channel: String,
+	/// Платформенный id канала (Twitch user id) — ключ канальных наборов
+	/// смайлов (Task 15.7); `None`, если платформа его не отдала.
+	channel_id: Option<String>,
 	author: Author,
 	text: String,
+	/// Родные смайлы платформы (позиции в тексте); пусто, если адаптер
+	/// не передал аннотации.
+	emotes: Vec<NativeEmote>,
 }
 
 impl ChatMessage {
@@ -131,8 +173,10 @@ impl ChatMessage {
 		let message = Self {
 			platform,
 			channel: channel.into(),
+			channel_id: None,
 			author,
 			text: trimmed,
+			emotes: Vec::new(),
 		};
 
 		tracing::debug!(
@@ -153,12 +197,40 @@ impl ChatMessage {
 		&self.channel
 	}
 
+	/// Платформенный id канала (Twitch user id), если платформа его отдала.
+	pub fn channel_id(&self) -> Option<&str> {
+		self.channel_id.as_deref()
+	}
+
+	/// Платформенный id канала (builder; Twitch-транспорт передаёт
+	/// `channel_id` из Privmsg — Task 15.7).
+	pub fn with_channel_id(mut self, channel_id: impl Into<String>) -> Self {
+		self.channel_id = Some(channel_id.into());
+		self
+	}
+
 	pub fn author(&self) -> &Author {
 		&self.author
 	}
 
 	pub fn text(&self) -> &str {
 		&self.text
+	}
+
+	/// Родные смайлы платформы с позициями в тексте (может быть пусто).
+	pub fn emotes(&self) -> &[NativeEmote] {
+		&self.emotes
+	}
+
+	/// Позиционные аннотации родных смайлов (builder). Twitch-транспорт
+	/// переносит сюда разобранный тег `emotes` (Task 15.1).
+	pub fn with_native_emotes(mut self, emotes: Vec<NativeEmote>) -> Self {
+		tracing::debug!(
+			count = emotes.len(),
+			"[chat.models] позиционные смайлы приложены к сообщению"
+		);
+		self.emotes = emotes;
+		self
 	}
 }
 

@@ -41,7 +41,7 @@ GPUI — это UI-фреймворк Zed (Rust, immediate-retention гибри�
 
 | Крейт | Зачем | Почему такой |
 |-------|-------|--------------|
-| `gpui-kit 0.13` | UI | см. §2; тянет gpui+компоненты сам |
+| `gpui-kit 1.0` | UI | см. §2; тянет gpui+компоненты сам; см. §3.1 про вендор |
 | `twitch-irc 6.2` | IRC-чат Twitch | умеет анонимный вход (чтение без токена), rustls, reconnect |
 | `tokio` | async-runtime | twitch-irc и будущие транспорты на нём; фичи `rt-multi-thread, macros, sync` |
 | `reqwest` (json, rustls-tls) | HTTP: Helix, BTTV/7TV, YouTube innertube | `rustls` вместо openssl — нет системной зависимости, проще кросс-сборка |
@@ -56,6 +56,52 @@ GPUI — это UI-фреймворк Zed (Rust, immediate-retention гибри�
 | `log` | legacy-фасад для gpui | в наш код идёт через мост `tracing-log` |
 
 **Два лог-фасада — почему:** экосистема расколота на `log` (старый, простой) и `tracing` (структурированный, спановый). gpui-компоненты пишут в `log`. С появлением сетевого слоя перешли на `tracing` + мост `tracing-log`: наш код — `tracing::*`, записи gpui мостятся в тот же подписчик. `env_logger` из старого каркаса убран.
+
+### 3.1. Вендорные патчи gpui (`vendor/`) и рецепт обновления
+
+Два крейта экосистемы вендорятся с нашими правками (маркеры `PATCH(povly-stream)`,
+диффы в `vendor/patches/`, включение — секция `[patch.crates-io]` в `Cargo.toml`):
+
+| Вендор | Источник | Что патчится |
+|--------|----------|--------------|
+| `vendor/gpui` | crates.io `gpui 0.3.0` (движок) | `elements/img.rs` — GIF-анимация без гейта активности окна + wake-таймер по длительности кадра; `elements/image_cache.rs` — LRU-выгрузка по бюджету 96 МБ декодированных кадров |
+| `vendor/gpui_platform_linux` | crates.io `gpui_platform_linux 0.3.0` (платформа) | `linux/x11/client.rs` — refresh-луп для скрытых окон; `linux/wayland/window.rs` — локальный retry кадров для перекрытых окон |
+
+**Обновление на следующую версию gpui-kit:**
+
+```bash
+# 1. Проверить, что вышло
+cargo search gpui-kit --limit 3
+
+# 2. В Cargo.toml поднять версии: gpui-kit = "1.x" и алиас http_client
+#    (package = "gpui_http_client") — под версию, которую тянет новый gpui-kit.
+
+# 3. Разрешить и скачать новые исходники
+cargo update -p gpui-kit
+
+# 4. Освежить вендор движка (версию смотри в Cargo.lock после шага 3)
+rm -rf vendor/gpui
+cp -r ~/.cargo/registry/src/index.crates.io-*/gpui-<версия> vendor/gpui
+cd vendor/gpui
+git apply -p1 ../patches/gpui-*.diff
+# запасной путь, если контекст разъехался: patch -p1 --fuzz=3 < ../patches/gpui-img.diff
+# если apply отказался совсем — правки переносятся руками, diff и маркеры служат картой
+cd ../..
+
+# 5. То же для платформы, если она менялась в новой версии
+rm -rf vendor/gpui_platform_linux
+cp -r ~/.cargo/registry/src/index.crates.io-*/gpui_platform_linux-<версия> vendor/gpui_platform_linux
+cd vendor/gpui_platform_linux
+git apply -p1 ../patches/gpui_platform_linux-*.diff
+cd ../..
+
+# 6. Проверка: 13 маркеров (3 img + 7 image_cache + 2 x11 + 1 wayland) и сборка
+grep -rc 'PATCH(povly-stream)' vendor
+cargo check
+```
+
+Semver-совместимые обновления (`0.3.x`) обычно накатываются без правок;
+скачки минорной части апстрима могут потребовать переноса руками.
 
 ## 4. Конфиги вокруг кода
 

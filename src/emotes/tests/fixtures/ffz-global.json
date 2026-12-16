@@ -1,0 +1,12 @@
+{
+  "default_sets": ["3"],
+  "sets": {
+    "3": {
+      "id": 3,
+      "title": "Global Emoticons",
+      "emoticons": [
+        { "id": 1, "name": "KCArgH", "urls": { "1": "/emote/1/1", "2": "/emote/1/2", "4": "/emote/1/4" } }
+      ]
+    }
+  }
+}

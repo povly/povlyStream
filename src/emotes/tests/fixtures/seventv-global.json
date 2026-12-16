@@ -1,0 +1,8 @@
+{
+  "id": "61f1405ab1fbcd7931e2b123",
+  "name": "Global Emotes",
+  "emotes": [
+    { "id": "61f2b7b1001f1e3a473c3bd4", "name": "SKERRIED", "data": { "animated": false } },
+    { "id": "621b9871021b9a6ba04d844b", "name": "DrCirk", "data": { "animated": true } }
+  ]
+}

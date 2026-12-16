@@ -1,0 +1,34 @@
+diff --git a/src/linux/wayland/window.rs b/src/linux/wayland/window.rs
+index d3df641..312ce3f 100644
+--- a/src/linux/wayland/window.rs
++++ b/src/linux/wayland/window.rs
+@@ -980,7 +980,7 @@ impl WaylandWindowStatePtr {
+     }
+ 
+     fn complete_frame(&self) {
+-        let mut state = self.state.borrow_mut();
++        let state = self.state.borrow();
+ 
+         let frame_loop = self.frame_loop.get();
+         if frame_loop == FrameLoop::AwaitingCallback {
+@@ -994,12 +994,14 @@ impl WaylandWindowStatePtr {
+             if frame_loop == FrameLoop::PresentationFailed
+                 && state.presentation == PresentationState::RetryAfterPresent
+             {
+-                if state.pending_frame_callback.is_none() {
+-                    let callback = state.surface.frame(&state.globals.qh, state.surface.id());
+-                    state.pending_frame_callback = Some(callback);
+-                }
+-                state.surface.commit();
+-                self.frame_loop.set(FrameLoop::AwaitingCallback);
++                // PATCH(povly-stream): retry locally instead of waiting for a
++                // compositor frame callback — occluded surfaces never receive
++                // one, which froze GIF animation for covered windows.
++                self.frame_loop.set(FrameLoop::RetryScheduled);
++                let surface_id = state.surface.id();
++                let client = state.client.clone();
++                drop(state);
++                client.schedule_frame_retry(&surface_id);
+                 return;
+             }
+ 

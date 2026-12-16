@@ -6,8 +6,15 @@
 
 use gpui_kit::{Entity, Global};
 
-use crate::chat::models::ChatEvent;
+use crate::chat::models::{ChatEvent, NativeEmote};
+use crate::emotes::tokenize::{EmoteDictionary, MessageSegment, segment_with_native};
 use crate::ui::platforms::{LinkState, Platform};
+use std::collections::HashMap;
+use std::rc::Rc;
+
+/// Лимит истории сообщений: старше — батчево удаляются с головы
+/// (Task 15.6). Память ограничена, длинные стримы не раздувают UI.
+const MAX_HISTORY: usize = 3000;
 
 /// GPUI-глобал с entity состояния — доступ из любой точки приложения
 /// (`cx.global::<StateGlobal>()`), регистрируется в Composition Root.
@@ -20,11 +27,21 @@ impl Global for StateGlobal {}
 /// Строка чата для отображения (DTO вьюх; домен — `chat::models`).
 #[derive(Debug, Clone)]
 pub struct ChatMessageView {
+	/// Стабильный уникальный id в окне: element-id смайлов строятся от
+	/// него — дубликаты ломают состояние ховера/тултипов gpui (Task 15.4).
+	pub id: usize,
 	pub platform: Platform,
 	pub author: String,
 	/// Цвет автора от платформы (hex-строка "#RRGGBB"), если есть.
 	pub color: Option<String>,
 	pub text: String,
+	/// Позиционные аннотации родных смайлов — хранятся, чтобы пересобрать
+	/// сегменты после обновления словаря (Task 15.1).
+	pub native_emotes: Vec<NativeEmote>,
+	/// Готовые сегменты `Text`/`Emote`: токенизация выполняется один раз
+	/// при поступлении сообщения; render только отрисовывает (тяжёлый
+	/// парсинг в render запрещён ARCHITECTURE.md).
+	pub segments: Vec<MessageSegment>,
 	/// «19:41» — отформатировано заранее, чтобы render не форматировал.
 	pub time: String,
 	/// Системное сообщение (подписка, суперчат, notice) — серым.
@@ -51,6 +68,25 @@ pub struct AppState {
 	pub messages: Vec<ChatMessageView>,
 	/// Статусы подключений по `Platform::ALL`.
 	pub links: [LinkState; Platform::ALL.len()],
+	/// Словарь смайлов для токенизации при рендере. Пустой до завершения
+	/// фоновой загрузки глобальных наборов (`emotes::bootstrap_dictionary`).
+	pub emote_dictionary: EmoteDictionary,
+	/// Rc-снапшот истории для рендера: пересобирается при добавлении
+	/// сообщения / обновлении словаря, render клонирует только указатель
+	/// (без него — клон всех сообщений на каждый кадр, Task 15.4).
+	pub snapshot: Rc<Vec<ChatMessageView>>,
+	/// Счётчик id сообщений (Task 15.6): после prune длина вектора
+	/// перестаёт быть уникальной — id живёт отдельно.
+	next_message_id: usize,
+	/// Сколько сообщений удалено с головы с момента старта; скроллер
+	/// синхронизируется по дельте (Task 15.6).
+	pruned_total: usize,
+	/// Twitch user id по логину канала — ключ канальных наборов смайлов
+	/// (Task 15.7).
+	twitch_channel_ids: HashMap<String, String>,
+	/// Каналы, чей user id узнан впервые и ещё не загружен (drain-очередь
+	/// для pump'а, Task 15.7).
+	pending_channel_ids: Vec<String>,
 }
 
 impl AppState {
@@ -59,7 +95,96 @@ impl AppState {
 		Self {
 			messages: Vec::new(),
 			links: [LinkState::Offline; Platform::ALL.len()],
+			emote_dictionary: EmoteDictionary::empty(),
+			snapshot: Rc::new(Vec::new()),
+			next_message_id: 0,
+			pruned_total: 0,
+			twitch_channel_ids: HashMap::new(),
+			pending_channel_ids: Vec::new(),
 		}
+	}
+
+	/// Пересобрать Rc-снапшот истории (после мутаций `messages`).
+	fn rebuild_snapshot(&mut self) {
+		self.snapshot = Rc::new(self.messages.clone());
+	}
+
+	/// Заменить словарь смайлов (после фоновой загрузки наборов) и
+	/// пересобрать сегменты истории — смайлы появляются и в старых
+	/// сообщениях.
+	pub fn set_emote_dictionary(&mut self, dictionary: EmoteDictionary) {
+		tracing::info!(
+			codes = dictionary.len(),
+			"[app.state] словарь смайлов обновлён"
+		);
+		self.emote_dictionary = dictionary;
+
+		for message in &mut self.messages {
+			message.segments = segment_with_native(
+				&self.emote_dictionary,
+				&message.text,
+				&message.native_emotes,
+			);
+		}
+		tracing::debug!(
+			count = self.messages.len(),
+			"[app.state] сегменты истории пересобраны"
+		);
+		self.rebuild_snapshot();
+	}
+
+	/// Добавить сообщение: токенизация здесь — один раз на сообщение
+	/// (render отрисовывает готовые сегменты).
+	pub fn push_view(
+		&mut self,
+		platform: Platform,
+		author: String,
+		color: Option<String>,
+		text: String,
+		system: bool,
+		native_emotes: Vec<NativeEmote>,
+	) {
+		let segments = segment_with_native(&self.emote_dictionary, &text, &native_emotes);
+		// id из отдельного счётчика: после prune длина вектора уникальности
+		// не гарантирует (Task 15.6).
+		let id = self.next_message_id;
+		self.next_message_id += 1;
+		self.messages.push(ChatMessageView {
+			id,
+			platform,
+			author,
+			color,
+			text,
+			native_emotes,
+			segments,
+			time: ChatMessageView::now_hhmm(),
+			system,
+		});
+
+		// Батчевый prune с головы при превышении лимита (Task 15.6).
+		if self.messages.len() > MAX_HISTORY {
+			let excess = self.messages.len() - MAX_HISTORY;
+			self.messages.drain(0..excess);
+			self.pruned_total += excess;
+			tracing::debug!(
+				dropped = excess,
+				total_dropped = self.pruned_total,
+				"[app.state] история подрезана до {MAX_HISTORY}"
+			);
+		}
+		self.rebuild_snapshot();
+	}
+
+	/// Сколько сообщений удалено с головы за всё время — дельта нужна
+	/// скроллеру для splice-синхронизации (Task 15.6).
+	pub fn pruned_total(&self) -> usize {
+		self.pruned_total
+	}
+
+	/// Забрать каналы, чей Twitch user id узнан впервые (Task 15.7):
+	/// pump по ним фоново грузит канальные наборы смайлов.
+	pub fn take_pending_channel_ids(&mut self) -> Vec<String> {
+		std::mem::take(&mut self.pending_channel_ids)
 	}
 
 	/// Применить событие хаба к состоянию. Логи отбраковки — WARN.
@@ -71,24 +196,42 @@ impl AppState {
 					len = m.text().len(),
 					"[app.state] сообщение в состояние"
 				);
-				self.messages.push(ChatMessageView {
-					platform: m.platform(),
-					author: m.author().display_name().to_owned(),
-					color: m.author().color.clone(),
-					text: m.text().to_owned(),
-					time: ChatMessageView::now_hhmm(),
-					system: false,
-				});
+
+				// Twitch user id канала — впервые? Ставим канал в очередь
+				// канальных наборов смайлов (Task 15.7).
+				if m.platform() == Platform::Twitch && let Some(channel_id) = m.channel_id() {
+					let login = m.channel();
+					if let std::collections::hash_map::Entry::Vacant(entry) =
+						self.twitch_channel_ids.entry(login.to_owned())
+					{
+						entry.insert(channel_id.to_owned());
+						self.pending_channel_ids.push(channel_id.to_owned());
+						tracing::debug!(
+							channel = login,
+							user_id = channel_id,
+							"[app.state] канал в очереди канальных наборов"
+						);
+					}
+				}
+
+				self.push_view(
+					m.platform(),
+					m.author().display_name().to_owned(),
+					m.author().color.clone(),
+					m.text().to_owned(),
+					false,
+					m.emotes().to_vec(),
+				);
 			}
 			ChatEvent::System { platform, text, .. } => {
-				self.messages.push(ChatMessageView {
-					platform: *platform,
-					author: String::new(),
-					color: None,
-					text: text.clone(),
-					time: ChatMessageView::now_hhmm(),
-					system: true,
-				});
+				self.push_view(
+					*platform,
+					String::new(),
+					None,
+					text.clone(),
+					true,
+					Vec::new(),
+				);
 			}
 			ChatEvent::Connected { platform, channel } => {
 				tracing::info!("[app.state] связь онлайн: {}#{}", platform.label(), channel);
@@ -110,14 +253,14 @@ impl AppState {
 			(Platform::Kick, "streamfan", Some("#53FC18"), "привет из кика"),
 			(Platform::Twitch, "МодераторНика", Some("#1E90FF"), "напоминаю про правила чата"),
 		] {
-			self.messages.push(ChatMessageView {
+			self.push_view(
 				platform,
-				author: author.to_owned(),
-				color: color.map(|c| c.to_owned()),
-				text: text.to_owned(),
-				time: ChatMessageView::now_hhmm(),
-				system: false,
-			});
+				author.to_owned(),
+				color.map(|c| c.to_owned()),
+				text.to_owned(),
+				false,
+				Vec::new(),
+			);
 		}
 		self
 	}

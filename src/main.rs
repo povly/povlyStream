@@ -1,7 +1,9 @@
 //! Точка входа povly-stream: логирование → приложение (Composition Root).
 
 mod app;
+mod assets;
 mod chat;
+mod emotes;
 mod infrastructure;
 mod state;
 mod twitch;

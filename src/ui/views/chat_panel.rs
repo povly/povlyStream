@@ -1,9 +1,23 @@
-//! Рендер панели сообщений: фильтрация по вкладке и строки чата.
+//! Рендер панели сообщений: виртуализированный `list` (только видимые
+//! элементы в дереве — GIF-смайлы анимируются лишь у видимых сообщений,
+//! Task 15.3). Текст сообщения токенизируется словарём смайлов
+//! (`emotes::tokenize`) на сегменты: текст — как был, смайлы —
+//! картинками `img()` (docs/gpui-kit.md §5).
 
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::*;
 
+use crate::app::{EmoteGlobal, TokioGlobal};
+use crate::emotes::images::{ext_from_url, ImageCache};
+use crate::emotes::models::Emote;
+use crate::emotes::tokenize::MessageSegment;
 use crate::state::AppState;
-use crate::ui::platforms::Platform;
+use crate::state::StateGlobal;
 use crate::ui::view_models::Tab;
 
 /// Цвета панели, снятые с активной темы (`cx.theme().colors`) —
@@ -15,46 +29,73 @@ pub struct PanelColors {
 	pub foreground: Hsla,
 }
 
-/// Дерево элементов списка сообщений. `id("messages")` обязателен для
-/// скролла (см. docs/gpui-kit.md §8); фильтрация — обычный `filter`
-/// при построении дерева, отдельного состояния «по вкладкам» нет.
-pub fn messages_list(state: &AppState, tab: Tab, colors: &PanelColors) -> Stateful<Div> {
-	let mut list = div().flex().flex_col().gap_1().p_1().size_full();
+/// Список сообщений: `MessageScroller` из gpui-component — виртуализация
+/// (строятся только элементы в вьюпорте + overdraw: GIF-смайлы анимируются
+/// лишь у видимых сообщений), видимая полоса прокрутки, follow-tail и
+/// кнопка «вниз» из коробки (Task 15.4).
+pub fn messages_list(
+	state: &AppState,
+	tab: Tab,
+	colors: &PanelColors,
+	scroller: &Entity<MessageScrollerState>,
+) -> AnyElement {
+	// Rc-снапшот истории: клонируем только указатель, не сами сообщения
+	// (Task 15.4 — без клона всех текстов/сегментов на каждый кадр).
+	let snapshot = Rc::clone(&state.snapshot);
+	let indices: Rc<Vec<usize>> = Rc::new(
+		snapshot
+			.iter()
+			.enumerate()
+			.filter(|(_, m)| tab.matches(m.platform))
+			.map(|(ix, _)| ix)
+			.collect(),
+	);
 
-	let mut shown = 0usize;
-	for message in state.messages.iter().filter(|m| tab.matches(m.platform)) {
-		shown += 1;
-		list = list.child(message_row(message, colors));
+	if indices.is_empty() {
+		return div()
+			.id("messages-empty")
+			.flex()
+			.flex_col()
+			.size_full()
+			.bg(colors.background)
+			.border_1()
+			.border_color(colors.border)
+			.rounded_md()
+			.p_1()
+			.text_color(colors.foreground)
+			.child("Сообщений пока нет — подключите платформу в сайдбаре")
+			.into_any_element();
 	}
 
-	if shown == 0 {
-		list = list.child(
-			div()
-				.text_color(colors.foreground)
-				.child("Сообщений пока нет — подключите платформу в сайдбаре"),
-		);
-	}
-
-	div()
-		.id("messages")
-		.flex()
-		.flex_col()
-		.size_full()
-		.overflow_y_scroll()
-		.bg(colors.background)
-		.border_1()
-		.border_color(colors.border)
-		.rounded_md()
-		.child(list)
+	let colors = *colors;
+	// Дефолтные стили строк MessageScroller: px_3 по бокам и pb_8 (32px!)
+	// снизу между сообщениями — переопределяем на чатовые отступы
+	// (refinement применяется после дефолтов, Task 15.4).
+	let row_style = StyleRefinement::default().pb(px(6.)).pl(px(4.)).pr(px(4.));
+	let list_style = StyleRefinement::default().pt(px(4.)).pb(px(4.));
+	MessageScroller::new("messages", scroller.clone(), move |ix, _window, cx| {
+		let images = cx.global::<EmoteGlobal>().images.clone();
+		message_row(&snapshot[indices[ix]], &colors, cx, &images).into_any_element()
+	})
+	.with_jump_button_label("К свежим")
+	.with_row_style(row_style)
+	.with_list_style(list_style)
+	.scrollbar(true)
+	.flex_1()
+	.bg(colors.background)
+	.border_1()
+	.border_color(colors.border)
+	.rounded_md()
+	.into_any_element()
 }
 
-/// Одна строка чата: [время] [точка платформы] автор: текст.
-fn message_row(message: &crate::state::ChatMessageView, colors: &PanelColors) -> Div {
-	let dot = div()
-		.size(px(8.))
-		.rounded_full()
-		.bg(rgb(message.platform.color()));
-
+/// Одна строка чата: [иконка платформы] автор: текст/смайлы.
+fn message_row(
+	message: &crate::state::ChatMessageView,
+	colors: &PanelColors,
+	cx: &mut App,
+	images: &Arc<ImageCache>,
+) -> Div {
 	let author_color = message
 		.color
 		.as_deref()
@@ -67,7 +108,13 @@ fn message_row(message: &crate::state::ChatMessageView, colors: &PanelColors) ->
 		.flex_row()
 		.items_center()
 		.gap_1()
-		.child(dot)
+		.child(
+			// Иконка платформы в фирменном цвете (Task 15.9) вместо точки.
+			svg()
+				.path(message.platform.icon_path())
+				.text_color(rgb(message.platform.color()))
+				.size(px(14.)),
+		)
 		.child(
 			div()
 				.text_color(if message.system { colors.border } else { author_color })
@@ -79,12 +126,171 @@ fn message_row(message: &crate::state::ChatMessageView, colors: &PanelColors) ->
 		)
 		.child(div().text_color(colors.border).child(message.time.clone()));
 
+	// Тело: готовые сегменты Text/Emote из состояния (токенизация —
+	// при поступлении сообщения; здесь только отрисовка).
+	let mut body = div()
+		.flex()
+		.flex_row()
+		.flex_wrap()
+		.items_center()
+		.gap_px()
+		.text_color(colors.foreground);
+
+	for (index, segment) in message.segments.iter().enumerate() {
+		match segment {
+			MessageSegment::Text(text) => {
+				body = body.child(div().child(text.clone()));
+			}
+			MessageSegment::Emote(emote) => {
+				body = body.child(emote_element(emote, index, message.id, colors.border, cx, images));
+			}
+		}
+	}
 	div()
 		.flex()
 		.flex_col()
 		.gap_px()
 		.child(head)
-		.child(div().text_color(colors.foreground).child(message.text.clone()))
+		.child(body)
+}
+
+/// Элемент смайла (Task 15.8): картинка из дискового кеша по пути
+/// `images/<provider>/<id>-2x.<ext>` — качается лениво один раз, дальше
+/// рендер без сети. Пока файла нет — скелетон и фоновая загрузка (после
+/// неё notify → перерисовка уже с файлом). Ошибка загрузки — код текстом.
+/// Масштаб строки 2x (28px хватает и на HiDPI; decoded-кадры в памяти
+/// в разы меньше 4x). Ховер — тултип с крупным превью по URL (max-scale).
+/// Element-id строится от id сообщения — дубликаты в окне ломают
+/// ховер/тултип (Task 15.4).
+fn emote_element(
+	emote: &Emote,
+	index: usize,
+	message_id: usize,
+	skeleton: Hsla,
+	cx: &mut App,
+	images: &Arc<ImageCache>,
+) -> AnyElement {
+	// Строка рендерится в 28px — хватает масштаба 2x (56px на HiDPI).
+	// Декодированные кадры гифки живут в памяти всё время (RGBA на кадр):
+	// 4x-вариант (256px) — это ~8МБ на одну гифку против ~0.5МБ у 2x.
+	// Максимум берём только для ховер-превью (грузится по требованию).
+	let url = emote.url(2).or_else(|| emote.best_url());
+	let Some(url) = url else {
+		return div().child(emote.code().to_owned()).into_any_element();
+	};
+
+	let scale = 2u8;
+	let ext = ext_from_url(url);
+	let path = images.path_for(emote.provider(), emote.id(), scale, ext);
+
+	if !images.ready_or_started(url, &path) {
+		// Файла нет и загрузка ещё не начата — начинаем (in-flight гасит
+		// дубликаты от соседних экземпляров того же смайла) и показываем
+		// скелетон: после загрузки notify перерисует уже с файлом.
+		start_image_download(cx, images, url, path);
+		return div()
+			.size(px(28.))
+			.rounded_sm()
+			.bg(skeleton)
+			.into_any_element();
+	}
+
+	let fallback_code = emote.code().to_owned();
+	let tooltip_code = emote.code().to_owned();
+	let tooltip_provider = emote.provider().slug().to_owned();
+	let tooltip_url = emote.best_url().unwrap_or(url).to_owned();
+
+	img(path)
+		.id(format!("emote-{message_id}-{index}"))
+		.size(px(28.))
+		.with_loading(move || {
+			div()
+				.size(px(28.))
+				.rounded_sm()
+				.bg(skeleton)
+				.into_any_element()
+		})
+		.with_fallback(move || {
+			div()
+				.text_color(rgb(0x808080))
+				.child(fallback_code.clone())
+				.into_any_element()
+		})
+		.tooltip(move |window, cx| {
+			emote_tooltip(&tooltip_url, &tooltip_code, &tooltip_provider, window, cx)
+		})
+		.into_any_element()
+}
+
+/// Фоновая загрузка картинки в дисковый кеш: скачивание — в tokio
+/// (reqwest требует tokio-контекст), по завершении — notify состояния,
+/// чтобы перерисоваться уже с файлом. Дедупликация — в ImageCache.
+fn start_image_download(cx: &mut App, images: &Arc<ImageCache>, url: &str, path: PathBuf) {
+	let images = Arc::clone(images);
+	let url = url.to_owned();
+	let tokio = cx.global::<TokioGlobal>().0.handle().clone();
+
+	cx.spawn(async move |cx| {
+		let task_images = Arc::clone(&images);
+		let task_url = url.clone();
+		let outcome = match tokio
+			.spawn(async move { task_images.download(&task_url, path).await })
+			.await
+		{
+			Ok(Ok(())) => {
+				images.mark_done(&url);
+				tracing::debug!(url, "[emotes.images] картинка закеширована");
+				true
+			}
+			Ok(Err(err)) => {
+				images.mark_done(&url);
+				tracing::warn!(url, %err, "[emotes.images] загрузка не удалась");
+				false
+			}
+			Err(err) => {
+				images.mark_done(&url);
+				tracing::warn!(url, %err, "[emotes.images] задача загрузки упала");
+				false
+			}
+		};
+
+		if outcome {
+			let _ = cx.update(|app| {
+				let state = app.global::<StateGlobal>().state.clone();
+				state.update(app, |_, s_cx| s_cx.notify());
+			});
+		}
+	})
+	.detach();
+}
+
+/// Тултип-превью смайла: крупная картинка + код + провайдер (Task 15.2).
+fn emote_tooltip(
+	url: &str,
+	code: &str,
+	provider: &str,
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyView {
+	let url = url.to_owned();
+	let code = code.to_owned();
+	let caption = format!("{code} · {provider}");
+
+	Tooltip::element(move |_, _| {
+		div()
+			.flex()
+			.flex_col()
+			.items_center()
+			.gap_1()
+			.child(
+				img(url.clone())
+					.id(format!("emote-zoom-{code}"))
+					.size(px(128.)),
+			)
+			.child(caption.clone())
+			.into_any_element()
+	})
+	.build(window, cx)
 }
 
 /// "#RRGGBB" → u32 для `rgb(...)`; невалидные значения → None (fallback).

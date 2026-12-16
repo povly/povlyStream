@@ -1,0 +1,11 @@
+{
+  "id": "123456",
+  "name": "povly",
+  "displayName": "Povly",
+  "channelEmotes": [
+    { "id": "5e9c26f6d6c5d3253dc7a5fa", "code": "povlyHop", "animated": false }
+  ],
+  "sharedEmotes": [
+    { "id": "5e76cf7f8ee02b55412eb372", "code": "kkonaWide", "animated": false, "userId": "999", "creator": "someone" }
+  ]
+}

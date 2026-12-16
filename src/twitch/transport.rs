@@ -14,7 +14,7 @@ use async_trait::async_trait;
 use twitch_irc::message::{RGBColor, ServerMessage, TwitchUserBasics};
 use twitch_irc::{ClientConfig, SecureTCPTransport, TwitchIRCClient};
 
-use crate::chat::models::{Author, Badge, ChatEvent, ChatMessage, Platform};
+use crate::chat::models::{Author, Badge, ChatEvent, ChatMessage, NativeEmote, Platform};
 use crate::chat::transport::{ChatTransport, TransportError};
 
 type Client = TwitchIRCClient<SecureTCPTransport, StaticLoginCredentials>;
@@ -47,6 +47,32 @@ fn color_to_hex(color: RGBColor) -> String {
 	format!("#{:02X}{:02X}{:02X}", color.r, color.g, color.b)
 }
 
+/// Родные смайлы Twitch (тег `emotes`) → позиционные аннотации домена
+/// (Task 15.1). Диапазоны twitch-irc отсчитаны от исходного текста,
+/// а доменная модель обрезает пробелы по краям — сдвигаем на число
+/// ведущих пробелов и отбрасываем уехавшие за край диапазоны.
+fn map_native_emotes(raw_text: &str, emotes: &[twitch_irc::message::Emote]) -> Vec<NativeEmote> {
+	let shift = raw_text.chars().take_while(|c| c.is_whitespace()).count();
+	let trimmed_len = raw_text.trim().chars().count();
+
+	emotes
+		.iter()
+		.filter_map(|emote| {
+			match NativeEmote::new(
+				emote.id.clone(),
+				emote.char_range.start.saturating_sub(shift),
+				emote.char_range.end.saturating_sub(shift).min(trimmed_len),
+			) {
+				Ok(native) => Some(native),
+				Err(err) => {
+					tracing::warn!("[twitch.transport] аннотация смайла пропущена: {err}");
+					None
+				}
+			}
+		})
+		.collect()
+}
+
 /// `TwitchUserBasics` + бейджи + цвет → доменный `Author`.
 fn author_from_twitch(
 	user: &TwitchUserBasics,
@@ -68,7 +94,15 @@ fn server_message_to_event(msg: ServerMessage) -> Option<ChatEvent> {
 	match msg {
 		ServerMessage::Privmsg(m) => {
 			let author = author_from_twitch(&m.sender, m.badges, m.name_color);
-			match ChatMessage::new(Platform::Twitch, m.channel_login, author, m.message_text) {
+			let native = map_native_emotes(&m.message_text, &m.emotes);
+			let channel_id = m.channel_id.clone();
+			match ChatMessage::new(Platform::Twitch, m.channel_login, author, m.message_text)
+				.map(|message| {
+					message
+						.with_channel_id(channel_id)
+						.with_native_emotes(native)
+				})
+			{
 				Ok(message) => Some(ChatEvent::Message(message)),
 				Err(err) => {
 					tracing::warn!("[twitch.transport] сообщение отбраковано моделью: {err}");

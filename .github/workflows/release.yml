@@ -1,0 +1,100 @@
+name: Release
+
+# Сборка дистрибутивов по тегу (v0.1.0, v0.2.0, …) на три ОС
+# и публикация в ПУБЛИЧНЫЙ релизный репозиторий (код закрыт).
+#
+# Требуется разовая настройка (см. docs/releases.md):
+#   - secret  POVLY_RELEASES_TOKEN  — токен с правом записи в публичный
+#     релизный репозиторий;
+#   - variable POVLY_RELEASES_REPO  — «owner/name» публичного репозитория.
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: linux-amd64
+            archive: tar.gz
+          - os: windows-latest
+            target: windows-amd64
+            archive: zip
+          - os: macos-latest
+            target: macos-arm64
+            archive: tar.gz
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build (release)
+        run: cargo build --release
+
+      # themes/ — рантайм-каталог: кладётся РЯДОМ с бинарником,
+      # иначе у пользователя будут только встроенные Default-темы.
+      - name: Package (tar.gz)
+        if: matrix.archive == 'tar.gz'
+        shell: bash
+        run: |
+          staging="povly-stream-${{ matrix.target }}"
+          mkdir -p "$staging/themes"
+          cp target/release/povly-stream "$staging/"
+          cp themes/*.json "$staging/themes/"
+          tar -czf "$staging.tar.gz" "$staging"
+
+      - name: Package (zip)
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          $staging = "povly-stream-${{ matrix.target }}"
+          New-Item -ItemType Directory -Force -Path "$staging/themes" | Out-Null
+          Copy-Item target/release/povly-stream.exe "$staging/"
+          Copy-Item themes/*.json "$staging/themes/"
+          Compress-Archive -Path "$staging" -DestinationPath "$staging.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.target }}
+          path: |
+            povly-stream-${{ matrix.target }}.tar.gz
+            povly-stream-${{ matrix.target }}.zip
+          if-no-files-found: error
+
+  publish:
+    name: Publish (public releases repo)
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: dist
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: ${{ vars.POVLY_RELEASES_REPO }}
+          tag_name: ${{ github.ref_name }}
+          name: povly-stream ${{ github.ref_name }}
+          body: |
+            Дистрибутивы povly-stream ${{ github.ref_name }}.
+
+            - linux-amd64: распаковать, запустить `povly-stream`
+              (каталог `themes/` держать рядом с бинарником).
+            - windows-amd64: распаковать, запустить `povly-stream.exe`.
+            - macos-arm64: распаковать, запустить `povly-stream`
+              (Apple Silicon).
+          files: dist/*
+          token: ${{ secrets.POVLY_RELEASES_TOKEN }}

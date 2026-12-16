@@ -1,0 +1,41 @@
+diff --git a/src/linux/x11/client.rs b/src/linux/x11/client.rs
+index 044fee8..6c3275e 100644
+--- a/src/linux/x11/client.rs
++++ b/src/linux/x11/client.rs
+@@ -113,6 +113,10 @@ impl Deref for WindowRef {
+     }
+ }
+ 
++/// PATCH(povly-stream): вариант `Hidden` больше не строится — патч
++/// удерживает refresh-луп запущенным и для скрытых окон (анимация GIF
++/// в фоне). Оставлен для совместимости с остальным кодом.
++#[allow(dead_code)]
+ enum RefreshState {
+     Hidden {
+         refresh_rate: Duration,
+@@ -1980,21 +1984,15 @@ impl X11ClientState {
+         };
+         let is_visible = window_ref.visibility().is_visible();
+         match (is_visible, window_ref.refresh_state.take()) {
++            // PATCH(povly-stream): keep the refresh loop running while the
++            // window is hidden so GIF emotes keep animating in the
++            // background (upstream stops the timer for hidden windows).
+             (false, refresh_state @ Some(RefreshState::Hidden { .. }))
+             | (false, refresh_state @ None)
++            | (false, refresh_state @ Some(RefreshState::PeriodicRefresh { .. }))
+             | (true, refresh_state @ Some(RefreshState::PeriodicRefresh { .. })) => {
+                 window_ref.refresh_state = refresh_state;
+             }
+-            (
+-                false,
+-                Some(RefreshState::PeriodicRefresh {
+-                    refresh_rate,
+-                    event_loop_token,
+-                }),
+-            ) => {
+-                self.loop_handle.remove(event_loop_token);
+-                window_ref.refresh_state = Some(RefreshState::Hidden { refresh_rate });
+-            }
+             (true, Some(RefreshState::Hidden { refresh_rate })) => {
+                 let event_loop_token = self.start_refresh_loop(x_window, refresh_rate);
+                 let Some(window_ref) = self.windows.get_mut(&x_window) else {

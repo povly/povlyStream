@@ -9,7 +9,7 @@
 ## Технологический стек
 
 - **Язык:** Rust (edition 2024)
-- **UI-фреймворк:** gpui-kit 0.13.0
+- **UI-фреймворк:** gpui-kit 1.0.0 (движок gpui 0.3.0 и платформа gpui_platform_linux 0.3.0 вендорятся с патчами — см. `vendor/patches`)
 - **Интеграция:** twitch-irc 6.2.0
 - **База данных:** нет
 - **ORM:** нет
@@ -22,7 +22,8 @@ povly-stream/
 │   ├── main.rs           # точка входа: логирование → app (Composition Root)
 │   ├── app/              # каркас приложения: tokio-рантайм, хаб, окно (глобалы GPUI)
 │   ├── chat/             # ядро чата (фича): модели, порт ChatTransport, хаб
-│   ├── infrastructure/   # кросс-модульная инфраструктура: логирование
+│   ├── emotes/           # смайлы BTTV/7TV/FFZ: модели, порт EmoteProvider, кеш (память+диск)
+│   ├── infrastructure/   # кросс-модульная инфраструктура: логирование, HTTP-мост gpui→reqwest
 │   ├── state/            # AppState: сообщения + статусы связей (Entity)
 │   ├── twitch/           # адаптер Twitch (IRC, twitch-irc) — единственный знающий крейт
 │   └── ui/               # UI-модуль (gpui-kit / gpui-component)
@@ -36,8 +37,10 @@ povly-stream/
 ├── target/               # артефакты сборки Cargo (не редактировать)
 ├── .ai-factory/          # контекст AI Factory: описание, правила, планы
 ├── .opencode/            # скиллы и конфигурация OpenCode
-├── Cargo.toml            # манифест: пакет и зависимости
+├── .github/              # workflow релизов: сборка на 3 ОС + публикация
+├── Cargo.toml            # манифест: пакет, зависимости, [patch] вендора gpui-pre-linux
 ├── Cargo.lock            # зафиксированные версии зависимостей
+├── vendor/               # вендорные gpui + gpui_platform_linux с патчами (GIF-анимация, LRU-кеш) + patches/ с диффами
 ├── opencode.json         # MCP-конфигурация (github, filesystem)
 └── .ai-factory.json      # реестр установленных скиллов AI Factory
 ```
@@ -49,6 +52,7 @@ povly-stream/
 | `src/main.rs` | Точка входа: tracing-subscriber → `app::run()` (Composition Root) |
 | `src/app/mod.rs` | Запуск GPUI-платформы, окно, корневой view |
 | `src/chat/` | Ядро чата: модели (`models.rs`), порт `ChatTransport` + `MockTransport` (`transport.rs`) |
+| `src/emotes/` | Смайлы: модели (`models.rs`), порт `EmoteProvider` (`provider.rs`), кеш память+диск (`cache.rs`) |
 | `src/infrastructure/logging.rs` | Инициализация логов: tracing + мост `log` (gpui) |
 | `Cargo.toml` | Манифест пакета: имя, версия, зависимости |
 | `opencode.json` | Конфигурация MCP-серверов проекта |
@@ -59,9 +63,11 @@ povly-stream/
 |----------|------|----------|
 | README | — | Отсутствует; можно создать через `/aif-docs` |
 | Интеграции | `docs/integrations.md` | API платформ (Twitch/YouTube/Kick/VK), смайлы, пакеты |
+| Смайлы | `docs/emotes.md` | Архитектура модуля смайлов, вендор-патчи gpui, CPU/RAM-оптимизации |
 | Устройство UI | `docs/ui.md` | Разбор кода интерфейса для разработчика |
 | Референс `src/` | `docs/src-reference.md` | Каждый файл, тип и функция — что делает и почему |
 | Как всё работает | `docs/how-it-works.md` | Запуск, сборка, зависимости, конфиги, git — с обоснованиями |
+| Релизы | `docs/releases.md` | Два репозитория, GitHub Actions на 3 ОС, публикация и ссылки для сайта |
 
 ## Файлы AI-контекста
 
