@@ -21,7 +21,10 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures::{SinkExt, StreamExt};
 use serde::Deserialize;
-use tokio_tungstenite::{connect_async, tungstenite::Message as WsMessage};
+use tokio_tungstenite::{
+	connect_async,
+	tungstenite::{client::IntoClientRequest, http::HeaderValue, Message as WsMessage},
+};
 
 use crate::chat::models::{Author, ChatEvent, ChatMessage, Platform};
 use crate::chat::transport::{ChatTransport, TransportError};
@@ -185,13 +188,19 @@ impl VkChatTransport {
 		token: String,
 		ws_channel: &str,
 	) -> Result<(WsSink, WsStream), TransportError> {
-		let request = tokio_tungstenite::tungstenite::http::Request::builder()
-			.method("GET")
-			.uri(WS_URL)
-			.header("Origin", ORIGIN)
-			.header("User-Agent", BROWSER_UA)
-			.body(())
+		// Ключевой момент: Request::builder() вручную даёт запрос БЕЗ
+		// Sec-WebSocket-Key (tungstenite генерирует его только при
+		// конвертации из URI) → «Missing, duplicated or incorrect header
+		// sec-websocket-key». Собираем через IntoClientRequest.
+		let mut request = WS_URL
+			.into_client_request()
 			.map_err(|err| TransportError::Connection(format!("ws request: {err}")))?;
+		request
+			.headers_mut()
+			.insert("Origin", HeaderValue::from_static(ORIGIN));
+		request
+			.headers_mut()
+			.insert("User-Agent", HeaderValue::from_static(BROWSER_UA));
 		let (ws, _) = connect_async(request).await.map_err(|err| {
 			tracing::error!("[vk.connect] WS не открылся: {err}");
 			TransportError::Connection(format!("ws: {err}"))
