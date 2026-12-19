@@ -14,7 +14,9 @@ use async_trait::async_trait;
 use twitch_irc::message::{RGBColor, ServerMessage, TwitchUserBasics};
 use twitch_irc::{ClientConfig, SecureTCPTransport, TwitchIRCClient};
 
-use crate::chat::models::{Author, Badge, ChatEvent, ChatMessage, NativeEmote, Platform};
+use crate::chat::models::{
+	Author, Badge, BadgeKind, ChatEvent, ChatMessage, NativeEmote, Platform,
+};
 use crate::chat::transport::{ChatTransport, TransportError};
 
 type Client = TwitchIRCClient<SecureTCPTransport, StaticLoginCredentials>;
@@ -28,16 +30,22 @@ fn normalize_channel(channel: &str) -> String {
 	channel.trim().trim_start_matches('#').to_lowercase()
 }
 
-/// Бейджи Twitch → доменные `Badge`; незнакомые — `Other(name)`.
+/// Бейджи Twitch → доменные `Badge`: тип + версия тега (тиры сабов
+/// 1–24, Task 18), незнакомые — `Other(name)`. Картинка/тултип
+/// разрешаются позже по кешу наборов (state, Task 18) — здесь `None`.
 fn map_badges(badges: Vec<twitch_irc::message::Badge>) -> Vec<Badge> {
 	badges
 		.into_iter()
-		.map(|b| match b.name.as_str() {
-			"broadcaster" => Badge::Broadcaster,
-			"moderator" => Badge::Moderator,
-			"subscriber" => Badge::Subscriber,
-			"vip" => Badge::Vip,
-			other => Badge::Other(other.to_owned()),
+		.map(|b| Badge {
+			kind: match b.name.as_str() {
+				"broadcaster" => BadgeKind::Broadcaster,
+				"moderator" => BadgeKind::Moderator,
+				"subscriber" => BadgeKind::Subscriber,
+				"vip" => BadgeKind::Vip,
+				other => BadgeKind::Other(other.to_owned()),
+			},
+			version: Some(b.version),
+			image: None,
 		})
 		.collect()
 }
@@ -121,12 +129,14 @@ fn server_message_to_event(msg: ServerMessage) -> Option<ChatEvent> {
 			platform: Platform::Twitch,
 			channel: n.channel_login.unwrap_or_default(),
 			text: n.message_text,
+			accent: false,
 		}),
 		// UserNotice — событие пользователя (подписка, рейд и т.п.).
 		ServerMessage::UserNotice(n) => Some(ChatEvent::System {
 			platform: Platform::Twitch,
 			channel: n.channel_login,
 			text: n.system_message,
+			accent: false,
 		}),
 		ServerMessage::RoomState(_) => {
 			tracing::debug!("[twitch.transport] RoomState (настройки канала) — пропущено");
@@ -135,37 +145,26 @@ fn server_message_to_event(msg: ServerMessage) -> Option<ChatEvent> {
 		ServerMessage::Join(_) | ServerMessage::Part(_) => None,
 		ServerMessage::Ping(_) | ServerMessage::Pong(_) | ServerMessage::Reconnect(_) => None,
 		ServerMessage::UserState(_) | ServerMessage::GlobalUserState(_) => None,
+		// Task 17/21: модератор удалил сообщение. twitch-irc 6.2 парсит
+		// CLEARMSG в отдельный вариант ClearMsg (не в Generic, как
+		// предполагал план): target-msg-id → message_id, сообщение
+		// исчезает из истории.
+		ServerMessage::ClearMsg(m) => {
+			tracing::debug!(
+				message_id = %m.message_id,
+				"[twitch.transport] CLEARMSG — сообщение удалено"
+			);
+			Some(ChatEvent::MessageDeleted {
+				platform: Platform::Twitch,
+				channel: m.channel_login,
+				message_id: m.message_id,
+			})
+		}
 		// Служебные ответы IRC при подключении (CAP/001-004/MOTD/NAMES) —
 		// известный шум: тихо пропускаем; остальное неизвестное — WARN.
 		ref generic @ ServerMessage::Generic(_) => {
 			let command = generic.source().command.to_string();
 			match command.as_str() {
-				// Task 17: модератор удалил сообщение — target-msg-id =
-				// id исходного Privmsg (сообщение исчезает из истории).
-				"CLEARMSG" => {
-					let message_id = generic
-						.source()
-						.tags
-						.0
-						.get("target-msg-id")
-						.cloned()
-						.unwrap_or_default();
-					let channel = generic
-						.source()
-						.params
-						.first()
-						.map(|p| p.trim_start_matches('#').to_owned())
-						.unwrap_or_default();
-					tracing::debug!(
-						message_id = %message_id,
-						"[twitch.transport] CLEARMSG — сообщение удалено"
-					);
-					Some(ChatEvent::MessageDeleted {
-						platform: Platform::Twitch,
-						channel,
-						message_id,
-					})
-				}
 				"CAP" | "001" | "002" | "003" | "004" | "353" | "366" | "372" | "375" | "376" => {
 					tracing::debug!(
 						"[twitch.transport] служебное IRC-сообщение {command} — пропущено"
@@ -340,12 +339,15 @@ mod tests {
 			message.author().is_moderator(),
 			"badge moderator/1 → Moderator"
 		);
-		assert!(
-			message
-				.author()
-				.badges
-				.contains(&Badge::Other("turbo".to_owned()))
-		);
+		// Task 18: версия тега сохраняется — ключ резолва картинки.
+		let turbo = message
+			.author()
+			.badges
+			.iter()
+			.find(|b| b.kind == BadgeKind::Other("turbo".to_owned()))
+			.expect("незнакомый бейдж → Other");
+		assert_eq!(turbo.version.as_deref(), Some("1"));
+		assert!(turbo.image.is_none(), "картинка разрешается в state");
 		assert_eq!(message.author().color.as_deref(), Some("#1E90FF"));
 	}
 
@@ -356,7 +358,13 @@ mod tests {
 			panic!("ожидали ChatEvent::Message");
 		};
 
-		assert!(message.author().badges.contains(&Badge::Broadcaster));
+		assert!(
+			message
+				.author()
+				.badges
+				.iter()
+				.any(|b| b.kind == BadgeKind::Broadcaster)
+		);
 		assert!(!message.author().is_moderator());
 		assert_eq!(message.text(), "запуск стрима");
 	}
@@ -371,6 +379,7 @@ mod tests {
 				platform,
 				channel,
 				text,
+				..
 			} => {
 				assert_eq!(platform, Platform::Twitch);
 				assert_eq!(channel, "povly");
@@ -378,6 +387,30 @@ mod tests {
 			}
 			_ => panic!("ожидали ChatEvent::System"),
 		}
+	}
+
+	#[test]
+	fn clearmsg_maps_to_message_deleted() {
+		// Task 21 (фикстуры фазы 4): CLEARMSG — target-msg-id = id
+		// исходного Privmsg; сообщение исчезает из истории (Task 17).
+		let raw = concat!(
+			"@login=povmod;room-id=111;target-msg-id=abc123;",
+			"tmi-sent-ts=1700000005000 ",
+			":tmi.twitch.tv CLEARMSG #povly :Сообщение удалено."
+		);
+		let event = server_message_to_event(parse_raw(raw)).expect("CLEARMSG маппится");
+
+		let ChatEvent::MessageDeleted {
+			platform,
+			channel,
+			message_id,
+		} = event
+		else {
+			panic!("ожидали MessageDeleted");
+		};
+		assert_eq!(platform, Platform::Twitch);
+		assert_eq!(channel, "povly");
+		assert_eq!(message_id, "abc123", "target-msg-id = id удаляемого");
 	}
 
 	#[test]

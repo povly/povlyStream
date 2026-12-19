@@ -1,0 +1,99 @@
+{
+	"data": [
+		{
+			"set_id": "broadcaster",
+			"versions": [
+				{
+					"id": "1",
+					"image_url_1x": "https://static-cdn.jtvnw.net/badges/v1/25774ab3-86fc-4d0c-b452-4d04942ad8fd/1",
+					"image_url_2x": "https://static-cdn.jtvnw.net/badges/v1/25774ab3-86fc-4d0c-b452-4d04942ad8fd/2",
+					"image_url_4x": "https://static-cdn.jtvnw.net/badges/v1/25774ab3-86fc-4d0c-b452-4d04942ad8fd/3",
+					"title": "Broadcaster",
+					"click_action": "none",
+					"click_url": null,
+					"background_color": null
+				}
+			]
+		},
+		{
+			"set_id": "moderator",
+			"versions": [
+				{
+					"id": "1",
+					"image_url_1x": "https://static-cdn.jtvnw.net/badges/v1/9a68b222-5b0e-4a73-9d4b-3f0f9c96a1a4/1",
+					"image_url_2x": "https://static-cdn.jtvnw.net/badges/v1/9a68b222-5b0e-4a73-9d4b-3f0f9c96a1a4/2",
+					"image_url_4x": "https://static-cdn.jtvnw.net/badges/v1/9a68b222-5b0e-4a73-9d4b-3f0f9c96a1a4/3",
+					"title": "Moderator",
+					"click_action": "none",
+					"click_url": null,
+					"background_color": null
+				}
+			]
+		},
+		{
+			"set_id": "vip",
+			"versions": [
+				{
+					"id": "1",
+					"image_url_1x": "https://static-cdn.jtvnw.net/badges/v1/b817736a-41a8-4aa1-8d7a-6a0a9c1b6f0d/1",
+					"image_url_2x": "https://static-cdn.jtvnw.net/badges/v1/b817736a-41a8-4aa1-8d7a-6a0a9c1b6f0d/2",
+					"image_url_4x": "https://static-cdn.jtvnw.net/badges/v1/b817736a-41a8-4aa1-8d7a-6a0a9c1b6f0d/3",
+					"title": "VIP",
+					"click_action": "none",
+					"click_url": null,
+					"background_color": null
+				}
+			]
+		},
+		{
+			"set_id": "subscriber",
+			"versions": [
+				{
+					"id": "1",
+					"image_url_1x": "https://static-cdn.jtvnw.net/badges/v1/46be0e57-4a3f-4c61-a2b0-3f5f28b5bd41/1",
+					"image_url_2x": "https://static-cdn.jtvnw.net/badges/v1/46be0e57-4a3f-4c61-a2b0-3f5f28b5bd41/2",
+					"image_url_4x": "https://static-cdn.jtvnw.net/badges/v1/46be0e57-4a3f-4c61-a2b0-3f5f28b5bd41/3",
+					"title": "Subscriber (Tier 1)",
+					"click_action": "subscribe_to_channel",
+					"click_url": null,
+					"background_color": null
+				},
+				{
+					"id": "12",
+					"image_url_1x": "https://static-cdn.jtvnw.net/badges/v1/5ed4b1aa-58cf-4d08-9e59-3d0f3f4ba1c4/1",
+					"image_url_2x": "https://static-cdn.jtvnw.net/badges/v1/5ed4b1aa-58cf-4d08-9e59-3d0f3f4ba1c4/2",
+					"image_url_4x": "https://static-cdn.jtvnw.net/badges/v1/5ed4b1aa-58cf-4d08-9e59-3d0f3f4ba1c4/3",
+					"title": "Subscriber (Tier 2)",
+					"click_action": "subscribe_to_channel",
+					"click_url": null,
+					"background_color": null
+				},
+				{
+					"id": "24",
+					"image_url_1x": "https://static-cdn.jtvnw.net/badges/v1/c2e9f3f8-35a1-4d7e-a0c9-9f5a5f8b1234/1",
+					"image_url_2x": "https://static-cdn.jtvnw.net/badges/v1/c2e9f3f8-35a1-4d7e-a0c9-9f5a5f8b1234/2",
+					"image_url_4x": "https://static-cdn.jtvnw.net/badges/v1/c2e9f3f8-35a1-4d7e-a0c9-9f5a5f8b1234/3",
+					"title": "Subscriber (Tier 3)",
+					"click_action": "subscribe_to_channel",
+					"click_url": null,
+					"background_color": null
+				}
+			]
+		},
+		{
+			"set_id": "hype-train",
+			"versions": [
+				{
+					"id": "1",
+					"image_url_1x": "https://static-cdn.jtvnw.net/badges/v1/6085a3a1-6ea9-4a4a-9dce-6d2f8e6a2f4b/1",
+					"image_url_2x": "https://static-cdn.jtvnw.net/badges/v1/6085a3a1-6ea9-4a4a-9dce-6d2f8e6a2f4b/2",
+					"image_url_4x": "https://static-cdn.jtvnw.net/badges/v1/6085a3a1-6ea9-4a4a-9dce-6d2f8e6a2f4b/3",
+					"title": "Hype Train Conductor",
+					"click_action": "none",
+					"click_url": null,
+					"background_color": null
+				}
+			]
+		}
+	]
+}

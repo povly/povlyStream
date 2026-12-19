@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 
-use crate::chat::models::{Author, ChatEvent, ChatMessage, NativeEmote, Platform};
+use crate::chat::models::{Author, ChatEvent, ChatMessage, NativeEmote, Platform, superchat_color};
 use crate::chat::transport::{ChatTransport, TransportError};
 use crate::youtube::bootstrap::{BROWSER_UA, Bootstrap, bootstrap};
 use crate::youtube::models::{
@@ -196,7 +196,17 @@ enum PollOutcome {
 fn map_action(action: &LiveChatAction, video_id: &str) -> Option<ChatEvent> {
 	let item = action.add_chat_item.as_ref()?.item.as_ref()?;
 
-	if let Some(text) = &item.text_message {
+	// Task 20: header-форма (liveChatTextMessageRenderer /
+	// headerLiveChatTextMessageRenderer) — одинаковое содержимое.
+	let header_form = item.text_message.is_none() && item.header_text_message.is_some();
+	if header_form {
+		tracing::debug!("[youtube.transport] header-форма текстового сообщения");
+	}
+	if let Some(text) = item
+		.text_message
+		.as_ref()
+		.or(item.header_text_message.as_ref())
+	{
 		// Прохождение по runs: текст — как есть; эмодзи-раны — позиционные
 		// аннотации с прямым URL картинки (рендер как у Twitch-нативов,
 		// решение пользователя 2026-12-18 «смайлики именно в сообщениях»).
@@ -233,17 +243,31 @@ fn map_action(action: &LiveChatAction, video_id: &str) -> Option<ChatEvent> {
 			}
 		}
 
+		// Task 20: headerBadges (модератор/спонсор) → бейджи автора.
+		let badges = text.all_badges();
+		if !badges.is_empty() {
+			tracing::debug!(
+				count = badges.len(),
+				"[youtube.transport] бейджи автора разобраны"
+			);
+		}
 		let author = Author {
 			id: text.author_external_channel_id.clone(),
 			login: String::new(),
 			display: text.author_display(),
-			badges: Vec::new(),
+			badges,
 			color: None,
 		};
 		return match ChatMessage::new(Platform::YouTube, video_id, author, content) {
-			Ok(message) => Some(ChatEvent::Message(
-				message.with_channel_id(video_id).with_native_emotes(native),
-			)),
+			Ok(message) => {
+				// Task 20: renderer id — ключ будущих удалений (как msg-id
+				// у Twitch); YouTube удалений пока не шлёт, arм готов.
+				let mut message = message.with_channel_id(video_id).with_native_emotes(native);
+				if !text.id.is_empty() {
+					message = message.with_id(text.id.clone());
+				}
+				Some(ChatEvent::Message(message))
+			}
 			Err(err) => {
 				tracing::warn!("[youtube.transport] сообщение отбраковано моделью: {err}");
 				None
@@ -251,8 +275,9 @@ fn map_action(action: &LiveChatAction, video_id: &str) -> Option<ChatEvent> {
 		};
 	}
 
+	// Task 20: суперчат — структурированная сумма с цветом уровня
+	// вместо плоской системной строки.
 	if let Some(paid) = &item.paid_message {
-		let author = paid.author_display();
 		let amount = paid
 			.purchase_amount
 			.as_ref()
@@ -263,25 +288,47 @@ fn map_action(action: &LiveChatAction, video_id: &str) -> Option<ChatEvent> {
 			.as_ref()
 			.map(|message| message.plain_text())
 			.unwrap_or_default();
-		let text = if body.is_empty() {
-			format!("{author}: суперчат на {amount}")
-		} else {
-			format!("{author}: суперчат на {amount} — {body}")
-		};
-		return Some(system(video_id, text));
+		let color = superchat_color(&amount);
+		tracing::debug!(amount = %amount, "[youtube.transport] суперчат разобран");
+		return Some(ChatEvent::SuperChat {
+			platform: Platform::YouTube,
+			channel: video_id.to_owned(),
+			author: Author {
+				id: paid.author_external_channel_id.clone(),
+				login: String::new(),
+				display: paid.author_display(),
+				badges: paid.all_badges(),
+				color: None,
+			},
+			amount,
+			text: body,
+			color,
+		});
 	}
 
+	// Суперстикер: тот же контрак суммы, текста нет.
 	if let Some(sticker) = &item.paid_sticker {
-		let author = sticker.author_display();
 		let amount = sticker
 			.purchase_amount
 			.as_ref()
 			.map(|a| a.simple_text.clone())
 			.unwrap_or_default();
-		return Some(system(
-			video_id,
-			format!("{author}: суперстикер на {amount}"),
-		));
+		let color = superchat_color(&amount);
+		tracing::debug!(amount = %amount, "[youtube.transport] суперстикер разобран");
+		return Some(ChatEvent::SuperChat {
+			platform: Platform::YouTube,
+			channel: video_id.to_owned(),
+			author: Author {
+				id: sticker.author_external_channel_id.clone(),
+				login: String::new(),
+				display: sticker.author_display(),
+				badges: sticker.all_badges(),
+				color: None,
+			},
+			amount,
+			text: String::new(),
+			color,
+		});
 	}
 
 	if let Some(membership) = &item.membership {
@@ -307,6 +354,9 @@ fn system(video_id: &str, text: String) -> ChatEvent {
 		platform: Platform::YouTube,
 		channel: video_id.to_owned(),
 		text,
+		// Мембершип остаётся плоской строкой (Task 20 коснулся только
+		// суперчата/стикера — они ушли в ChatEvent::SuperChat).
+		accent: false,
 	}
 }
 
@@ -518,21 +568,59 @@ mod tests {
 	}
 
 	#[test]
-	fn superchat_maps_to_system_with_amount() {
+	fn superchat_maps_to_structured_event() {
+		// Task 20: суперчат — структурированная сумма с цветом уровня.
 		let event = map_action(&parse_action(CHAT_SUPERCHAT), "vid").expect("событие");
-		let text = system_of(&event);
-		assert!(text.contains("Щедрый"), "{text}");
-		assert!(text.contains("суперчат"), "{text}");
-		assert!(text.contains("500,00 ₽"), "{text}");
-		assert!(text.contains("за отличный стрим!"), "{text}");
+		let ChatEvent::SuperChat {
+			author,
+			amount,
+			text,
+			color,
+			..
+		} = &event
+		else {
+			panic!("ожидали SuperChat: {event:?}");
+		};
+		assert_eq!(author.display, "Щедрый");
+		assert_eq!(amount, "500,00 ₽");
+		assert_eq!(text, "за отличный стрим!");
+		// 500 ₽ ≈ 5.6 USD → зелёный уровень.
+		assert_eq!(*color, 0x43A047);
 	}
 
 	#[test]
-	fn sticker_maps_to_system() {
+	fn sticker_maps_to_structured_event_without_text() {
 		let event = map_action(&parse_action(CHAT_STICKER), "vid").expect("событие");
-		let text = system_of(&event);
-		assert!(text.contains("суперстикер"), "{text}");
-		assert!(text.contains("20,00 ₽"), "{text}");
+		let ChatEvent::SuperChat {
+			amount,
+			text,
+			color,
+			..
+		} = &event
+		else {
+			panic!("ожидали SuperChat: {event:?}");
+		};
+		assert_eq!(amount, "20,00 ₽");
+		assert_eq!(text, "", "стикер без сообщения");
+		// 20 ₽ ≈ 0.2 USD → синий уровень.
+		assert_eq!(*color, 0x1E88E5);
+	}
+
+	#[test]
+	fn text_message_carries_renderer_id_and_badges() {
+		// Task 20: renderer id и headerBadges попадают в доменную модель.
+		let event = map_action(&parse_action(CHAT_TEXT), "vid").expect("событие");
+		let ChatEvent::Message(message) = &event else {
+			panic!("ожидали Message");
+		};
+		assert_eq!(message.id(), Some("msg-1"));
+		assert_eq!(
+			message.author().badges,
+			vec![crate::chat::models::Badge::of_kind(
+				crate::chat::models::BadgeKind::Moderator
+			)],
+			"фикстура: бейдж модератора"
+		);
 	}
 
 	#[test]

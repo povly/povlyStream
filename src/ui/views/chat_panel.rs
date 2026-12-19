@@ -13,11 +13,13 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::*;
 
 use crate::app::{EmoteGlobal, TokioGlobal};
+use crate::chat::models::{Badge, BadgeImage};
 use crate::emotes::images::{ImageCache, ImageRequest, ext_from_url};
-use crate::emotes::models::Emote;
+use crate::emotes::models::{Emote, Provider};
 use crate::emotes::tokenize::MessageSegment;
 use crate::state::AppState;
 use crate::state::StateGlobal;
+use crate::state::SuperChatChip;
 use crate::ui::view_models::Tab;
 
 /// Цвета панели, снятые с активной темы (`cx.theme().colors`) —
@@ -104,14 +106,24 @@ fn message_row(
 		.unwrap_or(colors.foreground);
 
 	// Ник зрителя: клик открывает карточку (Task 19). Системные строки (⚙)
-	// не кликабельны — автора у них нет.
+	// не кликабельны — автора у них нет; акцентные (Task 19: подарки,
+	// награды, пины Kick) — цветом платформы вместо серого.
 	let author_text = if message.system {
-		"⚙ система".to_owned()
+		if message.accent {
+			"🎁"
+		} else {
+			"⚙ система"
+		}
+		.to_owned()
 	} else {
 		message.author.clone()
 	};
 	let author_color_line = if message.system {
-		colors.border
+		if message.accent {
+			Hsla::from(rgb(message.platform.color()))
+		} else {
+			colors.border
+		}
 	} else {
 		author_color
 	};
@@ -142,6 +154,21 @@ fn message_row(
 			.into_any_element()
 	};
 
+	// Бейджи автора с картинками (Task 18) — слева от ника, стиль
+	// Chatterino; без разрешённой картинки бейдж не рисуем.
+	let badges_row = badges_row(
+		&message.badges,
+		&message.id.to_string(),
+		colors.border,
+		cx,
+		images,
+	);
+	// Плашка суперчата (Task 20): сумма на фоне цвета уровня YouTube.
+	let superchat_chip = message
+		.superchat
+		.as_ref()
+		.map(|chip| superchat_chip(chip, message.id));
+
 	let head = div()
 		.flex()
 		.flex_row()
@@ -154,6 +181,8 @@ fn message_row(
 				.text_color(rgb(message.platform.color()))
 				.size(px(14.)),
 		)
+		.children(superchat_chip)
+		.children(badges_row)
 		.child(author_line)
 		.child(div().text_color(colors.border).child(message.time.clone()));
 
@@ -423,6 +452,122 @@ fn emote_tooltip(
 	.build(window, cx)
 }
 
+/// Ряд картинок бейджей автора (Task 18): только бейджи с разрешённой
+/// картинкой; слева от ника (стиль Chatterino), иконки 18px, тултип —
+/// титул платформы. `None` — рисовать нечего.
+pub(crate) fn badges_row(
+	badges: &[Badge],
+	unique_prefix: &str,
+	skeleton: Hsla,
+	cx: &mut App,
+	images: &Arc<ImageCache>,
+) -> Option<AnyElement> {
+	let with_images: Vec<&BadgeImage> = badges.iter().filter_map(|b| b.image.as_ref()).collect();
+	if with_images.is_empty() {
+		return None;
+	}
+	let mut row = div().flex().flex_row().items_center().gap_px();
+	for (ix, image) in with_images.into_iter().enumerate() {
+		row = row.child(badge_image_element(
+			image,
+			&format!("{unique_prefix}-{ix}"),
+			skeleton,
+			cx,
+			images,
+		));
+	}
+	Some(row.into_any_element())
+}
+
+/// Плашка суперчата (Task 20): сумма на сплошном фоне цвета уровня
+/// YouTube (таблица `superchat_color`); белый текст — контраст на
+/// всех уровнях таблицы.
+fn superchat_chip(chip: &SuperChatChip, message_id: usize) -> AnyElement {
+	div()
+		.id(format!("superchat-{message_id}"))
+		.px_1()
+		.rounded_sm()
+		.bg(Hsla::from(rgb(chip.color)))
+		.text_color(rgb(0xFFFFFF))
+		.text_size(px(11.))
+		.child(chip.amount.clone())
+		.into_any_element()
+}
+
+/// Картинка одного бейджа (Task 18): паттерн `emote_element`, но без
+/// ховер-зума — Helix даёт три масштаба, рендер-масштаб строки 18px
+/// берёт файл 2x. Файл кеша: `twitch/<uuid>-2x.png` (uuid из URL —
+/// дедупликация одинаковых бейджей между каналами).
+fn badge_image_element(
+	image: &BadgeImage,
+	unique_id: &str,
+	skeleton: Hsla,
+	cx: &mut App,
+	images: &Arc<ImageCache>,
+) -> AnyElement {
+	let url = image.url.clone();
+	let path = images.path_for(Provider::Twitch, &badge_cache_id(&url), 2, "png");
+
+	// Дедупликация как у смайлов (фикс 2026-12-19): загрузку спавнит
+	// только Started — Pending уже летит или в окне backoff.
+	let request = images.request(&url, &path);
+	if request != ImageRequest::Ready {
+		if request == ImageRequest::Started {
+			start_image_download(cx, images, &url, path);
+		}
+		return div()
+			.size(px(18.))
+			.rounded_sm()
+			.bg(skeleton)
+			.into_any_element();
+	}
+
+	let tooltip_title = image.title.clone();
+	img(path)
+		.id(format!("badge-{unique_id}"))
+		.size(px(18.))
+		.with_loading(move || {
+			div()
+				.size(px(18.))
+				.rounded_sm()
+				.bg(skeleton)
+				.into_any_element()
+		})
+		.with_fallback(move || div().size(px(18.)).into_any_element())
+		.tooltip(move |window, cx| {
+			let title = tooltip_title.clone();
+			Tooltip::element(move |_, _| div().child(title.clone()).into_any_element())
+				.build(window, cx)
+		})
+		.into_any_element()
+}
+
+/// Стабильный id файла кеша из URL бейджа: uuid — предпоследний сегмент
+/// (`https://static-cdn.jtvnw.net/badges/v1/<uuid>/2`); неожиданный
+/// формат — FNV-хэш URL (детерминированный между запусками).
+fn badge_cache_id(url: &str) -> String {
+	let candidate = url.rsplit('/').nth(1).unwrap_or(url);
+	let filename_safe = !candidate.is_empty()
+		&& candidate
+			.chars()
+			.all(|c| c.is_ascii_alphanumeric() || c == '-');
+	if filename_safe {
+		candidate.to_owned()
+	} else {
+		format!("badge-{:x}", fnv1a(url))
+	}
+}
+
+/// FNV-1a 64: стабильный хэш для имён файлов кеша.
+fn fnv1a(value: &str) -> u64 {
+	let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+	for byte in value.as_bytes() {
+		hash ^= u64::from(*byte);
+		hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+	}
+	hash
+}
+
 /// "#RRGGBB" → u32 для `rgb(...)`; невалидные значения → None (fallback).
 fn parse_hex_color(hex: &str) -> Option<u32> {
 	let raw = hex.strip_prefix('#')?;
@@ -430,4 +575,34 @@ fn parse_hex_color(hex: &str) -> Option<u32> {
 		return None;
 	}
 	u32::from_str_radix(raw, 16).ok()
+}
+
+#[cfg(test)]
+mod tests {
+	// Без glob `use super::*`: он тянет re-exports gpui_kit, и раскрытие
+	// #[test] в этом модуле падает по recursion limit (наблюдение Task 18).
+	use super::badge_cache_id;
+
+	#[test]
+	fn badge_cache_id_extracts_uuid_from_cdn_url() {
+		// Task 18: uuid — предпоследний сегмент URL CDN бейджей.
+		let url = "https://static-cdn.jtvnw.net/badges/v1/25774ab3-86fc-4d0c-b452-4d04942ad8fd/2";
+		let id = badge_cache_id(url);
+		assert_eq!(id, "25774ab3-86fc-4d0c-b452-4d04942ad8fd");
+
+		// Одинаковый uuid у 1x/2x/3x — один файл кеша (дедупликация).
+		let scale3 =
+			"https://static-cdn.jtvnw.net/badges/v1/25774ab3-86fc-4d0c-b452-4d04942ad8fd/3";
+		assert_eq!(badge_cache_id(scale3), id);
+	}
+
+	#[test]
+	fn badge_cache_id_falls_back_to_stable_hash() {
+		// Неожиданный формат URL — детерминированный хэш, а не мусор в имени.
+		let weird = "https://cdn.example/odd path/badge?.png";
+		let id = badge_cache_id(weird);
+		assert!(id.starts_with("badge-"), "id: {id}");
+		assert_eq!(id, badge_cache_id(weird), "хэш стабилен");
+		assert!(!id.contains('/'));
+	}
 }

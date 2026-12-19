@@ -12,7 +12,8 @@
 //!
 //! Для `moderation/banned` нужен user-токен со scope
 //! `moderator:read:banned_users` (пользователь — модератор канала);
-//! для `users` достаточно любого валидного токена.
+//! для `users` и `chat/badges/*` (Task 18 — картинки бейджей) достаточно
+//! любого валидного токена.
 //!
 //! Логирование (требования задачи): `[twitch.helix]` DEBUG запросы
 //! (endpoint + числа параметров/результатов); WARN 429; ERROR HTTP.
@@ -23,6 +24,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+
+use crate::chat::models::{BadgeSet, BadgeVersion};
 
 /// Базовый URL Helix REST API.
 const HELIX_BASE: &str = "https://api.twitch.tv/helix";
@@ -312,6 +315,53 @@ struct BannedResponse {
 	data: Vec<BannedUser>,
 }
 
+/// Ответ `GET /helix/chat/badges/{global,broadcaster}` (Task 18).
+#[derive(Debug, Deserialize)]
+struct BadgesResponse {
+	data: Vec<BadgeSetWire>,
+}
+
+/// Набор бейджей: элемент `data` ответа `chat/badges/*`.
+#[derive(Debug, Deserialize)]
+struct BadgeSetWire {
+	set_id: String,
+	versions: Vec<BadgeVersionWire>,
+}
+
+/// Версия бейджа: картинки трёх масштабов + тултип (`title`).
+#[derive(Debug, Deserialize)]
+struct BadgeVersionWire {
+	id: String,
+	#[serde(rename = "image_url_1x")]
+	_image_url_1x: String,
+	#[serde(rename = "image_url_2x")]
+	image_url_2x: String,
+	#[serde(rename = "image_url_4x")]
+	_image_url_4x: String,
+	#[serde(default)]
+	title: String,
+}
+
+/// Маппинг провода → доменный набор (chat::models, Task 18): URL
+/// рендер-масштаба 2x (строка чата 28px — хватает и на HiDPI, паттерн
+/// смайлов `emote_element`).
+impl From<BadgeSetWire> for BadgeSet {
+	fn from(wire: BadgeSetWire) -> Self {
+		Self {
+			set_id: wire.set_id,
+			versions: wire
+				.versions
+				.into_iter()
+				.map(|version| BadgeVersion {
+					id: version.id,
+					url: version.image_url_2x,
+					title: version.title,
+				})
+				.collect(),
+		}
+	}
+}
+
 /// Helix REST-клиент: `reqwest::Client` + учётные данные.
 /// Методы сетевые — вызывать из фоновых tokio-задач, не из render().
 pub struct HelixClient {
@@ -525,6 +575,44 @@ impl HelixClient {
 		tracing::debug!(count = banned.len(), "[twitch.helix] bans получены");
 		Ok(banned)
 	}
+
+	/// Глобальные наборы бейджей: `GET /helix/chat/badges/global`
+	/// (Task 18) — общие для всех каналов (moderator, vip, subscriber…).
+	pub async fn global_chat_badges(&self) -> Result<Vec<BadgeSet>, HelixError> {
+		let data = self
+			.get_json::<BadgesResponse>("/helix/chat/badges/global", &[])
+			.await?
+			.data;
+		let sets: Vec<BadgeSet> = data.into_iter().map(Into::into).collect();
+		tracing::debug!(
+			count = sets.len(),
+			"[twitch.helix] глобальные бейджи загружены"
+		);
+		Ok(sets)
+	}
+
+	/// Канальные наборы бейджей: `GET /helix/chat/badges/broadcaster`
+	/// (Task 18) — канальные перекрывают глобальные (контракт Helix).
+	pub async fn channel_chat_badges(
+		&self,
+		broadcaster_id: &str,
+	) -> Result<Vec<BadgeSet>, HelixError> {
+		if broadcaster_id.trim().is_empty() {
+			return Err(HelixError::EmptyQuery);
+		}
+		let query = [("broadcaster_id", broadcaster_id)];
+		let data = self
+			.get_json::<BadgesResponse>("/helix/chat/badges/broadcaster", &query)
+			.await?
+			.data;
+		let sets: Vec<BadgeSet> = data.into_iter().map(Into::into).collect();
+		tracing::debug!(
+			broadcaster_id,
+			count = sets.len(),
+			"[twitch.helix] канальные бейджи загружены"
+		);
+		Ok(sets)
+	}
 }
 
 #[cfg(test)]
@@ -532,6 +620,9 @@ mod tests {
 	use super::*;
 
 	const USERS: &str = include_str!("tests/fixtures/helix-users.json");
+	/// Фикстура `chat/badges/global` (Task 18): глобальные наборы с
+	/// тирами сабов и неизвестным набором (`hype-train`) — толерантность.
+	const BADGES: &str = include_str!("tests/fixtures/helix-badges.json");
 
 	#[test]
 	fn users_fixture_parses_and_maps_fields() {
@@ -592,5 +683,45 @@ mod tests {
 
 		let limited_unknown = HelixError::RateLimited { retry_after: None };
 		assert!(limited_unknown.to_string().contains("429"));
+	}
+
+	#[test]
+	fn badges_fixture_parses_and_maps_to_domain() {
+		// Task 18: фикстура Helix-ответа → провод → доменный BadgeSet;
+		// маппинг берёт image_url_2x и тултип `title`.
+		let response: BadgesResponse = serde_json::from_str(BADGES).expect("фикстура валидна");
+		let sets: Vec<BadgeSet> = response.data.into_iter().map(Into::into).collect();
+
+		let subscriber = sets
+			.iter()
+			.find(|set| set.set_id == "subscriber")
+			.expect("набор subscriber в фикстуре");
+		// Тир саба 12 месяцев — точная версия с тултипом платформы.
+		let twelve = subscriber.version("12").expect("версия 12 есть");
+		assert_eq!(twelve.title, "Subscriber (Tier 2)");
+		let url = &twelve.url;
+		assert!(
+			url.starts_with("https://static-cdn.jtvnw.net/badges/v1/"),
+			"URL 2x из фикстуры: {url}"
+		);
+		assert!(url.ends_with("/2"), "маппинг берёт масштаб 2x");
+
+		// Неизвестные наборы API не ломают маппинг.
+		assert!(sets.iter().any(|set| set.set_id == "hype-train"));
+	}
+
+	#[test]
+	fn badges_wire_missing_title_defaults_empty() {
+		// `title` — необязательное поле провода: без него — пустая строка.
+		let wire: BadgesResponse = serde_json::from_str(
+			r#"{"data":[{"set_id":"moderator","versions":[{"id":"1",
+			"image_url_1x":"https://cdn/m/1","image_url_2x":"https://cdn/m/2",
+			"image_url_4x":"https://cdn/m/4"}]}]}"#,
+		)
+		.expect("минимальный провод разбирается");
+		let sets: Vec<BadgeSet> = wire.data.into_iter().map(Into::into).collect();
+		let version = &sets[0].versions[0];
+		assert_eq!(version.title, "");
+		assert_eq!(version.url, "https://cdn/m/2");
 	}
 }

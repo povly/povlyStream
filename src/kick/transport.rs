@@ -35,7 +35,9 @@ use tokio_tungstenite::{
 	tungstenite::{Message as WsMessage, client::IntoClientRequest, http::HeaderValue},
 };
 
-use crate::chat::models::{Author, Badge, ChatEvent, ChatMessage, NativeEmote, Platform};
+use crate::chat::models::{
+	Author, Badge, BadgeKind, ChatEvent, ChatMessage, NativeEmote, Platform,
+};
 use crate::chat::transport::{ChatTransport, TransportError};
 use crate::kick::api::{KickApi, KickError};
 use crate::kick::realtime::{KickRealtimeApi, generate_client_id};
@@ -411,15 +413,17 @@ fn parse_emote_tokens(content: &str) -> (String, Vec<KickEmote>) {
 	(text, emotes)
 }
 
-/// Классические бейджи Kick → доменные.
+/// Классические бейджи Kick → доменные (без версий — платформа их
+/// не отдаёт; Task 18: картинки у Kick-бейджей не разрешаются).
 fn map_badge_classic(kind: &str) -> Badge {
-	match kind {
-		"broadcaster" => Badge::Broadcaster,
-		"moderator" => Badge::Moderator,
-		"subscriber" => Badge::Subscriber,
-		"vip" => Badge::Vip,
-		other => Badge::Other(other.to_owned()),
-	}
+	let kind = match kind {
+		"broadcaster" => BadgeKind::Broadcaster,
+		"moderator" => BadgeKind::Moderator,
+		"subscriber" => BadgeKind::Subscriber,
+		"vip" => BadgeKind::Vip,
+		other => BadgeKind::Other(other.to_owned()),
+	};
+	Badge::of_kind(kind)
 }
 
 /// Бейджи автора: `badges_v2` приоритетен (скрытые `selected:false`
@@ -540,6 +544,7 @@ pub(crate) fn map_subscription(
 		platform: Platform::Kick,
 		channel: slug.to_owned(),
 		text,
+		accent: false,
 	})
 }
 
@@ -556,7 +561,227 @@ pub(crate) fn map_banned(data: &serde_json::Value, slug: &str) -> Result<ChatEve
 		platform: Platform::Kick,
 		channel: slug.to_owned(),
 		text,
+		accent: false,
 	})
+}
+
+// ── Фид chatroom_<id>: подарки/награды/пины (Task 19) ──────────────
+// Формы payload не зафиксированы (docs/research/api-notes.md §Kick):
+// парсинг lenient — типовые поля, неизвестная форма не валидит чат.
+
+/// Строковое поле из нескольких кандидатов: первый непустой.
+fn str_field(data: &serde_json::Value, keys: &[&str]) -> Option<String> {
+	keys.iter().find_map(|key| {
+		data.get(*key)
+			.and_then(|v| v.as_str())
+			.filter(|s| !s.is_empty())
+			.map(String::from)
+	})
+}
+
+/// Числовое поле из нескольких кандидатов.
+fn u64_field(data: &serde_json::Value, keys: &[&str]) -> Option<u64> {
+	keys.iter()
+		.find_map(|key| data.get(*key).and_then(|v| v.as_u64()))
+}
+
+/// Имя актора: поле-строка ИЛИ вложенный объект `{username}`.
+fn actor_field(data: &serde_json::Value, keys: &[&str]) -> Option<String> {
+	keys.iter().find_map(|key| {
+		let value = data.get(*key)?;
+		match value {
+			serde_json::Value::String(s) if !s.is_empty() => Some(s.clone()),
+			other => other
+				.get("username")
+				.and_then(|u| u.as_str())
+				.filter(|s| !s.is_empty())
+				.map(String::from),
+		}
+	})
+}
+
+/// Подаренные подписки (`GiftedSubscriptionsEvent`): берём
+/// `gifted_total`, чанки `chunk_details` игнорируем (api-notes).
+pub(crate) fn map_gifted_subscriptions(
+	data: &serde_json::Value,
+	slug: &str,
+) -> Result<ChatEvent, KickError> {
+	let total = u64_field(data, &["gifted_total", "gift_count", "count"]);
+	let gifter = actor_field(data, &["gifter_username", "username", "sender"]).unwrap_or_default();
+	let text = match total {
+		Some(n) => format!("{gifter}: подарено подписок — {n}"),
+		None => format!("{gifter}: подарены подписки"),
+	};
+	tracing::debug!(slug = %slug, total = ?total, "[kick.transport] подаренные подписки");
+	Ok(ChatEvent::System {
+		platform: Platform::Kick,
+		channel: slug.to_owned(),
+		text,
+		accent: true,
+	})
+}
+
+/// Подаренные Kicks (`KicksGifted`, канал-валюта Kick).
+pub(crate) fn map_kicks_gifted(
+	data: &serde_json::Value,
+	slug: &str,
+) -> Result<ChatEvent, KickError> {
+	let amount = u64_field(data, &["kicks", "amount", "kicks_given", "gift_amount"]);
+	let sender = actor_field(
+		data,
+		&["sender_username", "gifter_username", "username", "sender"],
+	)
+	.unwrap_or_default();
+	let recipient = actor_field(data, &["recipient_username", "recipient", "username"]);
+	let text = match (recipient, amount) {
+		(Some(recipient), Some(n)) => format!("{sender} → {recipient}: {n} Kicks"),
+		(Some(recipient), None) => format!("{sender} → {recipient}: Kicks"),
+		(None, Some(n)) => format!("{sender}: отправлено {n} Kicks"),
+		(None, None) => format!("{sender}: отправлены Kicks"),
+	};
+	tracing::debug!(slug = %slug, amount = ?amount, "[kick.transport] подаренные Kicks");
+	Ok(ChatEvent::System {
+		platform: Platform::Kick,
+		channel: slug.to_owned(),
+		text,
+		accent: true,
+	})
+}
+
+/// Активация награды за баллы канала (`RewardRedeemedEvent`).
+pub(crate) fn map_reward_redeemed(
+	data: &serde_json::Value,
+	slug: &str,
+) -> Result<ChatEvent, KickError> {
+	let user = actor_field(data, &["username", "sender_username", "user"]).unwrap_or_default();
+	let reward = str_field(data, &["reward_name", "reward_title", "name", "reward"])
+		.unwrap_or_else(|| "награда".to_owned());
+	let text = format!("{user}: активирована награда «{reward}»");
+	tracing::debug!(slug = %slug, "[kick.transport] награда активирована");
+	Ok(ChatEvent::System {
+		platform: Platform::Kick,
+		channel: slug.to_owned(),
+		text,
+		accent: true,
+	})
+}
+
+/// Закрепление сообщения (`PinnedMessageCreatedEvent`): автор и текст
+/// закрепа в типовых полях `message.content` / `message.sender`.
+pub(crate) fn map_pinned_created(
+	data: &serde_json::Value,
+	slug: &str,
+) -> Result<ChatEvent, KickError> {
+	let message = data.get("message");
+	let author = message
+		.and_then(|m| actor_field(m, &["sender", "username"]))
+		.unwrap_or_default();
+	let content = message
+		.and_then(|m| str_field(m, &["content"]))
+		.unwrap_or_default();
+	let text = if content.is_empty() {
+		"📌 Канал закрепил сообщение".to_owned()
+	} else if author.is_empty() {
+		format!("📌 Закреплено: {content}")
+	} else {
+		format!("📌 Закреплено — {author}: {content}")
+	};
+	tracing::debug!(slug = %slug, "[kick.transport] сообщение закреплено");
+	Ok(ChatEvent::System {
+		platform: Platform::Kick,
+		channel: slug.to_owned(),
+		text,
+		accent: true,
+	})
+}
+
+/// Снятие закрепа (`PinnedMessageDeletedEvent`).
+pub(crate) fn map_pinned_deleted(
+	data: &serde_json::Value,
+	slug: &str,
+) -> Result<ChatEvent, KickError> {
+	let _ = data;
+	tracing::debug!(slug = %slug, "[kick.transport] закреп снят");
+	Ok(ChatEvent::System {
+		platform: Platform::Kick,
+		channel: slug.to_owned(),
+		text: "Закреплённое сообщение снято".to_owned(),
+		accent: true,
+	})
+}
+
+/// Лояльная подписка на фид (Task 19): отказ фида не валидит чат —
+/// события этого фида просто не приходят. Ping отвечаем, публикации,
+/// прилетевшие до ack, буферизуем. `true` — ack получен.
+async fn subscribe_lenient(
+	sink: &mut WsSink,
+	stream: &mut WsStream,
+	pending: &mut VecDeque<(String, serde_json::Value)>,
+	cmd_id: u64,
+	channel_name: String,
+	tag: &str,
+) -> Result<bool, TransportError> {
+	tracing::info!(feed = tag, channel = %channel_name, "[kick.connect] подписка фида");
+	let subscribe = serde_json::json!({
+		"id": cmd_id,
+		"subscribe": { "channel": channel_name }
+	});
+	sink.send(WsMessage::text(subscribe.to_string()))
+		.await
+		.map_err(|err| {
+			tracing::error!("[kick.connect] subscribe {tag} не отправился: {err}");
+			TransportError::Connection(format!("centrifugo subscribe: {err}"))
+		})?;
+	loop {
+		let frame = tokio::time::timeout(HANDSHAKE_FRAME_TIMEOUT, stream.next())
+			.await
+			.map_err(|_| {
+				tracing::error!("[kick.connect] таймаут ack фида {tag}");
+				TransportError::Connection("centrifugo: таймаут subscribe".to_owned())
+			})?;
+		let Some(frame) = frame else {
+			return Err(TransportError::Connection(
+				"centrifugo: поток закрыт до ack фида".to_owned(),
+			));
+		};
+		let WsMessage::Text(text) =
+			frame.map_err(|err| TransportError::Connection(format!("centrifugo: {err}")))?
+		else {
+			continue;
+		};
+
+		let mut settled = false;
+		let mut acked = false;
+		for parsed in parse_frames(&text) {
+			match parsed.map_err(|err| TransportError::Connection(err.to_string()))? {
+				CentriFrame::Ping => {
+					let _ = sink.send(WsMessage::text("{}")).await;
+				}
+				CentriFrame::Reply {
+					id,
+					kind: CentriReply::SubscribeAck,
+				} if id == cmd_id => {
+					acked = true;
+					settled = true;
+					tracing::info!(feed = tag, "[kick.connect] фид подтверждён");
+				}
+				CentriFrame::Reply {
+					id,
+					kind: CentriReply::Error { code, message },
+				} if id == cmd_id => {
+					tracing::warn!(code, %message, feed = tag, "[kick.connect] фид отклонён — чат живёт");
+					settled = true;
+				}
+				CentriFrame::Pub { event, data, .. } => {
+					pending.push_back((event, data));
+				}
+				CentriFrame::Reply { .. } => {}
+			}
+		}
+		if settled {
+			return Ok(acked);
+		}
+	}
 }
 
 /// Классификация кода закрытия (Centrifugo, KICK.md §6.1): true —
@@ -834,6 +1059,28 @@ impl ChatTransport for KickChatTransport {
 			}
 		}
 
+		// Task 19: фид chatroom_<id> — подаренные сабы, награды (события
+		// зеркалятся между алиасами; читаем каждый тип с одного фида,
+		// docs/research/api-notes.md §Kick). Отказ фида не валидит чат.
+		let chatroom_cmd = if live_feed_subscribed {
+			next_cmd_id + 2
+		} else {
+			next_cmd_id + 1
+		};
+		let chatroom_feed_subscribed = subscribe_lenient(
+			&mut sink,
+			&mut stream,
+			&mut pending,
+			chatroom_cmd,
+			format!("chatroom_{chatroom_id}"),
+			"chatroom_<id>",
+		)
+		.await?;
+		tracing::info!(
+			chatroom_feed_subscribed,
+			"[kick.connect] фид chatroom_<id> обработан"
+		);
+
 		// Рефреш за REFRESH_MARGIN_SECS до exp (KICK.md: refresh работает).
 		let refresh_in = token
 			.seconds_until_expiry()
@@ -853,11 +1100,7 @@ impl ChatTransport for KickChatTransport {
 			realtime: self.realtime.clone(),
 			refresh_at: Instant::now() + Duration::from_secs(refresh_in),
 			last_activity: Instant::now(),
-			next_cmd_id: if live_feed_subscribed {
-				next_cmd_id + 2
-			} else {
-				next_cmd_id + 1
-			},
+			next_cmd_id: chatroom_cmd + 1,
 			pending,
 		});
 		Ok(())
@@ -1049,6 +1292,52 @@ fn dispatch_event(
 				None
 			}
 		},
+		// Task 19: фид chatroom_<id> — подарки/награды/пины; события
+		// зеркалятся между алиасами, поэтому поддерживаем и префиксную
+		// форму (App\\Events\…), и «голую».
+		"GiftedSubscriptionsEvent" | "App\\Events\\GiftedSubscriptionsEvent" => {
+			match map_gifted_subscriptions(data, slug) {
+				Ok(chat_event) => Some(chat_event),
+				Err(err) => {
+					tracing::warn!("[kick.transport] подарки не разобраны: {err}");
+					None
+				}
+			}
+		}
+		"KicksGifted" | "App\\Events\\KicksGifted" => match map_kicks_gifted(data, slug) {
+			Ok(chat_event) => Some(chat_event),
+			Err(err) => {
+				tracing::warn!("[kick.transport] Kicks не разобраны: {err}");
+				None
+			}
+		},
+		"RewardRedeemedEvent" | "App\\Events\\RewardRedeemedEvent" => {
+			match map_reward_redeemed(data, slug) {
+				Ok(chat_event) => Some(chat_event),
+				Err(err) => {
+					tracing::warn!("[kick.transport] награда не разобрана: {err}");
+					None
+				}
+			}
+		}
+		"PinnedMessageCreatedEvent" | "App\\Events\\PinnedMessageCreatedEvent" => {
+			match map_pinned_created(data, slug) {
+				Ok(chat_event) => Some(chat_event),
+				Err(err) => {
+					tracing::warn!("[kick.transport] закреп не разобран: {err}");
+					None
+				}
+			}
+		}
+		"PinnedMessageDeletedEvent" | "App\\Events\\PinnedMessageDeletedEvent" => {
+			match map_pinned_deleted(data, slug) {
+				Ok(chat_event) => Some(chat_event),
+				Err(err) => {
+					tracing::warn!("[kick.transport] снятие пина не разобрано: {err}");
+					None
+				}
+			}
+		}
 		// Task 14: live-статус канала (фид channel.<id>). Зрители —
 		// lenient: форма payload не зафиксирована, ищем типовые поля.
 		"App\\Events\\StreamerIsLive" => {
@@ -1086,15 +1375,10 @@ fn dispatch_event(
 		}
 		// Известные события, не попадающие в MVP-маппинг.
 		"App\\Events\\UserUnbannedEvent"
-		| "App\\Events\\PinnedMessageCreatedEvent"
-		| "App\\Events\\PinnedMessageDeletedEvent"
 		| "App\\Events\\ChatroomClearEvent"
 		| "App\\Events\\StreamHostEvent"
 		| "App\\Events\\PollUpdateEvent"
-		| "App\\Events\\PollDeleteEvent"
-		| "GiftedSubscriptionsEvent"
-		| "KicksGifted"
-		| "RewardRedeemedEvent" => {
+		| "App\\Events\\PollDeleteEvent" => {
 			tracing::debug!(
 				event = event,
 				"[kick.transport] служебное событие — пропущено"
@@ -1335,7 +1619,7 @@ mod tests {
 		assert_eq!(author.login, "вася");
 		assert_eq!(author.id, "9");
 		assert_eq!(author.color.as_deref(), Some("#53FC18"));
-		assert_eq!(author.badges, vec![Badge::Moderator]);
+		assert_eq!(author.badges, vec![Badge::of_kind(BadgeKind::Moderator)]);
 
 		let ChatEvent::Message(message) = &event else {
 			unreachable!()
@@ -1369,7 +1653,10 @@ mod tests {
 		let (_, _, author) = unwrap_message(&event);
 		assert_eq!(
 			author.badges,
-			vec![Badge::Moderator, Badge::Other("sub_gifter".to_owned())]
+			vec![
+				Badge::of_kind(BadgeKind::Moderator),
+				Badge::of_kind(BadgeKind::Other("sub_gifter".to_owned())),
+			]
 		);
 	}
 
@@ -1413,6 +1700,93 @@ mod tests {
 		let data = serde_json::json!({"username": "Вася", "months": 3});
 		let event = map_subscription(&data, "xqc").expect("событие");
 		assert!(system_text(&event).contains("подписка на 3 мес"));
+	}
+
+	fn system_parts(event: &ChatEvent) -> (String, bool) {
+		let ChatEvent::System { text, accent, .. } = event else {
+			panic!("ожидали System");
+		};
+		(text.clone(), *accent)
+	}
+
+	#[test]
+	fn feed_events_map_to_accent_systems() {
+		// Task 19: подарки/награды/пины → System с акцентом.
+		let gifted = serde_json::json!({
+			"correlation_id": "c-1",
+			"gifter_username": "щедрый",
+			"gifted_total": 5,
+			"chunk_details": [{"username": "viewer1"}]
+		});
+		let (text, accent) =
+			system_parts(&map_gifted_subscriptions(&gifted, "xqc").expect("событие"));
+		assert!(accent, "подарки — акцентные");
+		assert!(
+			text.contains("щедрый") && text.contains("5"),
+			"текст: {text}"
+		);
+
+		let kicks = serde_json::json!({
+			"sender_username": "spam",
+			"recipient_username": "xqc",
+			"kicks": 100
+		});
+		let (text, accent) = system_parts(&map_kicks_gifted(&kicks, "xqc").expect("событие"));
+		assert!(accent);
+		assert!(
+			text.contains("spam") && text.contains("xqc") && text.contains("100"),
+			"текст: {text}"
+		);
+
+		let reward = serde_json::json!({"username": "viewer", "reward_name": "Wishlist request"});
+		let (text, accent) = system_parts(&map_reward_redeemed(&reward, "xqc").expect("событие"));
+		assert!(accent);
+		assert!(
+			text.contains("viewer") && text.contains("Wishlist request"),
+			"текст: {text}"
+		);
+
+		let pin = serde_json::json!({
+			"message": {
+				"id": "m-1",
+				"content": "правила чата",
+				"sender": {"username": "mod_mike"}
+			}
+		});
+		let (text, accent) = system_parts(&map_pinned_created(&pin, "xqc").expect("событие"));
+		assert!(accent);
+		assert!(
+			text.contains("mod_mike") && text.contains("правила чата"),
+			"текст: {text}"
+		);
+
+		let (text, accent) =
+			system_parts(&map_pinned_deleted(&serde_json::json!({}), "xqc").expect("событие"));
+		assert!(accent);
+		assert!(text.contains("снято"), "текст: {text}");
+	}
+
+	#[test]
+	fn feed_lenient_on_unknown_shapes() {
+		// Формы payload не зафиксированы (api-notes): пустые/чужие поля
+		// деградируют в осмысленный текст, не паникуют.
+		let (text, accent) = system_parts(
+			&map_gifted_subscriptions(&serde_json::json!({}), "xqc").expect("событие"),
+		);
+		assert!(accent);
+		assert!(!text.is_empty(), "текст: {text}");
+
+		let (text, _) = system_parts(
+			&map_reward_redeemed(
+				&serde_json::json!({"user": {"username": "объект"}, "reward": "простая"}),
+				"xqc",
+			)
+			.expect("событие"),
+		);
+		assert!(
+			text.contains("объект") && text.contains("простая"),
+			"текст: {text}"
+		);
 	}
 
 	#[test]

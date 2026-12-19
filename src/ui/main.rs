@@ -23,7 +23,7 @@ use gpui_kit::*;
 
 use tokio::sync::mpsc::Receiver;
 
-use crate::app::{EmoteGlobal, HubGlobal, TokioGlobal};
+use crate::app::{EmoteGlobal, HelixGlobal, HubGlobal, TokioGlobal};
 use crate::chat::hub::{ConnectionKey, HubError, TransportFactory};
 use crate::chat::models::ChatEvent;
 use crate::emotes::tokenize::EmoteDictionary;
@@ -92,15 +92,19 @@ impl BaseRender {
 					let state = app.global::<StateGlobal>().state.clone();
 					state.update(app, |s, _| s.take_pending_channel_ids())
 				});
-				let pending_ids: Vec<String> = {
+				// Отдельное имя (не shadowing-move `pending_ids`): после
+				// условного перемещения в блоке компилятор считает значение
+				// возможно-перемещённым (panic-путь lock), и повторное
+				// использование (бейджи ниже) не компилируется.
+				let new_ids: Vec<String> = {
 					let mut guard = emote_loads_in_flight.lock().unwrap();
 					pending_ids
 						.into_iter()
 						.filter(|id| guard.insert(id.clone()))
 						.collect()
 				};
-				let pending_count = pending_ids.len();
-				if !pending_ids.is_empty() {
+				let pending_count = new_ids.len();
+				if !new_ids.is_empty() {
 					let (cache, providers) = cx.update(|app| {
 						let emotes = app.global::<EmoteGlobal>();
 						(emotes.cache.clone(), emotes.providers.clone())
@@ -109,12 +113,16 @@ impl BaseRender {
 					// Клоны для задачи: хендл нужен pump-циклу на следующих
 					// итерациях, ids — для снятия in-flight после завершения.
 					let load_handle = tokio_handle.clone();
-					let load_ids = pending_ids.clone();
+					let load_ids = new_ids.clone();
 					cx.spawn(async move |cx| {
+						// Свой клон для внутренней задачи: inner async move
+						// захватывает по значению, и общий load_ids тогда
+						// недоступен снаружи (снятие in-flight ниже).
+						let inner_ids = load_ids.clone();
 						let sets = load_handle
 							.spawn(async move {
 								let mut all = Vec::new();
-								for user_id in &load_ids {
+								for user_id in &inner_ids {
 									all.extend(
 										crate::emotes::load_channel_sets(
 											cache.clone(),
@@ -138,7 +146,10 @@ impl BaseRender {
 						};
 						{
 							let mut guard = inflight.lock().unwrap();
-							for id in &pending_ids {
+							// load_ids — клон new_ids, уже захваченный этим
+							// замыканием: повторный захват new_ids move'ом
+							// лишил бы pump-цикл значения (бейджи ниже).
+							for id in &load_ids {
 								guard.remove(id);
 							}
 						}
@@ -161,6 +172,78 @@ impl BaseRender {
 						);
 					})
 					.detach();
+				}
+
+				// Наборы бейджей Twitch (Task 18, `chat/badges/*`) для тех
+				// же новых каналов + глобальные один раз. Без токена —
+				// деградация (бейджи без картинок), не ошибка: чат работает.
+				let badge_credentials = cx.update(|app| app.global::<HelixGlobal>().credentials());
+				if let Some(credentials) = badge_credentials {
+					let http = cx.update(|app| app.global::<HelixGlobal>().http());
+					let badge_ids = new_ids.clone();
+					let badge_handle = tokio_handle.clone();
+					cx.spawn(async move |cx| {
+						let outcome = badge_handle
+							.spawn(async move {
+								let client = crate::twitch::helix::HelixClient::with_client(
+									http,
+									(*credentials).clone(),
+								);
+								let mut channels = Vec::new();
+								for id in &badge_ids {
+									match client.channel_chat_badges(id).await {
+										Ok(sets) => channels.push((id.clone(), sets)),
+										Err(err) => tracing::warn!(
+											channel_id = %id,
+											%err,
+											"[twitch.helix] бейджи канала не получены"
+										),
+									}
+								}
+								let global = match client.global_chat_badges().await {
+									Ok(sets) => sets,
+									Err(err) => {
+										tracing::warn!(
+											%err,
+											"[twitch.helix] глобальные бейджи не получены"
+										);
+										Vec::new()
+									}
+								};
+								(channels, global)
+							})
+							.await;
+						let (channels, global) = match outcome {
+							Ok(result) => result,
+							Err(err) => {
+								tracing::warn!(
+									"[twitch.helix] задача загрузки бейджей упала: {err}"
+								);
+								return;
+							}
+						};
+						if channels.is_empty() && global.is_empty() {
+							return;
+						}
+						cx.update(|app| {
+							let state = app.global::<StateGlobal>().state.clone();
+							state.update(app, |s, s_cx| {
+								if !global.is_empty() {
+									s.set_global_badges(global);
+								}
+								for (channel_id, sets) in channels {
+									s.set_channel_badges(&channel_id, sets);
+								}
+								s_cx.notify();
+							});
+						});
+						tracing::debug!("[app.pump] наборы бейджей загружены");
+					})
+					.detach();
+				} else {
+					tracing::debug!(
+						"[app.pump] токен Helix не настроен — бейджи Twitch без картинок"
+					);
 				}
 				// Уведомления о смене жизненного цикла — справа сверху.
 				let note = match &event {
@@ -458,12 +541,15 @@ impl Render for BaseRender {
 						root.state.update(rcx, |s, s_cx| {
 							s.push_view(
 								echo_platform,
+								String::new(),
 								author.to_owned(),
 								String::new(),
 								None,
 								None,
 								text.clone(),
 								false,
+								false,
+								Vec::new(),
 								Vec::new(),
 							);
 							s_cx.notify();

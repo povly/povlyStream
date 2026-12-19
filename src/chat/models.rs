@@ -59,15 +59,156 @@ impl Platform {
 	}
 }
 
-/// Бейджи автора (модератор, стример и т.п.). Конкретные наборы
+/// Тип бейджа (модератор, стример и т.п.). Конкретные наборы
 /// платформ маппятся сюда адаптерами; незнакомые — `Other`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Badge {
+pub enum BadgeKind {
 	Broadcaster,
 	Moderator,
 	Subscriber,
 	Vip,
 	Other(String),
+}
+
+impl BadgeKind {
+	/// Имя набора бейджей платформы (`set_id` Helix = имя тега IRC):
+	/// у известных типов оно каноническое, `Other` несёт имя сам.
+	pub fn set_name(&self) -> &str {
+		match self {
+			Self::Broadcaster => "broadcaster",
+			Self::Moderator => "moderator",
+			Self::Subscriber => "subscriber",
+			Self::Vip => "vip",
+			Self::Other(name) => name,
+		}
+	}
+}
+
+/// Бейдж автора: тип + версия из тега платформы (тиры сабов 1–24 у
+/// Twitch, Task 18) + картинка с тултипом, когда набор разрешён по
+/// кешу бейджей ([`resolve_badge_image`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Badge {
+	pub kind: BadgeKind,
+	/// Версия из тега (`subscriber/12` → `Some("12")`); платформы
+	/// без версий — `None`.
+	pub version: Option<String>,
+	/// Картинка + тултип (Task 18): `None` — набор не загружен или
+	/// неизвестен платформе.
+	pub image: Option<BadgeImage>,
+}
+
+impl Badge {
+	/// Бейдж без версии и картинки (адаптеры без версий, тесты).
+	pub fn of_kind(kind: BadgeKind) -> Self {
+		Self {
+			kind,
+			version: None,
+			image: None,
+		}
+	}
+}
+
+/// Картинка бейджа с тултипом (Task 18).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BadgeImage {
+	/// Прямой URL (масштаб 2x — рендер-масштаб строки чата).
+	pub url: String,
+	/// Тултип платформы («Subscriber (Tier 1)» и т.п.).
+	pub title: String,
+}
+
+/// Версия бейджа в наборе платформы (элемент `versions` Helix).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BadgeVersion {
+	/// Идентификатор версии («1»–«24» у тиров сабов Twitch).
+	pub id: String,
+	/// URL картинки (масштаб 2x).
+	pub url: String,
+	/// Тултип («Subscriber (Tier 1)», «Moderator»).
+	pub title: String,
+}
+
+/// Набор бейджей платформы (`set_id` + версии; Task 18).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BadgeSet {
+	pub set_id: String,
+	pub versions: Vec<BadgeVersion>,
+}
+
+impl BadgeSet {
+	/// Версия по id (чистый lookup — резолв и тесты).
+	pub fn version(&self, id: &str) -> Option<&BadgeVersion> {
+		self.versions.iter().find(|version| version.id == id)
+	}
+}
+
+/// Резолв картинки бейджа по наборам платформы (Task 18): канальные
+/// наборы перекрывают глобальные; точная версия (тиры сабов 1–24),
+/// иначе первая версия набора. `None` — набор неизвестен.
+pub fn resolve_badge_image(
+	channel_sets: &[BadgeSet],
+	global_sets: &[BadgeSet],
+	set_name: &str,
+	version: &str,
+) -> Option<BadgeImage> {
+	let find = |sets: &[BadgeSet]| {
+		sets.iter()
+			.find(|set| set.set_id == set_name)
+			.and_then(|set| {
+				let entry = set.version(version).or_else(|| set.versions.first())?;
+				Some(BadgeImage {
+					url: entry.url.clone(),
+					title: entry.title.clone(),
+				})
+			})
+	};
+	find(channel_sets).or_else(|| find(global_sets))
+}
+
+/// Первое число в форматированной сумме («500,00 ₽» → 500.0; «$5.00»
+/// → 5.0): цифры до конца числа, разделитель — точка. Тысячные пробелы
+/// обрывают разбор — lenient, для цвета акцента хватает.
+fn superchat_parse_amount(amount: &str) -> Option<f64> {
+	let mut digits = String::new();
+	let mut started = false;
+	for c in amount.chars() {
+		if c.is_ascii_digit() {
+			digits.push(c);
+			started = true;
+		} else if started && (c == ',' || c == '.') {
+			digits.push('.');
+		} else if started {
+			break;
+		}
+	}
+	digits.parse::<f64>().ok()
+}
+
+/// Цвет акцента суперчата по уровням YouTube (Task 20). YouTube задаёт
+/// пороги в USD, а innertube отдаёт сумму только форматированной
+/// строкой платформы — приводим к примерному USD-эквиваленту (₽→÷90,
+/// ₺→÷35, остальное как есть; приближение достаточно для акцента).
+/// Таблица: <2 blue, <5 light blue, <10 green, <20 yellow, <50 orange,
+/// <100 magenta, иначе red.
+pub fn superchat_color(amount_text: &str) -> u32 {
+	let usd = superchat_parse_amount(amount_text).unwrap_or(0.0)
+		* if amount_text.contains('₽') || amount_text.contains("RUB") {
+			1.0 / 90.0
+		} else if amount_text.contains('₺') || amount_text.contains("TRY") {
+			1.0 / 35.0
+		} else {
+			1.0
+		};
+	match usd {
+		u if u < 2.0 => 0x1E_88_E5,
+		u if u < 5.0 => 0x00_AC_C1,
+		u if u < 10.0 => 0x43_A0_47,
+		u if u < 20.0 => 0xF9_A8_25,
+		u if u < 50.0 => 0xFB_8C_00,
+		u if u < 100.0 => 0xC2_18_5B,
+		_ => 0xE5_39_35,
+	}
 }
 
 /// Автор сообщения.
@@ -96,7 +237,7 @@ impl Author {
 
 	/// Бизнес-правило на модели: автор — модератор канала.
 	pub fn is_moderator(&self) -> bool {
-		self.badges.contains(&Badge::Moderator)
+		self.badges.iter().any(|b| b.kind == BadgeKind::Moderator)
 	}
 }
 
@@ -281,6 +422,9 @@ pub enum ChatEvent {
 		platform: Platform,
 		channel: String,
 		text: String,
+		/// Акцент (Task 19): заметные события фида (подарки, награды,
+		/// пины Kick) рисуются цветом платформы, обычные — серым.
+		accent: bool,
 	},
 	Connected {
 		platform: Platform,
@@ -307,6 +451,19 @@ pub enum ChatEvent {
 		live: bool,
 		viewers: Option<u64>,
 	},
+	/// Суперчат/суперстикер (Task 20): структурированная сумма с цветом
+	/// уровня YouTube вместо плоской системной строки. `color` — акцент
+	/// уровня 0xRRGGBB ([`superchat_color`]); `text` может быть пустым
+	/// (стикер без сообщения).
+	SuperChat {
+		platform: Platform,
+		channel: String,
+		author: Author,
+		/// Сумма строкой платформы («500,00 ₽») — рендер-плашка.
+		amount: String,
+		text: String,
+		color: u32,
+	},
 }
 
 #[cfg(test)]
@@ -318,7 +475,7 @@ mod tests {
 			id: "123".to_owned(),
 			login: "viewer".to_owned(),
 			display: "Viewer".to_owned(),
-			badges: vec![Badge::Moderator],
+			badges: vec![Badge::of_kind(BadgeKind::Moderator)],
 			color: Some("#FF0000".to_owned()),
 		}
 	}
@@ -401,5 +558,51 @@ mod tests {
 		let mut no_display = author();
 		no_display.display.clear();
 		assert_eq!(no_display.display_name(), "viewer");
+	}
+
+	fn set(id: &str, versions: &[(&str, &str)]) -> BadgeSet {
+		BadgeSet {
+			set_id: id.to_owned(),
+			versions: versions
+				.iter()
+				.map(|(version, title)| BadgeVersion {
+					id: (*version).to_owned(),
+					url: format!("https://cdn/{id}/{version}/2"),
+					title: (*title).to_owned(),
+				})
+				.collect(),
+		}
+	}
+
+	#[test]
+	fn resolve_badge_image_prefers_channel_over_global() {
+		// Task 18: канальный набор перекрывает глобальный (другой URL).
+		let channel = vec![set("subscriber", &[("12", "Канальный саб 12 мес")])];
+		let global = vec![set("subscriber", &[("12", "Subscriber (Tier 1)")])];
+
+		let image =
+			resolve_badge_image(&channel, &global, "subscriber", "12").expect("версия разрешена");
+		assert_eq!(image.title, "Канальный саб 12 мес");
+		assert_eq!(image.url, "https://cdn/subscriber/12/2");
+	}
+
+	#[test]
+	fn resolve_badge_image_exact_version_then_first_fallback() {
+		// Точная версия (тиры сабов 1–24) — находится по id.
+		let global = vec![set(
+			"subscriber",
+			&[("1", "Tier 1"), ("12", "Tier 2"), ("24", "Tier 3")],
+		)];
+		let image =
+			resolve_badge_image(&[], &global, "subscriber", "24").expect("версия 24 найдена");
+		assert_eq!(image.title, "Tier 3");
+
+		// Версии нет в наборе — деградация на первую версию набора.
+		let image = resolve_badge_image(&[], &global, "subscriber", "99")
+			.expect("набор есть — первая версия");
+		assert_eq!(image.title, "Tier 1");
+
+		// Набора нет вовсе — None.
+		assert!(resolve_badge_image(&[], &global, "hype-train", "1").is_none());
 	}
 }

@@ -60,6 +60,7 @@ mod tests {
 		ChatMessageView {
 			id: 1,
 			platform: Platform::Twitch,
+			channel: String::new(),
 			author: "Viewer".to_owned(),
 			author_login: login.to_owned(),
 			author_id: id.map(|s| s.to_owned()),
@@ -69,7 +70,10 @@ mod tests {
 			segments: Vec::new(),
 			time: "10:00".to_owned(),
 			system: false,
+			accent: false,
 			message_id: None,
+			badges: Vec::new(),
+			superchat: None,
 		}
 	}
 

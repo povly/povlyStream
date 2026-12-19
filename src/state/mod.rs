@@ -6,7 +6,7 @@
 
 use gpui_kit::{Entity, Global};
 
-use crate::chat::models::{ChatEvent, NativeEmote};
+use crate::chat::models::{Badge, BadgeSet, ChatEvent, NativeEmote, resolve_badge_image};
 use crate::emotes::tokenize::{EmoteDictionary, MessageSegment, segment_with_native};
 use crate::twitch::eventsub::SuspiciousStatus;
 use crate::ui::platforms::{LinkState, Platform};
@@ -32,6 +32,9 @@ pub struct ChatMessageView {
 	/// него — дубликаты ломают состояние ховера/тултипов gpui (Task 15.4).
 	pub id: usize,
 	pub platform: Platform,
+	/// Логин канала (Task 18: маппинг логин→id при резолве бейджей
+	/// истории; у эхо/демо строк пустой).
+	pub channel: String,
 	pub author: String,
 	/// Логин автора (Twitch) — поиск профиля и истории в карточке (Task 19).
 	pub author_login: String,
@@ -51,8 +54,17 @@ pub struct ChatMessageView {
 	pub time: String,
 	/// Системное сообщение (подписка, суперчат, notice) — серым.
 	pub system: bool,
+	/// Акцент системной строки (Task 19): подарки/награды/пины Kick —
+	/// цветом платформы вместо серого.
+	pub accent: bool,
 	/// Платформенный id сообщения (Task 17) — ключ MessageDeleted.
 	pub message_id: Option<String>,
+	/// Бейджи автора с картинками/тултипами, разрешёнными по кешу
+	/// наборов платформы (Task 18); пусто у системных сообщений.
+	pub badges: Vec<Badge>,
+	/// Плашка суперчата (Task 20): сумма + цвет уровня; `None` — обычная
+	/// или системная строка.
+	pub superchat: Option<SuperChatChip>,
 }
 
 impl ChatMessageView {
@@ -67,6 +79,13 @@ impl ChatMessageView {
 		let mm = minutes_total % 60;
 		format!("{hh:02}:{mm:02}")
 	}
+}
+
+/// Плашка суперчата (Task 20): сумма + цвет уровня YouTube.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SuperChatChip {
+	pub amount: String,
+	pub color: u32,
 }
 
 /// Статус стрима платформы (Task 14) — отдельно от состояния
@@ -109,6 +128,12 @@ pub struct AppState {
 	/// флаги Twitch (low-trust, ban evasion, bans в связанных каналах).
 	/// Ключ — Twitch user id; заполняется pump'ом EventSub-задачи.
 	suspicious: HashMap<String, SuspiciousStatus>,
+	/// Глобальные наборы бейджей Twitch (Task 18, `chat/badges/global`).
+	badge_sets_global: Vec<BadgeSet>,
+	/// Канальные наборы бейджей Twitch (Task 18,
+	/// `chat/badges/broadcaster`); перекрывают глобальные. Ключ —
+	/// Twitch user id канала.
+	badge_sets_channel: HashMap<String, Vec<BadgeSet>>,
 }
 
 impl AppState {
@@ -125,6 +150,8 @@ impl AppState {
 			twitch_channel_ids: HashMap::new(),
 			pending_channel_ids: Vec::new(),
 			suspicious: HashMap::new(),
+			badge_sets_global: Vec::new(),
+			badge_sets_channel: HashMap::new(),
 		}
 	}
 
@@ -158,17 +185,23 @@ impl AppState {
 	}
 
 	/// Добавить сообщение: токенизация здесь — один раз на сообщение
-	/// (render отрисовывает готовые сегменты).
+	/// (render отрисовывает готовые сегменты). Параметры — плоский DTO
+	/// истории; рос сверх порога clippy на бейджах (Task 18) — гасим
+	/// точечно до потенциального рефакторинга параметров (Task 22).
+	#[allow(clippy::too_many_arguments)]
 	pub fn push_view(
 		&mut self,
 		platform: Platform,
+		channel: String,
 		author: String,
 		author_login: String,
 		author_id: Option<String>,
 		color: Option<String>,
 		text: String,
 		system: bool,
+		accent: bool,
 		native_emotes: Vec<NativeEmote>,
+		badges: Vec<Badge>,
 	) {
 		let segments = segment_with_native(&self.emote_dictionary, &text, &native_emotes);
 		// id из отдельного счётчика: после prune длина вектора уникальности
@@ -178,6 +211,7 @@ impl AppState {
 		self.messages.push(ChatMessageView {
 			id,
 			platform,
+			channel,
 			author,
 			author_login,
 			author_id,
@@ -187,7 +221,10 @@ impl AppState {
 			segments,
 			time: ChatMessageView::now_hhmm(),
 			system,
+			accent,
 			message_id: None,
+			badges,
+			superchat: None,
 		});
 
 		// Батчевый prune с головы при превышении лимита (Task 15.6).
@@ -210,10 +247,173 @@ impl AppState {
 		self.pruned_total
 	}
 
+	/// Строка суперчата (Task 20): автор, плашка суммы с цветом уровня
+	/// и текст сообщения. Структура идёт отдельным полем вью `superchat`:
+	/// рендер строит плашку вместо серой системной строки.
+	#[allow(clippy::too_many_arguments)]
+	pub fn push_superchat(
+		&mut self,
+		platform: Platform,
+		channel: String,
+		author: String,
+		author_login: String,
+		author_id: Option<String>,
+		text: String,
+		amount: String,
+		color: u32,
+	) {
+		let segments = segment_with_native(&self.emote_dictionary, &text, &[]);
+		let id = self.next_message_id;
+		self.next_message_id += 1;
+		tracing::debug!(
+			platform = platform.label(),
+			amount = %amount,
+			"[app.state] суперчат в состояние"
+		);
+		let view = ChatMessageView {
+			id,
+			platform,
+			channel,
+			author,
+			author_login,
+			author_id,
+			color: None,
+			text,
+			native_emotes: Vec::new(),
+			segments,
+			time: ChatMessageView::now_hhmm(),
+			system: false,
+			accent: true,
+			message_id: None,
+			badges: Vec::new(),
+			superchat: Some(SuperChatChip { amount, color }),
+		};
+		self.messages.push(view);
+		// Одинаковый prune с головы (Task 15.6).
+		if self.messages.len() > MAX_HISTORY {
+			let excess = self.messages.len() - MAX_HISTORY;
+			self.messages.drain(0..excess);
+			self.pruned_total += excess;
+		}
+		self.rebuild_snapshot();
+	}
+
 	/// Забрать каналы, чей Twitch user id узнан впервые (Task 15.7):
 	/// pump по ним фоново грузит канальные наборы смайлов.
 	pub fn take_pending_channel_ids(&mut self) -> Vec<String> {
 		std::mem::take(&mut self.pending_channel_ids)
+	}
+
+	/// Глобальные наборы бейджей Twitch (Task 18): приходят из pump'а
+	/// после загрузки Helix; история перевычисляет картинки бейджей.
+	pub fn set_global_badges(&mut self, sets: Vec<BadgeSet>) {
+		tracing::debug!(
+			count = sets.len(),
+			"[app.state] глобальные наборы бейджей загружены"
+		);
+		self.badge_sets_global = sets;
+		self.resolve_history_badges();
+	}
+
+	/// Канальный набор бейджей Twitch (Task 18); перекрывает глобальный.
+	pub fn set_channel_badges(&mut self, channel_id: &str, sets: Vec<BadgeSet>) {
+		tracing::debug!(
+			channel_id,
+			count = sets.len(),
+			"[app.state] канальный набор бейджей загружен"
+		);
+		self.badge_sets_channel.insert(channel_id.to_owned(), sets);
+		self.resolve_history_badges();
+	}
+
+	/// Разрешить картинки бейджей автора против кеша наборов (Task 18):
+	/// канал — по channel_id (fallback — карта логин→id), затем
+	/// глобальные. Возвращает число разрешённых картинок.
+	fn resolve_author_badges(
+		&self,
+		badges: &mut [Badge],
+		channel_id: Option<&str>,
+		channel_login: &str,
+	) -> usize {
+		let channel_sets = channel_id
+			.and_then(|id| self.badge_sets_channel.get(id))
+			.or_else(|| {
+				self.twitch_channel_ids
+					.get(channel_login)
+					.and_then(|id| self.badge_sets_channel.get(id))
+			});
+		let channel_sets: &[BadgeSet] = channel_sets.map(Vec::as_slice).unwrap_or(&[]);
+		let mut resolved = 0usize;
+		for badge in badges.iter_mut() {
+			if badge.image.is_some() {
+				continue;
+			}
+			let Some(version) = badge.version.as_deref() else {
+				continue;
+			};
+			if let Some(image) = resolve_badge_image(
+				channel_sets,
+				&self.badge_sets_global,
+				badge.kind.set_name(),
+				version,
+			) {
+				badge.image = Some(image);
+				resolved += 1;
+			}
+		}
+		resolved
+	}
+
+	/// Пересобрать картинки бейджей истории (Task 18) — паттерн
+	/// `set_emote_dictionary`: наборы пришли позже сообщений, старые
+	/// строки тоже получают картинки. Резолвы считаются до записи,
+	/// чтобы не пересекаться borrow'ами `self.messages`.
+	fn resolve_history_badges(&mut self) {
+		if self.badge_sets_global.is_empty() && self.badge_sets_channel.is_empty() {
+			return;
+		}
+		struct BadgeFix {
+			message_ix: usize,
+			badge_ix: usize,
+			image: crate::chat::models::BadgeImage,
+		}
+		let mut fixes = Vec::new();
+		for (message_ix, message) in self.messages.iter().enumerate() {
+			if message.platform != Platform::Twitch {
+				continue;
+			}
+			let channel_sets = self
+				.twitch_channel_ids
+				.get(&message.channel)
+				.and_then(|id| self.badge_sets_channel.get(id));
+			let channel_sets: &[BadgeSet] = channel_sets.map(Vec::as_slice).unwrap_or(&[]);
+			for (badge_ix, badge) in message.badges.iter().enumerate() {
+				let Some(version) = badge.version.as_deref() else {
+					continue;
+				};
+				if let Some(image) = resolve_badge_image(
+					channel_sets,
+					&self.badge_sets_global,
+					badge.kind.set_name(),
+					version,
+				) {
+					fixes.push(BadgeFix {
+						message_ix,
+						badge_ix,
+						image,
+					});
+				}
+			}
+		}
+		if fixes.is_empty() {
+			return;
+		}
+		let resolved = fixes.len();
+		for fix in fixes {
+			self.messages[fix.message_ix].badges[fix.badge_ix].image = Some(fix.image);
+		}
+		tracing::debug!(resolved, "[app.state] бейджи истории разрешены");
+		self.rebuild_snapshot();
 	}
 
 	/// Обновить статус suspicious зрителя (событие EventSub, Task 18).
@@ -269,15 +469,29 @@ impl AppState {
 					}
 				}
 
+				// Task 18: картинки бейджей автора — резолв против кеша
+				// наборов (канал → глобальные), если платформа Twitch.
+				let mut author_badges = m.author().badges.clone();
+				if m.platform() == Platform::Twitch && !author_badges.is_empty() {
+					let resolved =
+						self.resolve_author_badges(&mut author_badges, m.channel_id(), m.channel());
+					if resolved > 0 {
+						tracing::debug!(resolved, "[app.state] картинки бейджей разрешены");
+					}
+				}
+
 				self.push_view(
 					m.platform(),
+					m.channel().to_owned(),
 					m.author().display_name().to_owned(),
 					m.author().login.clone(),
 					Some(m.author().id.clone()),
 					m.author().color.clone(),
 					m.text().to_owned(),
 					false,
+					false,
 					m.emotes().to_vec(),
+					author_badges,
 				);
 				// Task 17: платформенный id — ключ реального удаления
 				// (Twitch CLEARMSG, Kick MessageDeleted).
@@ -287,16 +501,50 @@ impl AppState {
 					last.message_id = Some(id.to_owned());
 				}
 			}
-			ChatEvent::System { platform, text, .. } => {
+			ChatEvent::System {
+				platform,
+				channel,
+				text,
+				accent,
+			} => {
+				tracing::debug!(
+					platform = platform.label(),
+					accent,
+					"[app.state] системное сообщение"
+				);
 				self.push_view(
 					*platform,
+					channel.clone(),
 					String::new(),
 					String::new(),
 					None,
 					None,
 					text.clone(),
 					true,
+					*accent,
 					Vec::new(),
+					Vec::new(),
+				);
+			}
+			ChatEvent::SuperChat {
+				platform,
+				channel,
+				author,
+				amount,
+				text,
+				color,
+			} => {
+				// Task 20: структурированный суперчат — автор + плашка
+				// суммы с цветом уровня YouTube.
+				self.push_superchat(
+					*platform,
+					channel.clone(),
+					author.display_name().to_owned(),
+					author.login.clone(),
+					Some(author.id.clone()),
+					text.clone(),
+					amount.clone(),
+					*color,
 				);
 			}
 			ChatEvent::Connected { platform, channel } => {
@@ -379,12 +627,15 @@ impl AppState {
 		] {
 			self.push_view(
 				platform,
+				String::new(),
 				author.to_owned(),
 				author.to_owned(),
 				None,
 				color.map(|c| c.to_owned()),
 				text.to_owned(),
 				false,
+				false,
+				Vec::new(),
 				Vec::new(),
 			);
 		}
@@ -482,5 +733,58 @@ mod tests {
 			LinkState::Online,
 			"офлайн-стрим не рвёт подключение"
 		);
+	}
+
+	fn sub_badge(version: &str) -> crate::chat::models::Badge {
+		crate::chat::models::Badge {
+			kind: crate::chat::models::BadgeKind::Subscriber,
+			version: Some(version.to_owned()),
+			image: None,
+		}
+	}
+
+	#[test]
+	fn badges_resolve_on_arrival_and_history_heals() {
+		// Task 18: наборы пришли позже сообщений — картинки появляются
+		// и в истории (паттерн set_emote_dictionary).
+		use crate::chat::models::{BadgeSet, BadgeVersion};
+
+		let mut app_state = AppState::new();
+		let author = Author {
+			id: "42".to_owned(),
+			login: "subuser".to_owned(),
+			display: "SubUser".to_owned(),
+			badges: vec![sub_badge("12")],
+			color: None,
+		};
+		app_state.apply(&ChatEvent::Message(
+			ChatMessage::new(Platform::Twitch, "povly", author, "привет")
+				.unwrap()
+				.with_channel_id("111"),
+		));
+		assert!(
+			app_state
+				.snapshot
+				.last()
+				.and_then(|m| m.badges.first())
+				.and_then(|b| b.image.as_ref())
+				.is_none(),
+			"до загрузки наборов картинки нет"
+		);
+
+		let sets = vec![BadgeSet {
+			set_id: "subscriber".to_owned(),
+			versions: vec![BadgeVersion {
+				id: "12".to_owned(),
+				url: "https://cdn/sub/12/2".to_owned(),
+				title: "Subscriber (Tier 2)".to_owned(),
+			}],
+		}];
+		app_state.set_channel_badges("111", sets);
+
+		let badge = &app_state.snapshot.last().expect("сообщение есть").badges[0];
+		let image = badge.image.as_ref().expect("история излечена");
+		assert_eq!(image.url, "https://cdn/sub/12/2");
+		assert_eq!(image.title, "Subscriber (Tier 2)");
 	}
 }

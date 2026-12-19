@@ -11,6 +11,8 @@
 use serde::Deserialize;
 use thiserror::Error;
 
+use crate::chat::models::{Badge, BadgeKind};
+
 /// Ошибки модуля YouTube (bootstrap + транспорт).
 #[derive(Debug, Error)]
 pub enum YoutubeError {
@@ -218,12 +220,65 @@ pub struct AddChatItemAction {
 pub struct ChatItem {
 	#[serde(rename = "liveChatTextMessageRenderer", default)]
 	pub text_message: Option<TextMessageRenderer>,
+	/// Выделенная (закреплённая/подсвеченная) форма того же сообщения —
+	/// рендер с другим именем, содержимое совпадает (Task 20).
+	#[serde(rename = "headerLiveChatTextMessageRenderer", default)]
+	pub header_text_message: Option<TextMessageRenderer>,
 	#[serde(rename = "liveChatPaidMessageRenderer", default)]
 	pub paid_message: Option<PaidMessageRenderer>,
 	#[serde(rename = "liveChatPaidStickerRenderer", default)]
 	pub paid_sticker: Option<PaidStickerRenderer>,
 	#[serde(rename = "liveChatMembershipItemRenderer", default)]
 	pub membership: Option<MembershipRenderer>,
+}
+
+/// Бейдж автора (Task 20): элемент `authorBadges[]` / `badges[]` —
+/// всегда обёртка `liveChatAuthorBadgeRenderer`.
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct AuthorBadge {
+	#[serde(rename = "liveChatAuthorBadgeRenderer", default)]
+	pub renderer: Option<LiveChatAuthorBadgeRenderer>,
+}
+
+/// Рендер бейджа автора: иконка с типом + тултип платформы.
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct LiveChatAuthorBadgeRenderer {
+	#[serde(default)]
+	pub icon: Option<BadgeIcon>,
+	/// Тултип платформы («Модератор»): парсим, но доменному Badge он
+	/// не нужен — текстовый рендер бейджей YouTube (фаза авторизации).
+	#[allow(dead_code)]
+	#[serde(default)]
+	pub tooltip: Option<SimpleText>,
+}
+
+/// Иконка бейджа: `iconType` — MODERATOR/OWNER/MEMBER/VERIFIED и т.п.
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct BadgeIcon {
+	#[serde(rename = "iconType", default)]
+	pub icon_type: String,
+}
+
+impl LiveChatAuthorBadgeRenderer {
+	/// → доменный бейдж (Task 20): MODERATOR → Moderator, OWNER →
+	/// Broadcaster, MEMBER/SPONSOR → sponsor, прочие — Other(нижний
+	/// регистр). `None` — иконки нет (текстовый бейдж).
+	pub fn to_badge(&self) -> Option<Badge> {
+		let icon_type = &self.icon.as_ref()?.icon_type;
+		Some(match icon_type.as_str() {
+			"MODERATOR" => Badge::of_kind(BadgeKind::Moderator),
+			"OWNER" => Badge::of_kind(BadgeKind::Broadcaster),
+			"MEMBER" | "SPONSOR" => Badge::of_kind(BadgeKind::Other("sponsor".to_owned())),
+			other => Badge::of_kind(BadgeKind::Other(other.to_ascii_lowercase())),
+		})
+	}
+}
+
+/// Бейджи из списка `authorBadges`/`badges`: без иконки — пропускаются.
+fn badges_from(list: &[AuthorBadge]) -> Vec<Badge> {
+	list.iter()
+		.filter_map(|badge| badge.renderer.as_ref().and_then(|r| r.to_badge()))
+		.collect()
 }
 
 /// Форма «имя»: `{"simpleText": "…"}`.
@@ -303,6 +358,10 @@ pub struct EmojiThumbnail {
 /// Обычное сообщение (`liveChatTextMessageRenderer`).
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct TextMessageRenderer {
+	/// Renderer id — платформенный id сообщения (Task 20: ключ будущих
+	/// удалений, как msg-id у Twitch).
+	#[serde(default)]
+	pub id: String,
 	#[serde(default)]
 	pub message: Runs,
 	#[serde(rename = "authorName", default)]
@@ -310,6 +369,12 @@ pub struct TextMessageRenderer {
 	/// Twitch-аналог channel id не нужен, но id автора пригодится досье.
 	#[serde(rename = "authorExternalChannelId", default)]
 	pub author_external_channel_id: String,
+	/// Бейджи автора (Task 20): `authorBadges[]` основная форма.
+	#[serde(rename = "authorBadges", default)]
+	pub author_badges: Vec<AuthorBadge>,
+	/// Бейджи в header-форме рендерера — `badges[]`.
+	#[serde(default)]
+	pub badges: Vec<AuthorBadge>,
 }
 
 /// Автор для доменной модели: simpleText или пусто (render подставит логин).
@@ -319,6 +384,13 @@ impl TextMessageRenderer {
 			.as_ref()
 			.map(|name| name.simple_text.clone())
 			.unwrap_or_default()
+	}
+
+	/// Бейджи автора из обеих форм (Task 20): модератор/спонсор/владелец.
+	pub fn all_badges(&self) -> Vec<Badge> {
+		let mut badges = badges_from(&self.author_badges);
+		badges.extend(badges_from(&self.badges));
+		badges
 	}
 }
 
@@ -345,22 +417,58 @@ impl PaidStickerRenderer {
 /// Суперчат (`liveChatPaidMessageRenderer`).
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct PaidMessageRenderer {
+	/// Renderer id сообщения (Task 20): арма будущих удалений
+	/// суперчатов; в событие SuperChat пока не протаскивается.
+	#[allow(dead_code)]
+	#[serde(default)]
+	pub id: String,
 	#[serde(default)]
 	pub message: Option<Runs>,
 	#[serde(rename = "authorName", default)]
 	pub author_name: Option<SimpleText>,
-	/// Сумма покупки строкой («5,00 ₽») — попадает в системный текст.
+	/// Сумма покупки строкой («500,00 ₽») — плашка суперчата (Task 20).
 	#[serde(rename = "purchaseAmountText", default)]
 	pub purchase_amount: Option<SimpleText>,
+	/// ID автора канала (Task 20: карточка зрителя для суперчата).
+	#[serde(rename = "authorExternalChannelId", default)]
+	pub author_external_channel_id: String,
+	/// Бейджи автора (Task 20).
+	#[serde(rename = "authorBadges", default)]
+	pub author_badges: Vec<AuthorBadge>,
+}
+
+impl PaidMessageRenderer {
+	/// Бейджи автора (Task 20).
+	pub fn all_badges(&self) -> Vec<Badge> {
+		badges_from(&self.author_badges)
+	}
 }
 
 /// Суперстикер (`liveChatPaidStickerRenderer`).
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct PaidStickerRenderer {
+	/// Renderer id сообщения (Task 20): арма будущих удалений
+	/// суперстикеров.
+	#[allow(dead_code)]
+	#[serde(default)]
+	pub id: String,
 	#[serde(rename = "authorName", default)]
 	pub author_name: Option<SimpleText>,
 	#[serde(rename = "purchaseAmountText", default)]
 	pub purchase_amount: Option<SimpleText>,
+	/// ID автора канала (Task 20).
+	#[serde(rename = "authorExternalChannelId", default)]
+	pub author_external_channel_id: String,
+	/// Бейджи автора (Task 20).
+	#[serde(rename = "authorBadges", default)]
+	pub author_badges: Vec<AuthorBadge>,
+}
+
+impl PaidStickerRenderer {
+	/// Бейджи автора (Task 20).
+	pub fn all_badges(&self) -> Vec<Badge> {
+		badges_from(&self.author_badges)
+	}
 }
 
 /// Мембершип (`liveChatMembershipItemRenderer`): текст события в
@@ -434,6 +542,57 @@ mod tests {
 		assert_eq!(text.author_display(), "Иван");
 		assert_eq!(text.message.plain_text(), "привет чат :)");
 		assert_eq!(text.author_external_channel_id, "UC123");
+		// Task 20: renderer id — платформенный id сообщения.
+		assert_eq!(text.id, "msg-1");
+	}
+
+	#[test]
+	fn author_badges_parse_and_map_to_domain() {
+		// Task 20: headerBadges (модератор/спонсор) → доменные Badge.
+		let raw = r#"{"addChatItemAction":{"item":{"liveChatTextMessageRenderer":{
+			"id":"m-9","message":{"runs":[{"text":"привет"}]},
+			"authorName":{"simpleText":"МодераторНика"},
+			"authorBadges":[
+				{"liveChatAuthorBadgeRenderer":{"icon":{"iconType":"MODERATOR"},
+					"tooltip":{"simpleText":"Модератор"}}},
+				{"liveChatAuthorBadgeRenderer":{"icon":{"iconType":"MEMBER"}}},
+				{"liveChatAuthorBadgeRenderer":{"tooltip":{"simpleText":"без иконки"}}}
+			]}}}}"#;
+		let action: LiveChatAction = serde_json::from_str(raw).expect("фикстура валидна");
+		let item = action.add_chat_item.expect("add").item.expect("item");
+		let text = item.text_message.expect("renderer");
+
+		let badges = text.all_badges();
+		assert_eq!(badges.len(), 2, "бейдж без иконки пропущен");
+		assert_eq!(badges[0].kind, BadgeKind::Moderator);
+		assert_eq!(badges[1].kind, BadgeKind::Other("sponsor".to_owned()));
+		assert_eq!(badges[0].version, None, "YouTube без версий тегов");
+	}
+
+	#[test]
+	fn header_renderer_form_parses_badges_field() {
+		// Task 20: headerLiveChatTextMessageRenderer — та же форма другим
+		// именем; бейджи в поле `badges`.
+		let raw = r#"{"addChatItemAction":{"item":{"headerLiveChatTextMessageRenderer":{
+			"id":"m-h","message":{"runs":[{"text":"выделенное"}]},
+			"authorName":{"simpleText":"Хедер"},
+			"badges":[{"liveChatAuthorBadgeRenderer":{"icon":{"iconType":"OWNER"}}}]
+		}}}}"#;
+		let action: LiveChatAction = serde_json::from_str(raw).expect("фикстура валидна");
+		let item = action.add_chat_item.expect("add").item.expect("item");
+		let header = item.header_text_message.expect("header-форма разбирается");
+		assert_eq!(header.id, "m-h");
+		let badges = header.all_badges();
+		assert_eq!(badges.len(), 1);
+		assert_eq!(badges[0].kind, BadgeKind::Broadcaster);
+	}
+
+	#[test]
+	fn superchat_color_tiers_from_fixture_amounts() {
+		// Task 20: суммы фикстур → цвета уровней (₽ ≈ /90 → USD).
+		use crate::chat::models::superchat_color;
+		assert_eq!(superchat_color("500,00 ₽"), 0x43_A0_47);
+		assert_eq!(superchat_color("20,00 ₽"), 0x1E_88_E5);
 	}
 
 	#[test]

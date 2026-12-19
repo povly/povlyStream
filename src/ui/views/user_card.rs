@@ -21,10 +21,9 @@ use gpui_kit::component::{TitleBar, label::Label};
 use gpui_kit::*;
 
 use crate::app::{HelixGlobal, TokioGlobal};
-use crate::chat::models::Platform;
+use crate::chat::models::{Badge, Platform};
 use crate::state::{AppState, StateGlobal};
 use crate::twitch::helix::{HelixClient, HelixError, TwitchUser};
-use crate::ui::view_models::CardHistoryEntry;
 
 /// Состояние загрузки профиля (запрос выполняется один раз при открытии).
 #[derive(Debug)]
@@ -231,6 +230,29 @@ impl Render for UserCardView {
 		};
 		let images = cx.global::<crate::app::EmoteGlobal>().images.clone();
 
+		// Бейджи зрителя (Task 18): из последнего его сообщения — иконки
+		// с картинками, где набор разрешён; Twitch-only.
+		let viewer_badges: Vec<Badge> = if self.platform == Platform::Twitch {
+			history
+				.iter()
+				.find(|m| !m.badges.is_empty())
+				.map(|m| m.badges.clone())
+				.unwrap_or_default()
+		} else {
+			Vec::new()
+		};
+		let badges_row = if viewer_badges.is_empty() {
+			None
+		} else {
+			crate::ui::views::chat_panel::badges_row(
+				&viewer_badges,
+				&format!("usercard-{}", self.login),
+				border,
+				cx,
+				&images,
+			)
+		};
+
 		let title = if self.display.is_empty() {
 			self.login.clone()
 		} else {
@@ -346,6 +368,7 @@ impl Render for UserCardView {
 					.gap_2()
 					.text_color(foreground)
 					.child(profile_section)
+					.children(badges_row)
 					.children(self.suspicious_block(cx, border))
 					.child(Label::new("Сообщения текущей сессии"))
 					.child(history_list),

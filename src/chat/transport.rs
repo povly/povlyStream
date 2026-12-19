@@ -138,6 +138,7 @@ mod tests {
 			platform: Platform::Twitch,
 			channel: "povly".to_owned(),
 			text: text.to_owned(),
+			accent: false,
 		}
 	}
 

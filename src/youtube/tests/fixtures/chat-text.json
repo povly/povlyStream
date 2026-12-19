@@ -6,6 +6,9 @@
         "message": {"runs": [{"text": "привет "}, {"text": "чат :)"}]},
         "authorName": {"simpleText": "Иван"},
         "authorExternalChannelId": "UC123",
+        "authorBadges": [
+          {"liveChatAuthorBadgeRenderer": {"icon": {"iconType": "MODERATOR"}, "tooltip": {"simpleText": "Модератор"}}}
+        ],
         "timestampUsec": "1766000000000000"
       }
     }
