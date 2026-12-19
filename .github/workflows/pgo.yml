@@ -1,0 +1,83 @@
+name: PGO (linux-amd64)
+
+# Профильно-оптимизированная сборка Linux (PGO) — РУЧНОЙ запуск
+# (Actions → «PGO (linux-amd64)» → Run workflow).
+#
+# 1) инструментированная сборка (-Cprofile-generate);
+# 2) прогон приложения под Xvfb: демо-чат AppState::with_demo() прокатывает
+#    рендер и токенизацию, авто-выход через POVLY_AUTOQUIT_SECS
+#    (см. src/app/mod.rs) — profraw пишется при корректном завершении;
+# 3) llvm-profdata merge (тулчейн-бинарник — версия совпадает с rustc);
+# 4) сборка с -Cprofile-use.
+#
+# Артефакт povly-stream-linux-amd64-pgo.tar.gz (бинарник + themes/) в
+# релиз не публикуется автоматически — прикрепляйте вручную. Флаги
+# совместимы с уровнями x86-64: добавьте -C target-cpu=x86-64-vN
+# в RUSTFLAGS обоих шагов сборки (получится vN+PGO).
+# Выигрыш обычно 5–15%; первый запуск может потребовать докинуть
+# системные зависимости для headless-GL (см. шаг Install).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pgo:
+    name: PGO build (linux-amd64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+
+      - name: Install Xvfb + runtime deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            xvfb libgl1 libgl1-mesa-dri libegl1 \
+            libxkbcommon0 libxkbcommon-x11-0 libxcb1 \
+            libxrandr2 libxcursor1 fonts-dejavu-core
+
+      - name: Build (instrumented)
+        run: cargo build --release
+        env:
+          RUSTFLAGS: -Cprofile-generate=/tmp/pgo-data
+
+      - name: Run instrumented app (profile workload)
+        run: |
+          mkdir -p /tmp/pgo-data
+          xvfb-run -a env \
+            LLVM_PROFILE_FILE=/tmp/pgo-data/app-%p.profraw \
+            POVLY_AUTOQUIT_SECS=60 \
+            RUST_LOG=warn \
+            ./target/release/povly-stream
+        timeout-minutes: 8
+
+      - name: Merge profiles
+        run: |
+          PROFDATA="$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-profdata"
+          "$PROFDATA" merge -output=/tmp/pgo-data/merged.profdata /tmp/pgo-data/*.profraw
+
+      - name: Build (optimized, profile-use)
+        run: cargo build --release
+        env:
+          RUSTFLAGS: -Cprofile-use=/tmp/pgo-data/merged.profdata
+
+      - name: Package (tar.gz)
+        run: |
+          staging="povly-stream-linux-amd64-pgo"
+          mkdir -p "$staging/themes"
+          cp target/release/povly-stream "$staging/"
+          cp themes/*.json "$staging/themes/"
+          tar -czf "$staging.tar.gz" "$staging"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-pgo-linux-amd64
+          path: povly-stream-linux-amd64-pgo.tar.gz
+          if-no-files-found: error

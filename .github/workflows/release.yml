@@ -1,7 +1,14 @@
 name: Release
 
-# Сборка дистрибутивов по тегу (v0.1.0, v0.2.0, …) на три ОС
-# и публикация в ПУБЛИЧНЫЙ релизный репозиторий (код закрыт).
+# Сборка дистрибутивов по тегу (v0.1.0, v0.2.0, …) и публикация в
+# ПУБЛИЧНЫЙ релизный репозиторий (код закрыт).
+#
+# Уровни x86-64 (как пакеты CachyOS): базовый (v1, любой CPU) + v2/v3/v4
+# через -C target-cpu=x86-64-vN. Бинарник уровня vN на CPU без нужных
+# инструкций не запустится (SIGILL), поэтому уровни — ОТДЕЛЬНЫЕ артефакты
+# (автодиспетчеризации в Rust-стабильном нет), а не замена базового.
+# deb/rpm всегда базовые: системные пакеты должны ставиться везде.
+# PGO-сборка Linux — отдельный workflow pgo.yml (ручной запуск).
 #
 # Требуется разовая настройка (см. docs/releases.md):
 #   - secret  POVLY_RELEASES_TOKEN  — токен с правом записи в публичный
@@ -23,19 +30,51 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # ── Linux: базовый + уровни x86-64 ──
           - os: ubuntu-latest
             target: linux-amd64
             archive: tar.gz
+            packages: true
+          - os: ubuntu-latest
+            target: linux-amd64-v2
+            archive: tar.gz
+            rustflags: -C target-cpu=x86-64-v2
+          - os: ubuntu-latest
+            target: linux-amd64-v3
+            archive: tar.gz
+            rustflags: -C target-cpu=x86-64-v3
+          - os: ubuntu-latest
+            target: linux-amd64-v4
+            archive: tar.gz
+            rustflags: -C target-cpu=x86-64-v4
+          # ── Windows: базовый + уровни x86-64 (статический CRT: exe без
+          # VC++ Redistributable; если gpui с ним не соберётся — убрать
+          # флаг и положить vc_redist.x64.exe в установщик) ──
           - os: windows-latest
             target: windows-amd64
             archive: zip
-            # Статический CRT: exe без VC++ Redistributable. Если gpui с ним
-            # не соберётся — убрать флаг и положить vc_redist.x64.exe в
-            # установщик (Source: vc_redist.x64.exe; [Run] тихая установка).
+            installer: true
             rustflags: -C target-feature=+crt-static
+          - os: windows-latest
+            target: windows-amd64-v2
+            archive: zip
+            installer: true
+            rustflags: -C target-feature=+crt-static -C target-cpu=x86-64-v2
+          - os: windows-latest
+            target: windows-amd64-v3
+            archive: zip
+            installer: true
+            rustflags: -C target-feature=+crt-static -C target-cpu=x86-64-v3
+          - os: windows-latest
+            target: windows-amd64-v4
+            archive: zip
+            installer: true
+            rustflags: -C target-feature=+crt-static -C target-cpu=x86-64-v4
+          # ── macOS: Apple Silicon; apple-m1 — база всех M-серии ──
           - os: macos-latest
             target: macos-arm64
             archive: tar.gz
+            rustflags: -C target-cpu=apple-m1
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -57,19 +96,27 @@ jobs:
           mkdir -p "$staging/themes"
           cp target/release/povly-stream "$staging/"
           cp themes/*.json "$staging/themes/"
+          # Linux-варианты: .desktop и иконки в комплекте — их используют
+          # пакетные менеджеры (AUR/Nix/репо), см. docs/packaging.md.
+          if [[ "${{ matrix.target }}" != macos* ]]; then
+            cp packaging/linux/povly-stream.desktop "$staging/"
+            cp assets/icon/povly-stream-256.png "$staging/povly-stream-256.png"
+            cp assets/icon/povly-stream-128.png "$staging/povly-stream-128.png"
+          fi
           tar -czf "$staging.tar.gz" "$staging"
 
+      # deb/rpm — только базовый уровень (максимальная совместимость).
       - name: Install nfpm
-        if: matrix.archive == 'tar.gz'
+        if: matrix.packages == true
         run: |
           go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       # Пакеты ставятся в FHS: бинарник в /usr/bin, темы в
-      # /usr/share/povly-stream/themes (кандидат в src/ui/theme.rs),
-      # иконка и .desktop — в hicolor/applications.
+      # /usr/share/povly-stream/themes, иконка и .desktop —
+      # в hicolor/applications.
       - name: Package (deb + rpm)
-        if: matrix.archive == 'tar.gz'
+        if: matrix.packages == true
         env:
           PKG_VERSION: ${{ github.ref_name }}
         run: |
@@ -77,6 +124,41 @@ jobs:
           export PKG_HOMEPAGE="https://github.com/${{ vars.POVLY_RELEASES_REPO }}"
           nfpm package -f packaging/linux/nfpm.yaml -p deb -t povly-stream-linux-amd64.deb
           nfpm package -f packaging/linux/nfpm.yaml -p rpm -t povly-stream-linux-amd64.rpm
+
+      # Flatpak-бандл (baseline): одиночный .flatpak — ставится без
+      # Flathub: `flatpak install ./povly-stream-linux-amd64.flatpak`.
+      # APP_ID при желании поменять на свой reverse-DNS.
+      - name: Install flatpak + runtime
+        if: matrix.target == 'linux-amd64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install -y --user flathub org.freedesktop.Platform//24.08 org.freedesktop.Sdk//24.08
+
+      - name: Package (flatpak bundle)
+        if: matrix.target == 'linux-amd64'
+        env:
+          FLATPAK_APP_ID: io.github.PovlyStream.PovlyStream
+        run: |
+          staging="povly-stream-${{ matrix.target }}"
+          rm -rf flatpak-build flatpak-repo
+          flatpak build-init flatpak-build "$FLATPAK_APP_ID" org.freedesktop.Platform org.freedesktop.Sdk 24.08
+          flatpak build flatpak-build mkdir -p /app/bin /app/share/povly-stream/themes /app/share/applications /app/share/icons/hicolor/256x256/apps
+          flatpak build flatpak-build install -m755 "$staging/povly-stream" /app/bin/
+          flatpak build flatpak-build install -m644 "$staging"/themes/*.json /app/share/povly-stream/themes/
+          flatpak build flatpak-build install -m644 "$staging/povly-stream.desktop" /app/share/applications/
+          flatpak build flatpak-build install -Dm644 "$staging/povly-stream-256.png" /app/share/icons/hicolor/256x256/apps/povly-stream.png
+          flatpak build-finish flatpak-build \
+            --command=povly-stream \
+            --share=network \
+            --socket=x11 --socket=wayland --socket=fallback-x11 \
+            --device=dri \
+            --filesystem=xdg-config/povly-stream:create \
+            --filesystem=xdg-cache/povly-stream:create \
+            --filesystem=xdg-data/povly-stream:create
+          flatpak build-export flatpak-repo flatpak-build
+          flatpak build-bundle flatpak-repo "povly-stream-linux-amd64.flatpak" "$FLATPAK_APP_ID"
 
       - name: Package (zip)
         if: matrix.archive == 'zip'
@@ -89,18 +171,20 @@ jobs:
           Compress-Archive -Path "$staging" -DestinationPath "$staging.zip"
 
       - name: Install Inno Setup
-        if: matrix.archive == 'zip'
+        if: matrix.installer == true
         run: choco install innosetup -y
 
       # Установщик per-user: %LOCALAPPDATA%\Programs\povly-stream,
       # ярлыки в «Пуск» (+ опция рабочего стола), деинсталлятор.
+      # StagingDir/OutBase — из матрицы: у каждого уровня свой exe и имя.
       - name: Package (installer)
-        if: matrix.archive == 'zip'
+        if: matrix.installer == true
         shell: pwsh
         run: |
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           $version = $env:GITHUB_REF_NAME.TrimStart('v')
-          & $iscc "/DAppVersion=$version" packaging\windows\installer.iss
+          $staging = "povly-stream-${{ matrix.target }}"
+          & $iscc "/DAppVersion=$version" "/DStagingDir=$staging" "/DOutBase=$staging-setup" packaging\windows\installer.iss
 
       - uses: actions/upload-artifact@v4
         with:
@@ -108,8 +192,9 @@ jobs:
           path: |
             povly-stream-${{ matrix.target }}.tar.gz
             povly-stream-${{ matrix.target }}.zip
-            povly-stream-${{ matrix.target }}.deb
-            povly-stream-${{ matrix.target }}.rpm
+            povly-stream-linux-amd64.deb
+            povly-stream-linux-amd64.rpm
+            povly-stream-${{ matrix.target }}.flatpak
             povly-stream-${{ matrix.target }}-setup.exe
           if-no-files-found: error
 
@@ -124,6 +209,15 @@ jobs:
           merge-multiple: true
           path: dist
 
+      # install.sh — ассет релиза (авто-установка с определением уровня
+      # x86-64, см. docs/packaging.md) + sha256 всех файлов релиза.
+      - uses: actions/checkout@v4
+
+      - name: Install script + checksums
+        run: |
+          cp packaging/linux/install.sh dist/install.sh
+          (cd dist && sha256sum * > checksums.txt)
+
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
@@ -132,6 +226,11 @@ jobs:
           name: povly-stream ${{ github.ref_name }}
           body: |
             Дистрибутивы povly-stream ${{ github.ref_name }}.
+
+            Варианты x86-64 (как пакеты CachyOS): без суффикса — базовый
+            (любой 64-битный CPU); суффиксы -v2/-v3/-v4 — под процессоры
+            с SSE4.2 / AVX2 / AVX-512 (быстрее, но на более старых CPU
+            бинарник не запустится). deb/rpm — всегда базовые.
 
             - linux-amd64: portable tar.gz (распаковать, `themes/` рядом
               с бинарником) либо установка —

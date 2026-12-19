@@ -8,6 +8,14 @@
 #define AppVersion "0.0.0"
 #endif
 
+#ifndef StagingDir
+#define StagingDir "povly-stream-windows-amd64"
+#endif
+
+#ifndef OutBase
+#define OutBase "povly-stream-windows-amd64-setup"
+#endif
+
 [Setup]
 SourceDir=..\..
 AppId={{197973A4-60A2-4221-A88D-636D2FAD3D22}}
@@ -18,7 +26,7 @@ DefaultDirName={localappdata}\Programs\povly-stream
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=windows
-OutputBaseFilename=povly-stream-windows-amd64-setup
+OutputBaseFilename={#OutBase}
 Compression=lzma2
 SolidCompression=yes
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -33,8 +41,8 @@ Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 Name: "desktopicon"; Description: "Создать ярлык на рабочем столе"; Flags: unchecked
 
 [Files]
-Source: "povly-stream-windows-amd64\povly-stream.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "povly-stream-windows-amd64\themes\*.json"; DestDir: "{app}\themes"; Flags: ignoreversion
+Source: "{#StagingDir}\povly-stream.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StagingDir}\themes\*.json"; DestDir: "{app}\themes"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\PovlyStream"; Filename: "{app}\povly-stream.exe"
