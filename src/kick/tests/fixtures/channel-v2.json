@@ -1,0 +1,13 @@
+{
+  "id": 620,
+  "slug": "xqc",
+  "user": {
+    "id": 123,
+    "username": "xqc"
+  },
+  "chatroom": {
+    "id": 410517,
+    "slug": "xqc"
+  },
+  "livestream": null
+}
