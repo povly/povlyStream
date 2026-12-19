@@ -41,7 +41,9 @@ povly-stream/
 ├── .ai-factory/          # контекст AI Factory: описание, правила, планы
 ├── .opencode/            # скиллы и конфигурация OpenCode
 ├── .github/              # workflow релизов: сборка на 3 ОС + публикация
-├── Cargo.toml            # манифест: пакет, зависимости, [patch] вендора gpui-pre-linux
+├── packaging/            # установка: nfpm.yaml (deb/rpm), installer.iss (Windows), .desktop
+├── assets/icon/          # иконка приложения: SVG-мастер + PNG/ICO
+├── Cargo.toml            # манифест: пакет, зависимости, [patch] вендора gpui-pre-linux (+ build-deps embed-resource)
 ├── Cargo.lock            # зафиксированные версии зависимостей
 ├── vendor/               # вендорные gpui + gpui_platform_linux с патчами (GIF-анимация, LRU-кеш) + patches/ с диффами
 ├── opencode.json         # MCP-конфигурация (github, filesystem)

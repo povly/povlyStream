@@ -1,0 +1,46 @@
+# Сборка .deb и .rpm одним конфигом (nfpm >= 2.x):
+#   PKG_VERSION=0.1.0 PKG_HOMEPAGE=… nfpm package -f packaging/linux/nfpm.yaml -p deb -t povly-stream-linux-amd64.deb
+#   … то же с -p rpm и -t povly-stream-linux-amd64.rpm
+# В CI переменные ставит .github/workflows/release.yml (Package (deb + rpm)).
+# Staging-каталог — povly-stream-linux-amd64/ (бинарник + themes/), как в zip-шаге.
+name: povly-stream
+arch: amd64
+platform: linux
+version: ${PKG_VERSION}
+release: 1
+section: net
+priority: optional
+maintainer: Anatoly Porshnyov <povly19995@gmail.com>
+description: |
+  Чаты стримов в одном окне: Twitch, YouTube, Kick, VK Video.
+  Смайлы BTTV/7TV/FFZ, вкладки-фильтры, темы оформления.
+homepage: ${PKG_HOMEPAGE}
+# Прямые зависимости — только видимое в ldd и стабильное по именам.
+# OpenSSL не указан: имя пакета различается между релизами дистрибутивов
+# (libssl3 / libssl3t64), а библиотека есть практически на любой системе.
+depends:
+  - libx11-6
+  - libxcb1
+  - libxkbcommon0
+  - libxkbcommon-x11-0
+overrides:
+  rpm:
+    # Имена Fedora/openSUSE; остальное подтянут авто-зависимости rpm.
+    depends:
+      - libX11
+      - libxcb
+      - libxkbcommon
+      - libxkbcommon-x11
+contents:
+  - src: ./povly-stream-linux-amd64/povly-stream
+    dst: /usr/bin/povly-stream
+    file_info:
+      mode: 0755
+  - src: ./povly-stream-linux-amd64/themes/*.json
+    dst: /usr/share/povly-stream/themes
+  - src: ./packaging/linux/povly-stream.desktop
+    dst: /usr/share/applications/povly-stream.desktop
+  - src: ./assets/icon/povly-stream-256.png
+    dst: /usr/share/icons/hicolor/256x256/apps/povly-stream.png
+  - src: ./assets/icon/povly-stream-128.png
+    dst: /usr/share/icons/hicolor/128x128/apps/povly-stream.png

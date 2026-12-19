@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=povly-stream
+GenericName=Стрим-чаты
+Comment=Чаты Twitch, YouTube, Kick и VK Video в одном окне
+Exec=povly-stream
+Icon=povly-stream
+Terminal=false
+Categories=Network;InstantMessaging;
+Keywords=twitch;youtube;kick;vk;chat;live;стрим;чат;
+StartupWMClass=povly-stream

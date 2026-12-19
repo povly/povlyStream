@@ -111,7 +111,8 @@ fn restore_theme(cx: &mut App) {
 }
 
 /// Каталог поставки тем: cwd/themes → рядом с бинарником → корень
-/// проекта из target/… (в релизных архивах themes/ лежит рядом).
+/// проекта из target/… → системный /usr/share (в релизных архивах
+/// themes/ рядом; в пакетах .deb/.rpm — /usr/share/povly-stream/themes).
 fn seed_themes_dir() -> Option<PathBuf> {
 	let mut candidates = vec![PathBuf::from("themes")];
 	if let Ok(exe) = std::env::current_exe()
@@ -120,6 +121,9 @@ fn seed_themes_dir() -> Option<PathBuf> {
 		candidates.push(dir.join("themes"));
 		candidates.push(dir.join("../../themes"));
 	}
+	// FHS-пакеты (.deb/.rpm): бинарник в /usr/bin, темы в /usr/share.
+	// На Windows/macOS путь не существует — кандидат тихо пропускается.
+	candidates.push(PathBuf::from("/usr/share/povly-stream/themes"));
 	candidates.into_iter().find(|path| path.is_dir())
 }
 

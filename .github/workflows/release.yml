@@ -29,6 +29,10 @@ jobs:
           - os: windows-latest
             target: windows-amd64
             archive: zip
+            # Статический CRT: exe без VC++ Redistributable. Если gpui с ним
+            # не соберётся — убрать флаг и положить vc_redist.x64.exe в
+            # установщик (Source: vc_redist.x64.exe; [Run] тихая установка).
+            rustflags: -C target-feature=+crt-static
           - os: macos-latest
             target: macos-arm64
             archive: tar.gz
@@ -40,6 +44,8 @@ jobs:
 
       - name: Build (release)
         run: cargo build --release
+        env:
+          RUSTFLAGS: ${{ matrix.rustflags || '' }}
 
       # themes/ — рантайм-каталог: кладётся РЯДОМ с бинарником,
       # иначе у пользователя будут только встроенные Default-темы.
@@ -53,6 +59,25 @@ jobs:
           cp themes/*.json "$staging/themes/"
           tar -czf "$staging.tar.gz" "$staging"
 
+      - name: Install nfpm
+        if: matrix.archive == 'tar.gz'
+        run: |
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      # Пакеты ставятся в FHS: бинарник в /usr/bin, темы в
+      # /usr/share/povly-stream/themes (кандидат в src/ui/theme.rs),
+      # иконка и .desktop — в hicolor/applications.
+      - name: Package (deb + rpm)
+        if: matrix.archive == 'tar.gz'
+        env:
+          PKG_VERSION: ${{ github.ref_name }}
+        run: |
+          export PKG_VERSION="${PKG_VERSION#v}"
+          export PKG_HOMEPAGE="https://github.com/${{ vars.POVLY_RELEASES_REPO }}"
+          nfpm package -f packaging/linux/nfpm.yaml -p deb -t povly-stream-linux-amd64.deb
+          nfpm package -f packaging/linux/nfpm.yaml -p rpm -t povly-stream-linux-amd64.rpm
+
       - name: Package (zip)
         if: matrix.archive == 'zip'
         shell: pwsh
@@ -63,12 +88,29 @@ jobs:
           Copy-Item themes/*.json "$staging/themes/"
           Compress-Archive -Path "$staging" -DestinationPath "$staging.zip"
 
+      - name: Install Inno Setup
+        if: matrix.archive == 'zip'
+        run: choco install innosetup -y
+
+      # Установщик per-user: %LOCALAPPDATA%\Programs\povly-stream,
+      # ярлыки в «Пуск» (+ опция рабочего стола), деинсталлятор.
+      - name: Package (installer)
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          & $iscc "/DAppVersion=$version" packaging\windows\installer.iss
+
       - uses: actions/upload-artifact@v4
         with:
           name: dist-${{ matrix.target }}
           path: |
             povly-stream-${{ matrix.target }}.tar.gz
             povly-stream-${{ matrix.target }}.zip
+            povly-stream-${{ matrix.target }}.deb
+            povly-stream-${{ matrix.target }}.rpm
+            povly-stream-${{ matrix.target }}-setup.exe
           if-no-files-found: error
 
   publish:
@@ -91,9 +133,14 @@ jobs:
           body: |
             Дистрибутивы povly-stream ${{ github.ref_name }}.
 
-            - linux-amd64: распаковать, запустить `povly-stream`
-              (каталог `themes/` держать рядом с бинарником).
-            - windows-amd64: распаковать, запустить `povly-stream.exe`.
+            - linux-amd64: portable tar.gz (распаковать, `themes/` рядом
+              с бинарником) либо установка —
+              `sudo dpkg -i povly-stream-linux-amd64.deb` или
+              `sudo dnf install ./povly-stream-linux-amd64.rpm`;
+              иконка появится в меню приложений.
+            - windows-amd64: portable zip либо установщик
+              `povly-stream-windows-amd64-setup.exe` (per-user,
+              ярлык в «Пуск», деинсталлятор).
             - macos-arm64: распаковать, запустить `povly-stream`
               (Apple Silicon).
           files: dist/*

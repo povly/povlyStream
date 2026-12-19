@@ -1,0 +1,32 @@
+// Resources for povly-stream.exe: icon + VERSIONINFO.
+// Paths are relative to the repository root (rc.exe cwd, see build.rs).
+// On release: bump FILEVERSION/PRODUCTVERSION and the version strings.
+#include <winver.h>
+
+1 ICON "assets/icon/povly-stream.ico"
+
+1 VERSIONINFO
+FILEVERSION 0,1,0,0
+PRODUCTVERSION 0,1,0,0
+FILEOS 0x40004L
+FILETYPE 0x1L
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "povly-stream"
+      VALUE "FileDescription", "povly-stream - stream chat viewer"
+      VALUE "FileVersion", "0.1.0"
+      VALUE "InternalName", "povly-stream"
+      VALUE "LegalCopyright", "Anatoly Porshnyov"
+      VALUE "OriginalFilename", "povly-stream.exe"
+      VALUE "ProductName", "povly-stream"
+      VALUE "ProductVersion", "0.1.0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 0x04B0
+  END
+END

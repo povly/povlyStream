@@ -38,6 +38,11 @@ native-tls = "0.2"
 log = "0.4.35"
 tracing-log = "0.2.0"
 
+[build-dependencies]
+# Windows: иконка + VERSIONINFO в exe (build.rs → packaging/windows/*.rc).
+# На прочих целях хук уходит в no-op.
+embed-resource = "3.0"
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

@@ -10,20 +10,56 @@
 Исходный код в публичном репозитории-релизов отсутствует — там только
 описание и файлы дистрибутивов. Сайт ссылается на страницу Releases.
 
+## Почему нельзя без токена
+
+Actions запускаются в **приватном** репозитории кода, а релиз создаётся в
+**публичном** `povly-stream-releases`. Встроенный `GITHUB_TOKEN` джобы
+имеет права только на свой репозиторий — писать в чужой (даже свой же
+публичный) он не может. Поэтому публикации нужен personal access token с
+точечным правом записи в релизный репозиторий. Код при этом нигде не
+публикуется: наружу уходят только готовые архивы/пакеты.
+
 ## Разовая настройка (руки, ~10 минут)
 
 1. **Публичный релизный репозиторий** (github.com/new):
    - имя: `povly-stream-releases`, видимость Public;
    - создать с README (репозиторий обязан иметь хотя бы один коммит).
 2. **Токен публикации**: github.com → Settings → Developer settings →
-   Personal access tokens → **Fine-grained**:
-   - Repository access → только `povly-stream-releases`;
-   - Permissions → Contents: **Read and write**;
-   - срок — по желанию (например, год).
-3. **В приватном репозитории кода** (Settings):
-   - Secrets and variables → Actions → Secrets: добавить
-     `POVLY_RELEASES_TOKEN` = токен из п. 2;
-   - Variables: добавить `POVLY_RELEASES_REPO` = `твой-ник/povly-stream-releases`.
+   Personal access tokens → **Fine-grained** → Generate new token:
+   - Token name: `povly-stream-releases-publish` (чтобы потом опознать);
+   - Repository access → **Only select repositories** → `povly-stream-releases`;
+   - Permissions → Repository permissions → Contents: **Read and write**
+     (единственное разрешение, остальное — No access);
+   - срок — по желанию (например, год; истечёт — см. «Если публикация упала»);
+   - скопировать токен сразу: повторно он не показывается.
+3. **В приватном репозитории кода** (Settings → Secrets and variables → Actions):
+   - **Secrets** → New repository secret: `POVLY_RELEASES_TOKEN` =
+     токен из п. 2 (секрет, не переменная: значение не должно светиться в логах);
+   - **Variables** → New repository variable: `POVLY_RELEASES_REPO` =
+     `твой-ник/povly-stream-releases` (это не секрет — «owner/name»).
+
+Схема в работе: тег → Actions в приватном репо → три сборки → джоба
+`publish` качает артефакты и создаёт Release в публичном репо
+(`softprops/action-gh-release` c `repository:` + `token:`).
+
+**Проверка настройки** (после п. 1–3): запушить тестовый тег
+`git tag v0.0.0-test && git push origin v0.0.0-test` → в Actions дождаться
+джобы *Publish (public releases repo)* → релиз с шестью файлами появился на
+странице релизов публичного репо. Удалить тестовый релиз и тег:
+
+```bash
+gh release delete v0.0.0-test -y -R <owner>/povly-stream-releases
+git push origin :refs/tags/v0.0.0-test
+```
+
+### Если публикация упала
+
+| Симптом в логе *Publish* | Причина | Лечение |
+|---|---|---|
+| `401 Bad credentials` / `Bad credentials` | истёк или отозван токен | выпустить новый (п. 2) и обновить secret `POVLY_RELEASES_TOKEN` |
+| `404 Not Found` | неверный `POVLY_RELEASES_REPO` (опечатка, без `owner/`) | поправить variable — формат `owner/name` |
+| `Resource not accessible by integration` | токен fine-grained без Contents: Read and write | пересоздать токен с нужным разрешением |
+| релиз создался, но файлов нет | упала сборка одной из ОС (`fail-fast: false` — publish ждёт все) | смотреть лог соответствующей джобы *Build* |
 
 ## Выпуск версии
 
@@ -49,10 +85,85 @@ git push origin v0.1.0
 GitHub сам ведёт на новейший релиз; менять на сайте ничего не надо):
 
 ```
-Linux:   …/releases/latest/download/povly-stream-linux-amd64.tar.gz
-Windows: …/releases/latest/download/povly-stream-windows-amd64.zip
-macOS:   …/releases/latest/download/povly-stream-macos-arm64.tar.gz
+Linux:           …/releases/latest/download/povly-stream-linux-amd64.tar.gz
+Linux (.deb):    …/releases/latest/download/povly-stream-linux-amd64.deb
+Linux (.rpm):    …/releases/latest/download/povly-stream-linux-amd64.rpm
+Windows:         …/releases/latest/download/povly-stream-windows-amd64.zip
+Windows setup:   …/releases/latest/download/povly-stream-windows-amd64-setup.exe
+macOS:           …/releases/latest/download/povly-stream-macos-arm64.tar.gz
 ```
+
+## Интеграция с сайтом
+
+Сайт статический или на любом хостинге — бэкенд не нужен. Две части:
+
+**Ссылки на скачивание** — «вечные» (см. выше), не зависят от API и от
+версии: GitHub сам редиректит на файл последнего релиза. Кнопки ставим
+раз и навсегда.
+
+**Номер последней версии** — подтягивает JS прямо в браузере посетителя
+с `api.github.com` (CORS открыт, токен не нужен). Лимит без токена —
+60 запросов/час с одного IP: одному посетителю хватает с запасом; можно
+добавить `localStorage`-кэш на час, чтобы не дёргать API на каждый заход.
+Если API недоступен — кнопки всё равно работают, пропадает только цифра.
+
+Готовый блок (заменить `OWNER` на ник; стили подогнать под сайт):
+
+```html
+<div id="povly-download">
+  <p>povly-stream <b id="povly-version"></b></p>
+  <a data-os="windows" href="https://github.com/OWNER/povly-stream-releases/releases/latest/download/povly-stream-windows-amd64-setup.exe">Windows — установщик</a>
+  <a data-os="windows" href="https://github.com/OWNER/povly-stream-releases/releases/latest/download/povly-stream-windows-amd64.zip">Windows — portable</a>
+  <a data-os="linux" href="https://github.com/OWNER/povly-stream-releases/releases/latest/download/povly-stream-linux-amd64.deb">Linux — .deb</a>
+  <a data-os="linux" href="https://github.com/OWNER/povly-stream-releases/releases/latest/download/povly-stream-linux-amd64.rpm">Linux — .rpm</a>
+  <a data-os="linux" href="https://github.com/OWNER/povly-stream-releases/releases/latest/download/povly-stream-linux-amd64.tar.gz">Linux — portable</a>
+  <a data-os="macos" href="https://github.com/OWNER/povly-stream-releases/releases/latest/download/povly-stream-macos-arm64.tar.gz">macOS — Apple Silicon</a>
+</div>
+<script>
+(function () {
+  var REPO = "OWNER/povly-stream-releases";
+
+  // Рекомендованная кнопка по платформе посетителя.
+  var ua = navigator.userAgent;
+  var os = /Windows/.test(ua) ? "windows"
+    : /Mac/.test(ua) ? "macos"
+    : /Linux|X11/.test(ua) ? "linux" : null;
+  if (os) document.getElementById("povly-download").dataset.os = os;
+
+  // Номер последней версии; кэш на час в localStorage.
+  var el = document.getElementById("povly-version");
+  try {
+    var cached = JSON.parse(localStorage.getItem("povly-version") || "null");
+    if (cached && Date.now() - cached.at < 3600e3) {
+      el.textContent = "v" + cached.v;
+      return;
+    }
+  } catch (e) { /* приватный режим и т.п. — просто идём в сеть */ }
+  fetch("https://api.github.com/repos/" + REPO + "/releases/latest")
+    .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(function (rel) {
+      var v = (rel.tag_name || "").replace(/^v/, "");
+      if (!v) return;
+      el.textContent = "v" + v;
+      try {
+        localStorage.setItem("povly-version", JSON.stringify({ v: v, at: Date.now() }));
+      } catch (e) { /* некритично */ }
+    })
+    .catch(function () { /* кнопки-ссылки работают и без цифры */ });
+})();
+</script>
+<style>
+  /* Подсветка рекомендованной кнопки для платформы посетителя */
+  #povly-download[data-os] a[data-os] { opacity: 0.6; }
+  #povly-download[data-os="windows"] a[data-os="windows"],
+  #povly-download[data-os="linux"]   a[data-os="linux"],
+  #povly-download[data-os="macos"]   a[data-os="macos"] { opacity: 1; font-weight: 600; }
+</style>
+```
+
+Для сайта на PHP можно вместо клиентского fetch кэшировать ответ API
+серверно (cron раз в час пишет `tag_name` в файл) — но это опция: блок
+выше самодостаточен.
 
 ## Локальная release-сборка (проверка перед тегом)
 
@@ -63,6 +174,41 @@ cargo build --release
 
 Профиль `[profile.release]` (Cargo.toml): LTO thin + strip — бинарник
 маленький, RAM/CPU — как измеряли (CPU < 1% на гифках).
+
+## Форматы дистрибутивов
+
+| Файл | Что это |
+|------|---------|
+| `…-linux-amd64.tar.gz` | portable: распаковать, `themes/` рядом с бинарником |
+| `…-linux-amd64.deb` | установка в FHS: `/usr/bin/povly-stream`, темы в `/usr/share/povly-stream/themes`, иконка в меню (`sudo dpkg -i …`) |
+| `…-linux-amd64.rpm` | то же для Fedora/openSUSE (`sudo dnf install ./…rpm`) |
+| `…-windows-amd64.zip` | portable: распаковать, запустить `povly-stream.exe` |
+| `…-windows-amd64-setup.exe` | Inno Setup: per-user в `%LOCALAPPDATA%\Programs\povly-stream`, ярлыки, деинсталлятор |
+| `…-macos-arm64.tar.gz` | portable (Apple Silicon) |
+
+Пакеты собирает nfpm (`packaging/linux/nfpm.yaml`), установщик — Inno Setup
+(`packaging/windows/installer.iss`, UTF-8 с BOM!). Версия тега прокидывается
+в оба (PKG_VERSION / /DAppVersion). VERSIONINFO в
+`packaging/windows/povly-stream.rc` (FILEVERSION и строки) обновляется руками.
+Иконка: мастер `assets/icon/povly-stream.svg` → PNG/ICO рендерит ImageMagick
+(`magick -background none … -resize …`; для .ico — `-define icon:auto-resize=…`).
+OpenSSL в depends не указан: имя пакета (libssl3/libssl3t64) различается между
+релизами дистрибутивов, а библиотека есть везде из коробки.
+
+## Локальная проверка пакетов (перед тегом)
+
+```bash
+mkdir -p povly-stream-linux-amd64/themes
+cp target/release/povly-stream povly-stream-linux-amd64/
+cp themes/*.json povly-stream-linux-amd64/themes/
+PKG_VERSION=0.1.0 PKG_HOMEPAGE=https://github.com/<owner>/povly-stream-releases \
+  nfpm package -f packaging/linux/nfpm.yaml -p deb -t /tmp/opencode/test.deb
+dpkg -I /tmp/opencode/test.deb   # метаданные и файлы пакета
+```
+
+nfpm — однажды поставить бинарник с GitHub Releases (goreleaser/nfpm) в PATH.
+Установщик Windows локально без Windows не собрать: в CI он собирается на
+windows-latest; руками на машине с Windows — команда из шапки installer.iss.
 
 ## Напоминания
 

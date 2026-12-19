@@ -1,2 +1,8 @@
 /target
 vendor/gpui/target
+
+# локальная сборка пакетов (nfpm-тесты перед тегом)
+/povly-stream-linux-amd64/
+*.deb
+*.rpm
+*-setup.exe
