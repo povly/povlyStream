@@ -285,6 +285,18 @@ jobs:
           cp packaging/linux/install.sh dist/install.sh
           (cd dist && sha256sum * > checksums.txt)
 
+      # latest.json — стабильный источник «последней версии» для сайта
+      # (публикуется ассетом релиза и на Pages; сайт делает fetch без API).
+      - name: Generate latest.json
+        run: |
+          repo="${{ vars.POVLY_RELEASES_REPO }}"
+          [ -n "$repo" ] || repo="povly/povly-stream-releases"
+          tag="${{ github.ref_name }}"
+          base="https://github.com/$repo/releases/download/$tag"
+          published="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          python3 packaging/website/make_latest.py "$repo" "$tag" "$base" "$published" > dist/latest.json
+          python3 -c "import json,sys; json.load(open('dist/latest.json'))" && echo "latest.json валиден"
+
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:

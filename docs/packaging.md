@@ -181,6 +181,16 @@ manifest, metainfo и ревью — см. `packaging/flathub/README.md`.
    добавите секрет — канал включится сам.
 4. AUR: `paru -Syu` видит `povly-stream-bin 0.1.1` (после шагов 1).
 
+### Шаг 6.5. Сайт: скачивание с сайта (удобнее GitHub)
+
+1. Скопировать `packaging/website/download.html` на сайт как
+   `…/download/index.html` (или вставить `embed.html`-виджет).
+2. Включить Pages в релизном репо: Settings → Pages → Deploy from a
+   branch → `gh-pages` (ветка появится после первого прогона
+   `package-managers.yml`).
+3. Проверка: на сайте видна версия; кнопки ведут на последний релиз;
+   `https://povly.github.io/povly-stream-releases/latest.json` отвечает.
+
 ### Таблица секретов и переменных CI
 
 | Имя | Тип | Что это | Для какого канала |

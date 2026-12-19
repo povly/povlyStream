@@ -53,6 +53,7 @@
 ## Скрипты
 
 - `common/release_meta.sh` — версия, URL и sha256 артефактов релиза (используется всеми publish-скриптами).
+- `website/` — готовая страница скачивания и виджет для сайта + `latest.json` (см. `website/README.md`).
 - Публикация каналов — `<канал>/publish.sh` (добавляются планом package-manager-integrations).
 
 ## Ревизия

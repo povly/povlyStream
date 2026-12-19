@@ -42,7 +42,7 @@ povly-stream/
 ├── .opencode/            # скиллы и конфигурация OpenCode
 ├── .github/              # workflow релизов: сборка на 3 ОС + публикация
 ├── packaging/            # каналы пакетных менеджеров: README (контракт артефактов),
-│                         #   aur/ winget/ homebrew/ scoop/ apt/ rpm/ nix/ flathub/
+│                         #   aur/ winget/ homebrew/ scoop/ apt/ rpm/ nix/ flathub/ website/
 │                         #   common/ (release_meta.sh, publish_pages.sh), linux/ (nfpm, install.sh, metainfo)
 ├── assets/icon/          # иконка приложения: PNG-мастер (логотип) + PNG/ICO
 ├── Cargo.toml            # манифест: пакет, зависимости, [patch] вендора gpui-pre-linux (+ build-deps embed-resource)

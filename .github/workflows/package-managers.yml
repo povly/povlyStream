@@ -158,6 +158,27 @@ jobs:
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
         run: packaging/rpm/publish.sh --tag "${{ needs.meta.outputs.tag }}"
 
+  pages-latest:
+    name: GitHub Pages (latest.json)
+    needs: meta
+    if: needs.meta.outputs.ok == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish latest.json
+        env:
+          REPO: ${{ vars.POVLY_RELEASES_REPO }}
+          POVLY_RELEASES_TOKEN: ${{ secrets.POVLY_RELEASES_TOKEN }}
+        run: |
+          set -euo pipefail
+          repo="${{ vars.POVLY_RELEASES_REPO }}"
+          [ -n "$repo" ] || repo="povly/povly-stream-releases"
+          work="$(mktemp -d)"
+          curl -sfL -o "$work/latest.json" \
+            "https://github.com/$repo/releases/download/${{ needs.meta.outputs.tag }}/latest.json"
+          python3 -c "import json; json.load(open('$work/latest.json'))"
+          packaging/common/publish_pages.sh --dir "$work" --prefix . \
+            --message "pages: latest.json ${{ needs.meta.outputs.tag }}"
   nix:
     name: Nix flake
     needs: meta
