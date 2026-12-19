@@ -250,6 +250,10 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      # checkout ДО download-artifact: checkout делает git clean и
+      # затёр бы скачанный каталог dist (ловушка №1 GitHub Actions).
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           pattern: dist-*
@@ -258,8 +262,6 @@ jobs:
 
       # install.sh — ассет релиза (авто-установка с определением уровня
       # x86-64, см. docs/packaging.md) + sha256 всех файлов релиза.
-      - uses: actions/checkout@v4
-
       - name: Install script + checksums
         run: |
           # Подставляем единственное место правды (variable) в
