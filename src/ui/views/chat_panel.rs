@@ -13,7 +13,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::*;
 
 use crate::app::{EmoteGlobal, TokioGlobal};
-use crate::emotes::images::{ImageCache, ext_from_url};
+use crate::emotes::images::{ImageCache, ImageRequest, ext_from_url};
 use crate::emotes::models::Emote;
 use crate::emotes::tokenize::MessageSegment;
 use crate::state::AppState;
@@ -216,11 +216,14 @@ fn emote_element(
 	let ext = ext_from_url(url);
 	let path = images.path_for(emote.provider(), emote.id(), scale, ext);
 
-	if !images.ready_or_started(url, &path) {
-		// Файла нет и загрузка ещё не начата — начинаем (in-flight гасит
-		// дубликаты от соседних экземпляров того же смайла) и показываем
-		// скелетон: после загрузки notify перерисует уже с файлом.
-		start_image_download(cx, images, url, path);
+	// Фикс 2026-12-19: загрузку спавним только когда она стартовала этим
+	// вызовом (Started). Pending = уже летит/в backoff — каждый кадр рендера
+	// иначе порождал дубликаты закачек одного URL (шторм + гонка .part).
+	let request = images.request(url, &path);
+	if request != ImageRequest::Ready {
+		if request == ImageRequest::Started {
+			start_image_download(cx, images, url, path);
+		}
 		return div()
 			.size(px(28.))
 			.rounded_sm()

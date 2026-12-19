@@ -123,14 +123,29 @@ impl ImageCache {
 			.join(provider.slug())
 			.join(format!("{emote_id}-{scale}x.{ext}"))
 	}
+}
 
-	/// `true` — файл на диске, можно рендерить по пути. `false` — файла нет:
-	/// загрузка уже идёт или её предстоит начать (`start_download`).
-	/// Повторные вызовы для одного URL идемпотентны (in-flight-множество
-	/// гасит дубликаты), ответ всегда «не готов», пока файла нет.
-	pub fn ready_or_started(&self, url: &str, path: &Path) -> bool {
+/// Результат запроса картинки (фикс 2026-12-19: различаем «стартовали»
+/// и «уже летит» — старый `bool`-контракт заставлял рендер спавнить
+/// загрузку каждого URL на каждый кадр: шторм дублей + гонка .part-файла
+/// (ENOENT на rename).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageRequest {
+	/// Файл на диске — рендер по пути.
+	Ready,
+	/// Загрузка стартовала этим вызовом — спавнить задачу.
+	Started,
+	/// Уже в полёте или в окне backoff — только скелетон, не спавнить.
+	Pending,
+}
+
+impl ImageCache {
+	/// Запрос картинки: `Ready` — файл на диске; `Started` — URL взят в
+	/// полёт этим вызовом (загрузку спавнит вызывающий); `Pending` —
+	/// уже летит или в окне backoff (ничего не делаем).
+	pub fn request(&self, url: &str, path: &Path) -> ImageRequest {
 		if path.exists() {
-			return true;
+			return ImageRequest::Ready;
 		}
 		{
 			// Task 6: URL в окне backoff — попытку не начинаем (рендер
@@ -140,14 +155,20 @@ impl ImageCache {
 				.get(url)
 				.is_some_and(|state| Instant::now() < state.next_at)
 			{
-				return false;
+				return ImageRequest::Pending;
 			}
 		}
-		self.in_flight
+		if self
+			.in_flight
 			.lock()
 			.unwrap_or_else(PoisonError::into_inner)
-			.insert(url.to_owned());
-		false
+			.insert(url.to_owned())
+		{
+			ImageRequest::Started
+		} else {
+			// Уже в полёте (позвали из соседнего экземпляра смайла/кадра).
+			ImageRequest::Pending
+		}
 	}
 
 	/// Успешная загрузка: снять in-flight и сбросить backoff (Task 6).
@@ -297,7 +318,7 @@ mod tests {
 	}
 
 	#[test]
-	fn ready_or_started_deduplicates_and_unblocks_after_done() {
+	fn request_deduplicates_and_unblocks_after_done() {
 		let root = std::env::temp_dir().join(format!(
 			"povly-images-test-{}-{}",
 			std::process::id(),
@@ -319,16 +340,16 @@ mod tests {
 		let path = cache.path_for(Provider::Ffz, "xyz", 2, "png");
 		let url = "https://cdn.test/xyz-2x.png";
 
-		// Первый вызов: файла нет → false, URL встал в полёт.
-		assert!(!cache.ready_or_started(url, &path));
-		// Второй: тот же URL в полёте → снова false, дубликата нет.
-		assert!(!cache.ready_or_started(url, &path));
+		// Первый вызов: файла нет → Started, URL встал в полёт.
+		assert_eq!(cache.request(url, &path), ImageRequest::Started);
+		// Второй: тот же URL уже в полёте → Pending (дубликата нет).
+		assert_eq!(cache.request(url, &path), ImageRequest::Pending);
 		assert!(cache.in_flight.lock().unwrap().contains(url));
 
-		// Файл появился → ready независимо от in-flight.
+		// Файл появился → Ready независимо от in-flight.
 		fs::create_dir_all(path.parent().unwrap()).unwrap();
 		fs::write(&path, b"png").unwrap();
-		assert!(cache.ready_or_started(url, &path));
+		assert_eq!(cache.request(url, &path), ImageRequest::Ready);
 
 		cache.mark_done(url);
 		assert!(!cache.in_flight.lock().unwrap().contains(url));
@@ -434,17 +455,17 @@ mod tests {
 		let path = cache.path_for(Provider::Bttv, "broken", 2, "png");
 
 		// Первая попытка стартует (URL в in-flight).
-		assert!(!cache.ready_or_started(url, &path));
+		assert_eq!(cache.request(url, &path), ImageRequest::Started);
 		assert!(cache.in_flight.lock().unwrap().contains(url));
 
 		// Неудача → негативный кеш: попытка НЕ стартует повторно.
 		cache.mark_failed(url);
-		assert!(!cache.ready_or_started(url, &path));
+		assert_eq!(cache.request(url, &path), ImageRequest::Pending);
 		assert!(!cache.in_flight.lock().unwrap().contains(url));
 
 		// Backoff истёк → попытка снова разрешена.
 		std::thread::sleep(Duration::from_millis(60));
-		assert!(!cache.ready_or_started(url, &path));
+		assert_eq!(cache.request(url, &path), ImageRequest::Started);
 		assert!(cache.in_flight.lock().unwrap().contains(url));
 
 		// Успех — backoff сброшен.

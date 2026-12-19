@@ -16,6 +16,7 @@
 //! Логирование (требования Task 25): `[vk.connect]` INFO статус; DEBUG
 //! события (тип); ERROR обрывы; WARN смена контракта.
 
+use std::collections::VecDeque;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -26,7 +27,7 @@ use tokio_tungstenite::{
 	tungstenite::{Message as WsMessage, client::IntoClientRequest, http::HeaderValue},
 };
 
-use crate::chat::models::{Author, ChatEvent, ChatMessage, Platform};
+use crate::chat::models::{Author, ChatEvent, ChatMessage, NativeEmote, Platform};
 use crate::chat::transport::{ChatTransport, TransportError};
 
 /// REST-база публичного API VK Видео Live.
@@ -90,12 +91,19 @@ struct Connected {
 	stream: WsStream,
 }
 
+/// Лимит памяти дедупликации: последних N id сообщений.
+const SEEN_IDS_CAP: usize = 512;
+
 /// Транспорт VK Видео Live (экспериментальный).
 pub struct VkChatTransport {
 	http: Option<reqwest::Client>,
 	/// Ошибка сборки клиента (Task 12): connect() сразу даёт Err.
 	init_error: Option<TransportError>,
 	connected: Option<Connected>,
+	/// Недавно виденные id сообщений: платформа шлёт одну реплику в
+	/// двух форматах (v1 `message` + v8 `message_v8`) — вторую отбрасываем
+	/// (репорт 2026-12-19: дубликаты в UI).
+	seen_ids: VecDeque<String>,
 }
 
 impl VkChatTransport {
@@ -114,6 +122,7 @@ impl VkChatTransport {
 					http: Some(http),
 					init_error: None,
 					connected: None,
+					seen_ids: VecDeque::new(),
 				}
 			}
 			Err(err) => {
@@ -124,6 +133,7 @@ impl VkChatTransport {
 					http: None,
 					init_error: Some(TransportError::Connection(format!("client: {err}"))),
 					connected: None,
+					seen_ids: VecDeque::new(),
 				}
 			}
 		}
@@ -138,7 +148,20 @@ impl VkChatTransport {
 			http: Some(http),
 			init_error: None,
 			connected: None,
+			seen_ids: VecDeque::new(),
 		}
+	}
+
+	/// Дедупликация v1+v8: true — id виден впервые; false — дубликат.
+	fn seen_new(&mut self, id: &str) -> bool {
+		if self.seen_ids.iter().any(|seen| seen == id) {
+			return false;
+		}
+		self.seen_ids.push_back(id.to_owned());
+		while self.seen_ids.len() > SEEN_IDS_CAP {
+			self.seen_ids.pop_front();
+		}
+		true
 	}
 
 	/// Нормализация ввода: `povly` | `https://live.vkplay.ru/povly/` |
@@ -366,6 +389,10 @@ enum VkBlock {
 	Smile {
 		#[serde(default)]
 		name: String,
+		/// Прямой URL картинки (Task VK-смайлы 2026-12-19): рендерим как
+		/// нативный смайл через общий ImageCache-пайплайн.
+		#[serde(rename = "smallUrl", default)]
+		small_url: Option<String>,
 	},
 	Mention {
 		#[serde(default)]
@@ -388,6 +415,9 @@ enum VkBlock {
 /// `data` события `message`.
 #[derive(Debug, Deserialize, Default)]
 struct VkMessageData {
+	/// ID сообщения (дедуп v1+v8, репорт 2026-12-19).
+	#[serde(default)]
+	id: Option<u64>,
 	#[serde(default)]
 	author: VkUser,
 	#[serde(default)]
@@ -446,16 +476,26 @@ fn decode_content(content: &str) -> String {
 	content.to_owned()
 }
 
-/// MVP-рендер блоков в плоский текст: smile → `:name:`, mention → `@ник`.
-fn render_blocks(blocks: &[VkBlock]) -> String {
+/// Рендер блоков в плоский текст: smile → `:name:` + NativeEmote с
+/// прямым URL (Task VK-смайлы 2026-12-19) — картинка через общий
+/// ImageCache-пайплайн; mention → `@ник`. Позиции — в символах.
+fn render_blocks(blocks: &[VkBlock]) -> (String, Vec<NativeEmote>) {
 	let mut text = String::new();
+	let mut emotes = Vec::new();
 	for block in blocks {
 		match block {
 			VkBlock::Text { content } => text.push_str(&decode_content(content)),
-			VkBlock::Smile { name } => {
+			VkBlock::Smile { name, small_url } => {
+				let start = text.chars().count();
 				text.push(':');
 				text.push_str(name);
 				text.push(':');
+				let end = text.chars().count();
+				if let Some(url) = small_url
+					&& let Ok(annotation) = NativeEmote::new(name.clone(), start, end)
+				{
+					emotes.push(annotation.with_url(url.clone()));
+				}
 			}
 			VkBlock::Mention {
 				nick,
@@ -482,7 +522,7 @@ fn render_blocks(blocks: &[VkBlock]) -> String {
 			}
 		}
 	}
-	text
+	(text, emotes)
 }
 
 /// Разбор кадра события `message` → `ChatEvent::Message`.
@@ -490,9 +530,12 @@ fn map_message(data: &VkMessageData, slug: &str) -> Result<ChatEvent, String> {
 	if data.is_private {
 		return Err("приватное сообщение — пропущено".to_owned());
 	}
-	let text = render_blocks(&data.data);
-	let message = ChatMessage::new(Platform::VkLive, slug, data.author.author(), &text)
+	let (text, emotes) = render_blocks(&data.data);
+	let mut message = ChatMessage::new(Platform::VkLive, slug, data.author.author(), &text)
 		.map_err(|err| format!("модель отбраковала сообщение: {err}"))?;
+	if !emotes.is_empty() {
+		message = message.with_native_emotes(emotes);
+	}
 	Ok(ChatEvent::Message(message))
 }
 
@@ -519,6 +562,9 @@ struct VkChatMessageSendBody {
 
 #[derive(Debug, Deserialize, Default)]
 struct VkMessageV8 {
+	/// ID сообщения (дедуп v1+v8).
+	#[serde(default)]
+	id: Option<String>,
 	#[serde(default)]
 	author: Option<VkMessageV8Author>,
 	#[serde(default, rename = "textData")]
@@ -536,11 +582,25 @@ struct VkMessageV8Author {
 }
 
 /// Блок `message_v8`: тип блока — имя ключа-обёртки (`text`, `smile`,
-/// `link`...), payload внутри. MVP — только текст; прочее пропускаем.
+/// `link`...), payload внутри. Поля смайла — lenient (форма контракта
+/// не зафиксирована фикстурой).
 #[derive(Debug, Deserialize, Default)]
 struct VkBlockV8 {
 	#[serde(default)]
 	text: Option<VkBlockV8Text>,
+	#[serde(default)]
+	smile: Option<VkBlockV8Smile>,
+}
+
+/// Смайл в v8-блоке: имя + URL картинки (варианты полей — lenient).
+#[derive(Debug, Deserialize, Default)]
+struct VkBlockV8Smile {
+	#[serde(default)]
+	name: Option<String>,
+	#[serde(default, rename = "smallUrl")]
+	small_url: Option<String>,
+	#[serde(default)]
+	url: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -576,9 +636,24 @@ fn map_message_v8(data: &VkMessageV8Data, slug: &str) -> Result<ChatEvent, Strin
 		.and_then(|body| body.message.as_ref())
 		.ok_or_else(|| "message_v8 без chatMessageSend.message".to_owned())?;
 	let mut text = String::new();
+	let mut emotes = Vec::new();
 	for block in &message.text_data {
 		if let Some(payload) = &block.text {
 			text.push_str(&decode_content(&payload.content));
+		} else if let Some(smile) = &block.smile {
+			// Task VK-смайлы: форма полей lenient — name + smallUrl/url.
+			let name = smile.name.clone().unwrap_or_default();
+			let start = text.chars().count();
+			text.push(':');
+			text.push_str(&name);
+			text.push(':');
+			let end = text.chars().count();
+			if let Some(url) = smile.small_url.as_ref().or(smile.url.as_ref())
+				&& !name.is_empty()
+				&& let Ok(annotation) = NativeEmote::new(name.clone(), start, end)
+			{
+				emotes.push(annotation.with_url(url.clone()));
+			}
 		} else {
 			tracing::debug!("[vk.transport] message_v8: блок пропущен");
 		}
@@ -594,8 +669,11 @@ fn map_message_v8(data: &VkMessageV8Data, slug: &str) -> Result<ChatEvent, Strin
 			badges: Vec::new(),
 			color: None,
 		});
-	let chat_message = ChatMessage::new(Platform::VkLive, slug, author, &text)
+	let mut chat_message = ChatMessage::new(Platform::VkLive, slug, author, &text)
 		.map_err(|err| format!("модель отбраковала v8-сообщение: {err}"))?;
+	if !emotes.is_empty() {
+		chat_message = chat_message.with_native_emotes(emotes);
+	}
 	Ok(ChatEvent::Message(chat_message))
 }
 /// Статус стрима (`stream_online_status`, Task 14): live + зрители.
@@ -673,6 +751,9 @@ impl ChatTransport for VkChatTransport {
 	async fn next_event(&mut self) -> Option<ChatEvent> {
 		loop {
 			let state = self.connected.as_mut()?;
+			// Локальная копия slug: seen_new (&mut self) в arm'ах дедупа не
+			// должен пересекаться с заимствованием state.
+			let slug = state.slug.clone();
 
 			// Task 3: watchdog неактивности — тишина дольше порога считается
 			// мёртвым соединением; обрыв вернёт None → хаб переподключит с backoff.
@@ -738,39 +819,73 @@ impl ChatTransport for VkChatTransport {
 				// (наблюдение 2026-12-19, живой лог) — распаковываем.
 				"message" => {
 					let payload = event.get("data").cloned().unwrap_or_default();
-					match serde_json::from_value::<VkMessageData>(payload) {
-						Ok(data) => match map_message(&data, &state.slug) {
-							Ok(chat_event) => {
-								tracing::debug!("[vk.transport] сообщение чата");
-								return Some(chat_event);
+					// Дедуп v1+v8 (репорт 2026-12-19): одна реплика приходит
+					// дважды в разных форматах — вторую копию отбрасываем.
+					let id = payload
+						.get("id")
+						.map(|v| match v {
+							serde_json::Value::Number(n) => n.to_string(),
+							serde_json::Value::String(s) => s.clone(),
+							_ => String::new(),
+						})
+						.unwrap_or_default();
+					if !id.is_empty() && !self.seen_new(&id) {
+						tracing::debug!(id = %id, "[vk.transport] дубликат v1 — пропущен");
+					} else {
+						match serde_json::from_value::<VkMessageData>(payload) {
+							Ok(data) => match map_message(&data, &slug) {
+								Ok(chat_event) => {
+									tracing::debug!("[vk.transport] сообщение чата");
+									return Some(chat_event);
+								}
+								Err(reason) => {
+									tracing::debug!(%reason, "[vk.transport] сообщение отбраковано")
+								}
+							},
+							Err(err) => {
+								tracing::warn!(
+									%err,
+									"[vk.transport] v1-сообщение не разобрано — смена контракта?"
+								)
 							}
-							Err(reason) => {
-								tracing::debug!(%reason, "[vk.transport] сообщение отбраковано")
-							}
-						},
-						Err(err) => {
-							tracing::warn!(%err, "[vk.transport] v1-сообщение не разобрано — смена контракта?")
 						}
 					}
 				}
-				"message_v8" => match serde_json::from_value::<VkMessageV8Data>(event.clone()) {
-					Ok(data) => match map_message_v8(&data, &state.slug) {
-						Ok(chat_event) => {
-							tracing::debug!("[vk.transport] сообщение чата (v8)");
-							return Some(chat_event);
+				"message_v8" => {
+					// Дедуп v1+v8: id из chatMessageSend.message.id.
+					let id = event
+						.pointer("/data/chatMessageSend/message/id")
+						.map(|v| match v {
+							serde_json::Value::Number(n) => n.to_string(),
+							serde_json::Value::String(s) => s.clone(),
+							_ => String::new(),
+						})
+						.unwrap_or_default();
+					if !id.is_empty() && !self.seen_new(&id) {
+						tracing::debug!(id = %id, "[vk.transport] дубликат v8 — пропущен");
+					} else {
+						match serde_json::from_value::<VkMessageV8Data>(event.clone()) {
+							Ok(data) => match map_message_v8(&data, &slug) {
+								Ok(chat_event) => {
+									tracing::debug!("[vk.transport] сообщение чата (v8)");
+									return Some(chat_event);
+								}
+								Err(reason) => {
+									tracing::debug!(%reason, "[vk.transport] v8-сообщение отбраковано")
+								}
+							},
+							Err(err) => {
+								tracing::warn!(
+									%err,
+									"[vk.transport] v8-сообщение не разобрано — смена контракта?"
+								)
+							}
 						}
-						Err(reason) => {
-							tracing::debug!(%reason, "[vk.transport] v8-сообщение отбраковано")
-						}
-					},
-					Err(err) => {
-						tracing::warn!(%err, "[vk.transport] v8-сообщение не разобрано — смена контракта?")
 					}
-				},
+				}
 				// Task 14: статус стрима из фида channel-info — live + зрители.
-				// Task 14: статус стрима из фида channel-info.
 				"stream_online_status" => {
-					if let Some(chat_event) = map_stream_status(event, &state.slug) {
+					if let Some(chat_event) = map_stream_status(event, &slug) {
 						return Some(chat_event);
 					}
 				}
@@ -778,6 +893,8 @@ impl ChatTransport for VkChatTransport {
 				| "stream_end"
 				| "cp_reward_demand"
 				| "stream_like_counter"
+				| "stream_slot_like_counter"
+				| "stream_slot_online_status"
 				| "actions_journal_new_event" => {
 					tracing::debug!(
 						event = event_type,
@@ -820,6 +937,15 @@ mod tests {
 		assert_eq!(author.id, "10120474");
 		assert_eq!(author.display, "bratishkinOFF");
 		assert_eq!(author.login, "bratishkinOFF");
+
+		// Task VK-смайлы: :kek: → картинка по smallUrl (позиции в символах).
+		let native = message.emotes();
+		assert_eq!(native.len(), 1, "смайл стал нативной аннотацией");
+		assert_eq!(
+			native[0].url.as_deref(),
+			Some("https://static.vkplay.ru/smile/s.png")
+		);
+		assert_eq!((native[0].start, native[0].end), (7, 12));
 	}
 
 	#[test]
@@ -902,6 +1028,21 @@ mod tests {
 	}
 
 	#[test]
+	fn seen_ids_dedupe_v1_v8() {
+		// Репорт 2026-12-19: одна реплика приходит дважды (v1 + v8);
+		// повторный id отбрасывается, новый — проходит.
+		let mut transport = VkChatTransport {
+			http: None,
+			init_error: None,
+			connected: None,
+			seen_ids: VecDeque::new(),
+		};
+		assert!(transport.seen_new("748753820"));
+		assert!(!transport.seen_new("748753820"), "дубликат отброшен");
+		assert!(transport.seen_new("777"));
+	}
+
+	#[test]
 	fn init_error_is_reported_without_panic() {
 		// Task 12: неудачная сборка клиента — состояние ошибки, не паника:
 		// connect даёт Err, next_event завершает поток (None).
@@ -909,6 +1050,7 @@ mod tests {
 			http: None,
 			init_error: Some(TransportError::Connection("тест-сборки".to_owned())),
 			connected: None,
+			seen_ids: VecDeque::new(),
 		};
 		let err = futures::executor::block_on(transport.connect("chan")).unwrap_err();
 		assert!(matches!(err, TransportError::Connection(_)));
