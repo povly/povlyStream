@@ -8,7 +8,7 @@ Version:        0.1.0
 Release:        1%{?dist}
 Summary:        Мультичат стримов: Twitch, YouTube, Kick, VK Video
 
-License:        LicenseRef-Proprietary
+License:        GPL-3.0
 URL:            https://github.com/povly/povlyStream
 Source0:        %{url}/releases/download/v%{version}/povly-stream-linux-amd64.tar.gz
 # Иконки приложению не нужны как отдельные источники: они в архиве.

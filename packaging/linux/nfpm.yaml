@@ -11,6 +11,7 @@ release: 1
 section: net
 priority: optional
 maintainer: Anatoly Porshnyov <povly19995@gmail.com>
+license: GPL-3.0
 description: |
   Чаты стримов в одном окне: Twitch, YouTube, Kick, VK Video.
   Смайлы BTTV/7TV/FFZ, вкладки-фильтры, темы оформления.
