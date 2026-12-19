@@ -1,0 +1,21 @@
+{
+    "data": {
+        "connections": [
+            {
+                "provider": "centrifugo",
+                "credentials": {
+                    "url": "wss://realtime.us-west-2.platform.kick.com/connection/websocket"
+                }
+            },
+            {
+                "provider": "pusher",
+                "credentials": {
+                    "app_key": "legacy-key-not-issued-anymore",
+                    "cluster": "us2"
+                }
+            }
+        ],
+        "mode": "websocket"
+    },
+    "message": "success"
+}

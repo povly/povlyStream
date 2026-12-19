@@ -14,4 +14,5 @@
 //! `next_event → None` → хаб пересоздаёт транспорт из фабрики.
 
 pub mod api;
+pub mod realtime;
 pub mod transport;

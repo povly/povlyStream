@@ -15,7 +15,7 @@ use thiserror::Error;
 
 /// Браузерный UA: kick.com отдаёт API и HTML только браузероподобным
 /// клиентам, иначе Cloudflare-челлендж.
-const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+pub(crate) const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 /// Ошибки REST-части Kick.
 #[derive(Debug, Error)]
@@ -30,6 +30,10 @@ pub enum KickError {
 	Network(String),
 	#[error("не удалось разобрать ответ канала: {0}")]
 	Parse(String),
+	#[error("Kick не предложил Centrifugo-соединение — смена контракта")]
+	NoCentrifugo,
+	#[error("в ответе realtime нет гостевого токена")]
+	NoToken,
 }
 
 /// `GET /api/v2/channels/<slug>`: разбираем только chatroom.id.
