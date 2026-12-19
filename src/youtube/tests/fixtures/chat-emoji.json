@@ -1,0 +1,30 @@
+{
+  "addChatItemAction": {
+    "item": {
+      "liveChatTextMessageRenderer": {
+        "id": "msg-5",
+        "message": {
+          "runs": [
+            {"text": "смайл "},
+            {
+              "emoji": {
+                "emojiId": "emoji-1",
+                "shortcuts": [":party:"],
+                "image": {
+                  "thumbnails": [
+                    {"url": "https://yt3.ggpht.com/small.png"},
+                    {"url": "https://yt3.ggpht.com/big.png"}
+                  ]
+                },
+                "isCustomEmoji": true
+              },
+              "text": ":party:"
+            },
+            {"text": " конец"}
+          ]
+        },
+        "authorName": {"simpleText": "СмайлМен"}
+      }
+    }
+  }
+}
