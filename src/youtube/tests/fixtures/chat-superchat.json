@@ -1,0 +1,12 @@
+{
+  "addChatItemAction": {
+    "item": {
+      "liveChatPaidMessageRenderer": {
+        "id": "msg-2",
+        "message": {"runs": [{"text": "за отличный стрим!"}]},
+        "authorName": {"simpleText": "Щедрый"},
+        "purchaseAmountText": {"simpleText": "500,00 ₽"}
+      }
+    }
+  }
+}

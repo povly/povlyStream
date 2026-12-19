@@ -1,0 +1,11 @@
+{
+  "addChatItemAction": {
+    "item": {
+      "liveChatMembershipItemRenderer": {
+        "id": "msg-4",
+        "authorName": {"simpleText": "Новенький"},
+        "headerSubtext": {"simpleText": "присоединился к спонсорам"}
+      }
+    }
+  }
+}

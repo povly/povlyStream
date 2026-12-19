@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>стрим — YouTube</title>
+<script>
+// Декой до данных страницы: скобки внутри строк и вложенные объекты.
+// Скан JSON обязан начаться только от маркера данных ниже и не
+// зацепить этот объект.
+var decoy = {"ключ с } скобкой": {"вложенный": "}"},
+    list = [1, 2, 3],
+    text = "закрытая \" строка с { и } внутри";
+</script>
+</head>
+<body>
+<div id="player" class="ytd-watch-flexy"></div>
+<script>
+var ytInitialData = {
+  "responseContext": {"serviceTrackingParams": [{"service": "GFEEDBACK", "params": []}]},
+  "contents": {
+    "twoColumnWatchNextResults": {
+      "results": {
+        "results": {
+          "contents": [
+            {"videoPrimaryInfoRenderer": {"title": {"runs": [{"text": "стрим {тест} со скобками"}]}}}
+          ]
+        }
+      },
+      "conversationBar": {
+        "liveChatRenderer": {
+          "continuations": [
+            {"reloadContinuationData": {"continuation": "cont-watch-abc123", "timeoutMs": 10000}}
+          ],
+          "playerFrame": {}
+        }
+      }
+    }
+  },
+  "currentVideoEndpoint": {"watchEndpoint": {"videoId": "dQw4w9WgXcQ"}},
+  "trackingParams": "CBAQAA=="
+};
+</script>
+<script>
+ytcfg.set({
+  "INNERTUBE_API_KEY": "AIzaSy_fixture_key",
+  "INNERTUBE_CONTEXT": {
+    "client": {"clientName": "WEB", "clientVersion": "2.20261218.01.00", "hl": "ru"}
+  },
+  "EXPERIMENTS": []
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+{
+  "addChatItemAction": {
+    "item": {
+      "liveChatPaidStickerRenderer": {
+        "id": "msg-3",
+        "authorName": {"simpleText": "Щедрый"},
+        "purchaseAmountText": {"simpleText": "20,00 ₽"}
+      }
+    }
+  }
+}

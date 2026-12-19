@@ -1,0 +1,22 @@
+{
+  "continuationContents": {
+    "liveChatContinuation": {
+      "actions": [
+        {
+          "addChatItemAction": {
+            "item": {
+              "liveChatTextMessageRenderer": {
+                "id": "msg-page-1",
+                "message": {"runs": [{"text": "сообщение со страницы"}]},
+                "authorName": {"simpleText": "Пётр"}
+              }
+            }
+          }
+        }
+      ],
+      "continuations": [
+        {"timedContinuationData": {"continuation": "cont-next-page", "timeoutMs": 8000}}
+      ]
+    }
+  }
+}

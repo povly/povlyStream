@@ -1,0 +1,13 @@
+{
+  "addChatItemAction": {
+    "item": {
+      "liveChatTextMessageRenderer": {
+        "id": "msg-1",
+        "message": {"runs": [{"text": "привет "}, {"text": "чат :)"}]},
+        "authorName": {"simpleText": "Иван"},
+        "authorExternalChannelId": "UC123",
+        "timestampUsec": "1766000000000000"
+      }
+    }
+  }
+}
