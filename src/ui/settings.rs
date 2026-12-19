@@ -86,6 +86,7 @@ impl Render for SettingsView {
 					view_switch.update(cx, |s, s_cx| {
 						s.dark = *checked;
 						Theme::change(mode, None, s_cx);
+						theme::persist_mode_default(*checked, s_cx);
 						s_cx.notify();
 					});
 				});
@@ -256,11 +257,9 @@ impl Render for SettingsView {
 							.child(dark_switch)
 							.child(div().text_color(foreground).child("Тёмная тема")),
 					)
-					.child(
-						div()
-							.text_color(border)
-							.child("Тема оформления (стандартные наборы gpui-kit)"),
-					)
+					.child(div().text_color(border).child(
+						"Тема оформления — наборы из каталога конфига (povly-stream/themes)",
+					))
 					.child(
 						div()
 							.id("themes-list")

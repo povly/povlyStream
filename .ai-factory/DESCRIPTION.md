@@ -21,7 +21,7 @@
 | WebSocket | tokio-tungstenite: rustls (EventSub Twitch), native-tls/OpenSSL (Kick realtime) | 0.28 |
 | Сериализация | serde / serde_json | 1.0 |
 | Кеш путей | dirs (`cache_dir` для кеша смайлов) | 7.0 |
-| Ресурсы | rust-embed (`themes/`, `assets/` в бинарнике) | 8.14 |
+| Ресурсы | rust-embed (`assets/` в бинарнике); темы — файлами (поставка + каталог пользователя) | 8.14 |
 | Логирование | tracing + tracing-subscriber + мост log→tracing (tracing-log) | 0.1 / 0.3 / 0.2 |
 | Асинхронность | tokio (rt-multi-thread, macros, sync, time, process) | 1.54 |
 | Ошибки | thiserror (домен) + anyhow (инфраструктура) | 2.0 / 1.0 |
@@ -44,7 +44,7 @@ povly-stream/
 │   ├── youtube/          # адаптер YouTube (innertube без токена): bootstrap, модели, транспорт
 │   └── ui/               # UI (gpui-kit): корневой view, чат-панель, карточка зрителя, настройки
 ├── docs/                 # документация (integrations.md, src-reference.md, how-it-works.md, ...)
-├── themes/               # темы UI (rust-embed)
+├── themes/               # темы UI (поставка + каталог пользователя)
 ├── assets/               # ресурсы (rust-embed)
 ├── vendor/               # вендорные gpui + gpui_platform_linux с патчами + patches/ (диффы)
 ├── .github/              # workflow релизов: сборка на 3 ОС + публикация

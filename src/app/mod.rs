@@ -5,11 +5,10 @@
 //! чтобы UI и обработчики имели к ним доступ (`cx.global::<…>()`).
 //! Конкретные адаптеры транспортов появляются в фабриках UI (`ui/main.rs`).
 
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use gpui_kit::{component::ThemeRegistry, component::TitleBar, component::init, *};
+use gpui_kit::{component::TitleBar, component::init, *};
 
 use futures::FutureExt as _;
 
@@ -110,27 +109,6 @@ fn emote_global(http: &reqwest::Client) -> EmoteGlobal {
 	}
 }
 
-/// Каталог тем: cwd/themes → рядом с бинарником → корень проекта из
-/// target/… Относительный путь ломается, если бинарник запущен не из
-/// корня проекта (Task 15.9 — release-бинарник запускали не из каталога).
-fn themes_dir() -> PathBuf {
-	let mut candidates = vec![PathBuf::from("themes")];
-	if let Ok(exe) = std::env::current_exe()
-		&& let Some(dir) = exe.parent()
-	{
-		candidates.push(dir.join("themes"));
-		candidates.push(dir.join("../../themes"));
-	}
-	for path in candidates {
-		if path.is_dir() {
-			tracing::info!("[app.init] каталог тем: {}", path.display());
-			return path;
-		}
-	}
-	tracing::warn!("[app.init] каталог тем не найден — только встроенные Default");
-	PathBuf::from("themes")
-}
-
 /// Запуск приложения: платформа gpui → инициализация компонентов →
 /// сборка зависимостей → окно.
 pub fn run() {
@@ -139,27 +117,12 @@ pub fn run() {
 		.run(|cx| {
 			init(cx);
 
-			// 0. Стандартные темы gpui-kit: каталог themes/ проекта грузится
-			// в реестр (плюс встроенные Default Light/Dark всегда доступны).
-			if let Err(err) = ThemeRegistry::watch_dir(
-				themes_dir(),
-				cx,
-				// Task 15.9: диагностика — сколько тем реально в реестре и
-				// какие файлы не загрузились (причины в failed_files).
-				|cx| {
-					let registry = ThemeRegistry::global(cx);
-					for failure in registry.failed_files() {
-						tracing::warn!("[app.init] файл тем не загрузился: {failure:?}");
-					}
-					tracing::info!(
-						"[app.init] тем в реестре: {} (failed_files: {})",
-						registry.themes().len(),
-						registry.failed_files().len()
-					);
-				},
-			) {
-				tracing::warn!("[app.init] не удалось подключить каталог themes/: {err}");
-			}
+			// 0. Темы: bootstrap из поставки themes/ (рядом с бинарником,
+			// она же в релизных архивах) в каталог пользователя + слежение
+			// за каталогом + восстановление последней выбранной темы.
+			// Прежний watch_dir требовал каталог рядом и без него тем
+			// не было (фикс «при билде не подключаются новые темы», 2026-12-19).
+			crate::ui::theme::init_themes(cx);
 
 			// 1. Tokio-рантайм: сетевые транспорты живут в нём (ARCHITECTURE.md).
 			let runtime = tokio::runtime::Builder::new_multi_thread()
