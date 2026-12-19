@@ -190,12 +190,14 @@ Authority: запрос пользователя от 2026-12-11 (сохранё
 
 ### Фаза 7: VK Видео Live (экспериментально)
 
-- [ ] Task 25: Сначала исследование **официального DevAPI** (`dev.live.vkvideo.ru/docs/index` — публичное API VK Видео Live, появилось недавно; покрывает ли чтение чата — проверить на момент реализации, заметки в `docs/research/vk-live-chat-api.md`). Затем транспорт: официальный API, если покрывает чтение; иначе неофициальная схема из `docs/integrations.md` §5 (WS-адрес и `chatToken` из конфига страницы `live.vkplay.ru/<channel>/`, протокол `hello`/`message`/`subscribe`). Маппинг → `ChatEvent`. Модуль под feature-флагом, пометка «экспериментальный» в коде.
+- [x] Task 25: Сначала исследование **официального DevAPI** (`dev.live.vkvideo.ru/docs/index` — публичное API VK Видео Live, появилось недавно; покрывает ли чтение чата — проверить на момент реализации, заметки в `docs/research/vk-live-chat-api.md`). Затем транспорт: официальный API, если покрывает чтение; иначе неофициальная схема из `docs/integrations.md` §5 (WS-адрес и `chatToken` из конфига страницы `live.vkplay.ru/<channel>/`, протокол `hello`/`message`/`subscribe`). Маппинг → `ChatEvent`. Модуль под feature-флагом, пометка «экспериментальный» в коде.
   LOGGING REQUIREMENTS: `[vk.connect]` INFO статус; DEBUG события; ERROR обрывы + WARN смена контракта.
   Files: src/vk/mod.rs, src/vk/transport.rs, docs/research/vk-live-chat-api.md
-- [ ] Task 26: Тесты VK: парсинг фикстурных событий; отключаемые по флагу, чтобы нестабильный контракт не ломал CI.
+  Итог (2026-12-19): DevAPI исследован — анонимного чтения чата не даёт (hook-события без сообщений, forceAuth); транспорт реализован по неофициальной схеме Centrifugo v2 (справочник docs/research/vk-live-chat-api.md, источники — vklive-message-client 5.3.2 + эмпирика REST). Отступление от буквы задачи (по прецеденту Task 23): без cargo feature-флага — неофициальность задокументирована в коде модуля и доках; wiring в transport_factory добавлен (src/ui/main.rs, src/main.rs). Верификация: cargo build/test зелёные, clippy по src/vk 0 предупреждений; REST-эндпоинты проверены живыми запросами (/v1/blog/<channel> → publicWebSocketChannel, /v1/ws/connect → token анонимно).
+- [x] Task 26: Тесты VK: парсинг фикстурных событий; отключаемые по флагу, чтобы нестабильный контракт не ломал CI.
   LOGGING REQUIREMENTS: как Task 25.
   Files: src/vk/transport.rs (#[cfg(test)])
+  Итог (2026-12-19): 3 теста на фикстурах (маппинг блоков/автора, отбраковка приватных, пропуск неизвестных блоков). Отступление: cargo-флаг не введён — тесты полностью офлайновые (фикстуры без сети), CI по построению не ломают (прецедент Task 23). cargo test: 106 passed.
 
 ### Фаза 8: Документация (обязательный чекпоинт /aif-docs)
 
