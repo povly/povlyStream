@@ -99,7 +99,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config libfontconfig1-dev \
-            libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+            libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev zsync
 
       # --target обязателен: build-скрипты (zerocopy и др.) компилируются
       # для HOST без RUSTFLAGS — иначе сборка уровня v4 падает на раннере
@@ -128,6 +128,8 @@ jobs:
             cp packaging/linux/povly-stream.desktop "$staging/"
             cp assets/icon/povly-stream-256.png "$staging/povly-stream-256.png"
             cp assets/icon/povly-stream-128.png "$staging/povly-stream-128.png"
+            # AppStream metainfo — вид в GNOME Software/Discover и для AUR/Nix.
+            cp packaging/linux/io.github.PovlyStream.PovlyStream.metainfo.xml "$staging/"
           fi
           tar -czf "$staging.tar.gz" "$staging"
 
@@ -170,10 +172,11 @@ jobs:
           staging="povly-stream-${{ matrix.target }}"
           rm -rf flatpak-build flatpak-repo
           flatpak build-init flatpak-build "$FLATPAK_APP_ID" org.freedesktop.Platform org.freedesktop.Sdk 24.08
-          flatpak build flatpak-build mkdir -p /app/bin /app/share/povly-stream/themes /app/share/applications /app/share/icons/hicolor/256x256/apps
+          flatpak build flatpak-build mkdir -p /app/bin /app/share/povly-stream/themes /app/share/applications /app/share/icons/hicolor/256x256/apps /app/share/metainfo
           flatpak build flatpak-build install -m755 "$staging/povly-stream" /app/bin/
           flatpak build flatpak-build install -m644 "$staging"/themes/*.json /app/share/povly-stream/themes/
           flatpak build flatpak-build install -m644 "$staging/povly-stream.desktop" /app/share/applications/
+          flatpak build flatpak-build install -Dm644 "$staging/io.github.PovlyStream.PovlyStream.metainfo.xml" /app/share/metainfo/io.github.PovlyStream.PovlyStream.metainfo.xml
           flatpak build flatpak-build install -Dm644 "$staging/povly-stream-256.png" /app/share/icons/hicolor/256x256/apps/povly-stream.png
           flatpak build-finish flatpak-build \
             --command=povly-stream \
@@ -200,11 +203,19 @@ jobs:
           cp -r "$staging/themes" appdir/themes
           cp packaging/linux/povly-stream.desktop appdir/
           cp "$staging/povly-stream-256.png" appdir/povly-stream.png
+          mkdir -p appdir/usr/share/metainfo
+          cp packaging/linux/io.github.PovlyStream.PovlyStream.metainfo.xml appdir/usr/share/metainfo/
           printf '#!/bin/sh\nHERE="$(dirname "$(readlink -f "$0")")"\nexec "${HERE}/povly-stream" "$@"\n' > appdir/AppRun
           chmod +x appdir/AppRun
           curl -fSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x appimagetool
-          ./appimagetool --appimage-extract-and-run appdir "povly-stream-linux-amd64.AppImage"
+          # updateinformation включает самообновление AppImage (appimageupdatetool).
+          UPDATE_INFO="zsync|https://github.com/${{ vars.POVLY_RELEASES_REPO }}/releases/download/${{ github.ref_name }}/povly-stream-linux-amd64.AppImage.zsync"
+          ./appimagetool --appimage-extract-and-run -u "$UPDATE_INFO" appdir "povly-stream-linux-amd64.AppImage"
+          # .zsync — дельта-метаданные для appimageupdatetool.
+          zsyncmake "povly-stream-linux-amd64.AppImage" \
+            -o "povly-stream-linux-amd64.AppImage.zsync" \
+            -u "https://github.com/${{ vars.POVLY_RELEASES_REPO }}/releases/download/${{ github.ref_name }}/povly-stream-linux-amd64.AppImage"
 
       - name: Package (zip)
         if: matrix.archive == 'zip'
@@ -242,6 +253,7 @@ jobs:
             povly-stream-linux-amd64.rpm
             povly-stream-${{ matrix.target }}.flatpak
             povly-stream-${{ matrix.target }}.AppImage
+            povly-stream-${{ matrix.target }}.AppImage.zsync
             povly-stream-${{ matrix.target }}-setup.exe
           if-no-files-found: error
 

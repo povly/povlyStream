@@ -25,4 +25,6 @@ package() {
 		"$pkgdir/usr/share/icons/hicolor/256x256/apps/povly-stream.png"
 	install -Dm644 povly-stream-linux-amd64/povly-stream-128.png \
 		"$pkgdir/usr/share/icons/hicolor/128x128/apps/povly-stream.png"
+	install -Dm644 povly-stream-linux-amd64/io.github.PovlyStream.PovlyStream.metainfo.xml \
+		"$pkgdir/usr/share/metainfo/io.github.PovlyStream.PovlyStream.metainfo.xml"
 }

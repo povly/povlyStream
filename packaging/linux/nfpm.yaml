@@ -44,3 +44,5 @@ contents:
     dst: /usr/share/icons/hicolor/256x256/apps/povly-stream.png
   - src: ./assets/icon/povly-stream-128.png
     dst: /usr/share/icons/hicolor/128x128/apps/povly-stream.png
+  - src: ./packaging/linux/io.github.PovlyStream.PovlyStream.metainfo.xml
+    dst: /usr/share/metainfo/io.github.PovlyStream.PovlyStream.metainfo.xml

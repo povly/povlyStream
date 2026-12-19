@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream metainfo povly-stream. Блок <releases> генерируется
+     packaging/linux/update_metainfo.py из тегов релизов. -->
+<component type="desktop-application">
+  <id>io.github.PovlyStream.PovlyStream</id>
+  <name>PovlyStream</name>
+  <summary>Чаты стримов в одном окне</summary>
+  <description>
+    <p>Мультичат стримов: Twitch, YouTube, Kick и VK Video Live в одном окне —
+    вкладки по платформам, родные смайлы (BTTV/7TV/FFZ и платформенные),
+    карточки зрителей, темы оформления.</p>
+  </description>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LicenseRef-Proprietary</project_license>
+  <developer id="io.github.povly">
+    <name>Anatoly Porshnyov</name>
+  </developer>
+  <url type="homepage">https://github.com/povly/povly-stream-releases</url>
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-chat">intense</content_attribute>
+  </content_rating>
+  <supports>
+    <control type="pointing"/>
+    <control type="keyboard"/>
+  </supports>
+  <provides>
+    <binary>povly-stream</binary>
+  </provides>
+  <categories>
+    <category>Network</category>
+    <category>InstantMessaging</category>
+  </categories>
+  <releases>
+    <!-- generated: update_metainfo.py -->
+    <release version="0.1.0" date="2026-12-19"/>
+  </releases>
+</component>

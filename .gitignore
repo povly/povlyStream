@@ -6,3 +6,6 @@ vendor/gpui/target
 *.deb
 *.rpm
 *-setup.exe
+
+# Python кеш
+__pycache__/
