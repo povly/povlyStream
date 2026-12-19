@@ -24,13 +24,13 @@ use std::process::Command;
 
 use anyhow::{Context as _, anyhow, bail};
 
-/// «owner/name» публичного релизного репозитория — ЕДИНСТВЕННОЕ место
-/// задания: вшивается при сборке из переменной окружения
-/// `POVLY_RELEASES_REPO` (CI берёт её из GitHub Variables). Без неё —
-/// плейсхолдер, проверки обновлений тихо не проходят.
+/// «owner/name» публичного релизного репозитория. Дефолт — рабочий;
+/// при сборке переопределяется переменной окружения
+/// `POVLY_RELEASES_REPO` (CI берёт её из GitHub Variables) — удобно
+/// для форков и переименований.
 pub const RELEASES_REPO: &str = match option_env!("POVLY_RELEASES_REPO") {
 	Some(repo) => repo,
-	None => "<owner>/povly-stream-releases",
+	None => "povly/povly-stream-releases",
 };
 
 /// Глобал: тег последнего найденного релиза — индикатор в шапке

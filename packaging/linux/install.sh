@@ -13,12 +13,12 @@
 #   ./install.sh --uninstall      # удалить (настройки/темы не трогаются)
 #
 # POVLY_RELEASES_REPO («owner/name») — переменная окружения; по
-# умолчанию берётся константа ниже (замените <owner> после настройки
+# умолчанию берётся константа ниже (переопределяется переменной
 # релизного репозитория, см. docs/releases.md).
 
 set -euo pipefail
 
-REPO="${POVLY_RELEASES_REPO:-<owner>/povly-stream-releases}"
+REPO="${POVLY_RELEASES_REPO:-povly/povly-stream-releases}"
 
 BIN_USER="$HOME/.local/bin/povly-stream"
 THEMES_USER="${XDG_DATA_HOME:-$HOME/.local/share}/povly-stream/themes"

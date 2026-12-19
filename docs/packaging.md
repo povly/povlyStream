@@ -36,7 +36,7 @@
 | **Debian/Ubuntu/Mint** (авто-обновления) | APT-репозиторий (GPG, GitHub Pages) | `sudo apt install povly-stream` |
 | **Fedora** | rpm из релиза | `sudo dnf install ./povly-stream-linux-amd64.rpm` |
 | **openSUSE** | rpm из релиза | `sudo zypper install ./povly-stream-linux-amd64.rpm` |
-| **NixOS** | flake (fetchurl + autoPatchelf) | `nix run github:<owner>/povly-nix` |
+| **NixOS** | flake (fetchurl + autoPatchelf) | `nix run github:povly/povly-nix` |
 | **Windows 10/11** | winget (или setup.exe) | `winget install PovlyStream` |
 | **Windows (Scoop)** | свой bucket | `scoop install povly-stream` |
 | **macOS 12+** | Homebrew cask | `brew install --cask povly-stream` |
@@ -68,7 +68,7 @@ pkgver=0.1.0
 pkgrel=1
 pkgdesc="Мультичат стримов: Twitch, YouTube, Kick, VK Video (готовый бинарник)"
 arch=('x86_64')
-url="https://github.com/<owner>/povly-stream-releases"
+url="https://github.com/povly/povly-stream-releases"
 license=('LicenseRef-Proprietary')
 depends=('libx11' 'libxcb' 'libxkbcommon' 'libxkbcommon-x11' 'openssl')
 source=("$pkgname-$pkgver.tar.gz::$url/releases/download/v$pkgver/povly-stream-linux-amd64.tar.gz")
@@ -160,7 +160,7 @@ curl -fsSL <ссылка install.sh из релиза> | bash   # в ~/.local
 Темы: стандартные — в `<data>/povly-stream/themes` (обновляются при
 переустановке), пользовательские правки — в каталоге конфига,
 не затрагиваются. Обновление = повторный запуск.
-`POVLY_RELEASES_REPO` внутри — константа: замените `<owner>` после
+`POVLY_RELEASES_REPO` внутри — константа: замените `povly` после
 настройки релизного репозитория.
 
 ## Debian/Ubuntu/Mint — APT-репозиторий (продвинутый вариант)
@@ -180,9 +180,9 @@ gpg --detach-sign --armor -o InRelease Release  # упрощённо: см. repr
 Пользователь:
 
 ```bash
-curl -fsSL https://<owner>.github.io/povly-stream-releases/apt/KEY.gpg \
+curl -fsSL https://povly.github.io/povly-stream-releases/apt/KEY.gpg \
   | sudo gpg --dearmor -o /usr/share/keyrings/povly-stream.gpg
-echo "deb [signed-by=/usr/share/keyrings/povly-stream.gpg] https://<owner>.github.io/povly-stream-releases/apt ./" \
+echo "deb [signed-by=/usr/share/keyrings/povly-stream.gpg] https://povly.github.io/povly-stream-releases/apt ./" \
   | sudo tee /etc/apt/sources.list.d/povly-stream.list
 sudo apt update && sudo apt install povly-stream
 ```
@@ -215,7 +215,7 @@ sudo apt update && sudo apt install povly-stream
         name = "povly-stream";
         version = "0.1.0";
         src = pkgs.fetchurl {
-          url = "https://github.com/<owner>/povly-stream-releases/releases/download/v0.1.0/povly-stream-linux-amd64.tar.gz";
+          url = "https://github.com/povly/povly-stream-releases/releases/download/v0.1.0/povly-stream-linux-amd64.tar.gz";
           sha256 = pkgs.lib.fakeSha256; # первый запуск подскажет хеш
         };
         sourceRoot = "povly-stream-linux-amd64";
@@ -240,20 +240,20 @@ OpenSSL (tokio-tungstenite native-tls).
 ## macOS — Homebrew cask (свой tap)
 
 ```bash
-# свой публичный репо <owner>/homebrew-tap, файл Casks/povly-stream.rb
+# свой публичный репо povly/homebrew-tap, файл Casks/povly-stream.rb
 cask "povly-stream" do
   version "0.1.0"
   sha256 "…" # sha256 архива tar.gz
-  url "https://github.com/<owner>/povly-stream-releases/releases/download/v#{version}/povly-stream-macos-arm64.tar.gz"
+  url "https://github.com/povly/povly-stream-releases/releases/download/v#{version}/povly-stream-macos-arm64.tar.gz"
   name "PovlyStream"
   desc "Stream chats in one window: Twitch, YouTube, Kick, VK"
-  homepage "https://github.com/<owner>/povly-stream-releases"
+  homepage "https://github.com/povly/povly-stream-releases"
 
   binary "povly-stream-macos-arm64/povly-stream"
 end
 ```
 
-Пользователь: `brew tap <owner>/tap && brew install --cask povly-stream`.
+Пользователь: `brew tap povly/tap && brew install --cask povly-stream`.
 
 **Каверз Gatekeeper**: бинарь не подписан и не нотаризован — при первом
 запуске macOS блокирует. Сейчас снимается вручную
@@ -275,7 +275,7 @@ PackageVersion: 0.1.0
 Installers:
   - Architecture: x64
     InstallerType: inno
-    InstallerUrl: https://github.com/<owner>/povly-stream-releases/releases/download/v0.1.0/povly-stream-windows-amd64-setup.exe
+    InstallerUrl: https://github.com/povly/povly-stream-releases/releases/download/v0.1.0/povly-stream-windows-amd64-setup.exe
     InstallerSha256: <SHA256 установщика>
     Scope: user
 ```
@@ -287,21 +287,21 @@ Installers:
 
 ## Windows — Scoop bucket (свой репозиторий)
 
-Публичный репо `<owner>/scoop-bucket`, файл `bucket/povly-stream.json`:
+Публичный репо `povly/scoop-bucket`, файл `bucket/povly-stream.json`:
 
 ```json
 {
   "version": "0.1.0",
-  "architecture": { "64bit": { "url": "https://github.com/<owner>/povly-stream-releases/releases/download/v0.1.0/povly-stream-windows-amd64.zip", "hash": "<SHA256 zip>" } },
+  "architecture": { "64bit": { "url": "https://github.com/povly/povly-stream-releases/releases/download/v0.1.0/povly-stream-windows-amd64.zip", "hash": "<SHA256 zip>" } },
   "extract_dir": "povly-stream-windows-amd64",
   "bin": "povly-stream.exe",
   "shortcuts": [ [ "povly-stream.exe", "PovlyStream" ] ],
-  "checkver": { "github": "https://github.com/<owner>/povly-stream-releases" },
-  "autoupdate": { "architecture": { "64bit": { "url": "https://github.com/<owner>/povly-stream-releases/releases/download/v$version/povly-stream-windows-amd64.zip" } } }
+  "checkver": { "github": "https://github.com/povly/povly-stream-releases" },
+  "autoupdate": { "architecture": { "64bit": { "url": "https://github.com/povly/povly-stream-releases/releases/download/v$version/povly-stream-windows-amd64.zip" } } }
 }
 ```
 
-Пользователь: `scoop bucket add povly https://github.com/<owner>/scoop-bucket`
+Пользователь: `scoop bucket add povly https://github.com/povly/scoop-bucket`
 → `scoop install povly-stream`. С `autoupdate` манифест обновляется
 одной правкой `version` (или ботом `scoop checkup`-подобным в CI).
 
@@ -348,7 +348,7 @@ Installers:
 
 ## Чек-лист первого запуска интеграции
 
-1. Заменить `<owner>` во всех примерах на реальный owner релизного репо.
+1. Заменить `povly` во всех примерах на реальный owner релизного репо.
 2. AUR: аккаунт → создать `povly-stream-bin` → PKGBUILD/.SRCINFO → push.
 3. winget: PR с манифестами 3 файлов в winget-pkgs.
 4. Homebrew: репо `homebrew-tap` → cask → «инструкция на сайте».

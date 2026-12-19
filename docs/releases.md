@@ -36,7 +36,7 @@ Actions запускаются в **приватном** репозитории 
    - **Secrets** → New repository secret: `POVLY_RELEASES_TOKEN` =
      токен из п. 2 (секрет, не переменная: значение не должно светиться в логах);
    - **Variables** → New repository variable: `POVLY_RELEASES_REPO` =
-     `твой-ник/povly-stream-releases` (это не секрет — «owner/name»);
+     `povly/povly-stream-releases` (это не секрет — «owner/name»);
      **ЕДИНСТВЕННОЕ место задания owner** — значение вшивается в бинарник
      при сборке (проверка обновлений, контакты) и подставляется в
      публикуемый install.sh.
@@ -51,7 +51,7 @@ Actions запускаются в **приватном** репозитории 
 странице релизов публичного репо. Удалить тестовый релиз и тег:
 
 ```bash
-gh release delete v0.0.0-test -y -R <owner>/povly-stream-releases
+gh release delete v0.0.0-test -y -R povly/povly-stream-releases
 git push origin :refs/tags/v0.0.0-test
 ```
 
@@ -66,8 +66,8 @@ git push origin :refs/tags/v0.0.0-test
 
 ## Включить обновления в приложении (чек-лист)
 
-Обновления и кнопка «⬆ …» в шапке заработают после замены
-плейсхолдеров `<owner>` и первого релиза:
+Обновления и кнопка «⬆ …» в шапке заработают после разовой настройки
+(variable + secret) и первого релиза:
 
 1. Разовая настройка (секция выше): публичный релизный репозиторий,
    secret `POVLY_RELEASES_TOKEN`, variable `POVLY_RELEASES_REPO`.
@@ -112,7 +112,7 @@ git push origin v0.1.0
 ## Ссылки для сайта
 
 ```
-Страница релизов:  https://github.com/<owner>/povly-stream-releases/releases
+Страница релизов:  https://github.com/povly/povly-stream-releases/releases
 Последний релиз:   …/releases/latest
 Прямая ссылка:     …/releases/download/v0.1.0/povly-stream-linux-amd64.tar.gz
 ```
@@ -244,7 +244,7 @@ OpenSSL в depends не указан: имя пакета (libssl3/libssl3t64) �
 mkdir -p povly-stream-linux-amd64/themes
 cp target/release/povly-stream povly-stream-linux-amd64/
 cp themes/*.json povly-stream-linux-amd64/themes/
-PKG_VERSION=0.1.0 PKG_HOMEPAGE=https://github.com/<owner>/povly-stream-releases \
+PKG_VERSION=0.1.0 PKG_HOMEPAGE=https://github.com/povly/povly-stream-releases \
   nfpm package -f packaging/linux/nfpm.yaml -p deb -t /tmp/opencode/test.deb
 dpkg -I /tmp/opencode/test.deb   # метаданные и файлы пакета
 ```
