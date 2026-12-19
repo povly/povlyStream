@@ -69,7 +69,7 @@ Created: 2026-12-19
 ### Phase 7: Диагностика и контакты (запрос пользователя 2026-12-19)
 
 - [x] Task 25: Экспорт логов для разработчика. Кольцевой буфер последних ~500 строк логов (кастомный `MakeWriter` рядом с `tracing-subscriber` в `infrastructure/logging.rs` — пишет и в stdout, и в `Mutex<VecDeque<String>>`); в окне настроек — кнопка «Скопировать логи для разработчика»: версия приложения, ОС, уровень `RUST_LOG`, буфер → буфер обмена (`cx.write_to_clipboard`); второй кнопкой — «Сохранить в файл» (`<cache>/povly-stream/logs/`). Файлы: `src/infrastructure/logging.rs`, `src/ui/settings.rs`. Логирование: `[diagnostics]` INFO копирование/сохранение. Приёмка: буфер наполняется (юнит-тест writer), кнопки появляются в настройках.
-- [ ] Task 26: Контакты разработчика. Секция «Контакты / Сообщить о проблеме» в настройках (или «О программе»): ссылка на GitHub issues репозитория релизов (`docs/releases.md`, плейсхолдер `<owner>` уточняет владелец), Telegram/email — плейсхолдеры, кликабельно через `infrastructure::opener`. Файлы: `src/ui/settings.rs`. Логирование: `[ui.settings]` DEBUG открытие ссылок. Приёмка: секция видна, клик открывает браузер.
+- [x] Task 26: Контакты разработчика. Секция «Контакты / Сообщить о проблеме» в настройках (или «О программе»): ссылка на GitHub issues репозитория релизов (`docs/releases.md`, плейсхолдер `<owner>` уточняет владелец), Telegram/email — плейсхолдеры, кликабельно через `infrastructure::opener`. Файлы: `src/ui/settings.rs`. Логирование: `[ui.settings]` DEBUG открытие ссылок. Приёмка: секция видна, клик открывает браузер.
 
 ## Commit Plan
 - **Commit 1** ✅ (после Task 1-8): "fix(chat): monitor connection tasks, add WS inactivity watchdogs, unblock UI and emote image loading"
