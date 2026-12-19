@@ -45,7 +45,8 @@ jobs:
           sudo apt-get install -y \
             xvfb libgl1 libgl1-mesa-dri libegl1 \
             libxkbcommon0 libxkbcommon-x11-0 libxcb1 \
-            libxrandr2 libxcursor1 fonts-dejavu-core
+            libxrandr2 libxcursor1 fonts-dejavu-core \
+            pkg-config libfontconfig1-dev
 
       # --target: build-скрипты компилируются для HOST без RUSTFLAGS.
       - name: Build (instrumented)
