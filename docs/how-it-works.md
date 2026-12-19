@@ -185,7 +185,38 @@ graceful shutdown (`on_app_quit`): всем связям уходит штатн
 0600 или keyring, в логи только маски. Отправка сообщений и бот povlyBot —
 будущая фаза авторизации (Backlog плана).
 
-## 8. FAQ
+## 8. Оптимизированные сборки: x86-64 v1–v4 и PGO
+
+`[profile.release]` уже даёт thin-LTO, `codegen-units = 1`, `strip`.
+Поверх — уровни микроархитектуры и PGO.
+
+**Уровни x86-64** (`-C target-cpu=…`):
+
+- базовый (v1) — любой 64-битный CPU; так собраны deb/rpm и основные
+  артефакты релиза;
+- `x86-64-v2` (~2009+, SSE4.2), `x86-64-v3` (~2013+, AVX2),
+  `x86-64-v4` (~2017+, AVX-512) — бинарник уровня на CPU без нужных
+  инструкций не запустится (SIGILL): в Rust-стабильном нет
+  автодиспетчеризации, поэтому в релизе уровни идут отдельными
+  артефактами (`linux-amd64-v3.tar.gz` и т.п., см. `docs/releases.md`);
+- локальная сборка под своё железо:
+  `RUSTFLAGS="-C target-cpu=native" cargo build --release`.
+
+**PGO** (четыре шага из rustc dev guide):
+
+1. `RUSTFLAGS="-Cprofile-generate=/tmp/pgo" cargo build --release`;
+2. запустить приложение и поработать (демо-чат прогоняет рендер и
+   токенизацию; нужен корректный выход — в приложении есть
+   `POVLY_AUTOQUIT_SECS`, см. `src/app/mod.rs`);
+3. `"$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-profdata" merge -o merged.profdata /tmp/pgo/*.profraw`
+   (`rustup component add llvm-tools-preview`);
+4. `RUSTFLAGS="-Cprofile-use=merged.profdata" cargo build --release`.
+
+Флаги совместимы между собой и с LTO (PGO+v3 — просто складываются).
+В CI — ручной workflow `.github/workflows/pgo.yml` (Linux, Xvfb;
+артефакт `*-pgo.tar.gz`), детали — `docs/releases.md`.
+
+## 9. FAQ
 
 - **Почему ERROR wgpu в консоли при старте?** Это Vulkan-загрузчик системы (битый слой `lsfg-vk`), приложение при этом работает. Чинится на стороне системы или фильтром `RUST_LOG=wgpu_hal=off`.
 - **Где README?** В корне репозитория (Task 27, 2026-12-19): лендинг — что это, сборка/запуск, `RUST_LOG`, токены. Роль «как это устроено внутри» выполняют `docs/ui.md`, `docs/src-reference.md` + этот файл.

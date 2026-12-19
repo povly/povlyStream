@@ -69,9 +69,13 @@ git push origin v0.1.0
 ```
 
 Дальше автоматически (Actions → Release):
-1. сборка на ubuntu / windows / macos (`cargo build --release`);
-2. упаковка: бинарник + `themes/` (рантайм-каталог тем — держать рядом!);
-3. публикация трёх архивов релизом `povly-stream v0.1.0` в публичный репо.
+1. матрица сборок: Linux и Windows — базовый + уровни x86-64 v2/v3/v4
+   (`-C target-cpu=x86-64-vN`, как пакеты CachyOS), macOS —
+   Apple Silicon (`-C target-cpu=apple-m1`);
+2. упаковка: бинарник + `themes/` (рантайм-каталог тем — держать
+   рядом!), в Linux-архивы также `.desktop` + иконки — их используют
+   пакетные менеджеры (`docs/packaging.md`);
+3. публикация всех артефактов релизом `povly-stream v0.1.0` в публичный репо.
 
 ## Ссылки для сайта
 
@@ -91,6 +95,8 @@ Linux (.rpm):    …/releases/latest/download/povly-stream-linux-amd64.rpm
 Windows:         …/releases/latest/download/povly-stream-windows-amd64.zip
 Windows setup:   …/releases/latest/download/povly-stream-windows-amd64-setup.exe
 macOS:           …/releases/latest/download/povly-stream-macos-arm64.tar.gz
+Linux v3:        …/releases/latest/download/povly-stream-linux-amd64-v3.tar.gz
+Windows v3:      …/releases/latest/download/povly-stream-windows-amd64-v3-setup.exe
 ```
 
 ## Интеграция с сайтом
@@ -184,6 +190,10 @@ cargo build --release
 | `…-linux-amd64.rpm` | то же для Fedora/openSUSE (`sudo dnf install ./…rpm`) |
 | `…-windows-amd64.zip` | portable: распаковать, запустить `povly-stream.exe` |
 | `…-windows-amd64-setup.exe` | Inno Setup: per-user в `%LOCALAPPDATA%\Programs\povly-stream`, ярлыки, деинсталлятор |
+| `…-amd64.tar.gz` / `…-setup.exe` с суффиксом `-v2/-v3/-v4` | те же форматы под `-C target-cpu=x86-64-vN` — только для соответствующих CPU (см. «Варианты x86-64») |
+| `…-linux-amd64-pgo.tar.gz` | PGO-сборка Linux (ручной workflow `pgo.yml`; к релизу прикрепляется вручную) |
+| `install.sh` | авто-установка Linux: определяет уровень CPU и ставит v4/v3/v2/базовый (`docs/packaging.md`) |
+| `checksums.txt` | sha256 всех файлов релиза (проверка целостности, используется install.sh) |
 | `…-macos-arm64.tar.gz` | portable (Apple Silicon) |
 
 Пакеты собирает nfpm (`packaging/linux/nfpm.yaml`), установщик — Inno Setup
@@ -210,6 +220,39 @@ dpkg -I /tmp/opencode/test.deb   # метаданные и файлы пакет
 nfpm — однажды поставить бинарник с GitHub Releases (goreleaser/nfpm) в PATH.
 Установщик Windows локально без Windows не собрать: в CI он собирается на
 windows-latest; руками на машине с Windows — команда из шапки installer.iss.
+
+## Варианты x86-64 (v1–v4) и PGO
+
+Релиз содержит несколько вариантов одного бинарника — по уровням
+микроархитектуры, как пакеты CachyOS:
+
+| Суффикс | Флаг | Минимальный CPU |
+|---------|------|-----------------|
+| (без) | — | любой 64-битный |
+| `-v2` | `-C target-cpu=x86-64-v2` | ~Nehalem 2009+ (SSE4.2) |
+| `-v3` | `-C target-cpu=x86-64-v3` | ~Haswell 2013+ (AVX2) |
+| `-v4` | `-C target-cpu=x86-64-v4` | ~Skylake-X/Zen4 2017+ (AVX-512) |
+
+Бинарник уровня vN на CPU без нужных инструкций не запустится
+(SIGILL/illegal instruction): автодиспетчеризации в Rust-стабильном нет,
+поэтому уровни — отдельные артефакты. deb/rpm всегда базовые:
+системные пакеты должны ставиться на любых машинах.
+
+**Локальная сборка под своё железо** (CachyOS и любые современные):
+
+```bash
+RUSTFLAGS="-C target-cpu=native" cargo build --release
+```
+
+Как на CachyOS определить свой уровень и выбрать вариант установки —
+отдельный раздел в `docs/packaging.md` («CachyOS: как настроить v1–v4»).
+
+**PGO** — ручной workflow `pgo.yml` (Actions → «PGO (linux-amd64)» →
+Run workflow): инструментированная сборка → прогон под Xvfb с демо-чатом
+и авто-выходом (`POVLY_AUTOQUIT_SECS`, см. `src/app/mod.rs`) →
+`llvm-profdata merge` → сборка с `-Cprofile-use`. Артефакт
+`povly-stream-linux-amd64-pgo.tar.gz` прикрепляется к релизу вручную.
+Выигрыш обычно 5–15%.
 
 ## Напоминания
 

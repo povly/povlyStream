@@ -25,7 +25,7 @@
 | Логирование | tracing + tracing-subscriber + мост log→tracing (tracing-log) | 0.1 / 0.3 / 0.2 |
 | Асинхронность | tokio (rt-multi-thread, macros, sync, time, process) | 1.54 |
 | Ошибки | thiserror (домен) + anyhow (инфраструктура) | 2.0 / 1.0 |
-| Сборка | Cargo; релизы — GitHub Actions на 3 ОС | — |
+| Сборка | Cargo; релизы — GitHub Actions (3 ОС × x86-64 v1–v4), PGO — pgo.yml | — |
 
 ## Структура
 
@@ -47,7 +47,7 @@ povly-stream/
 ├── themes/               # темы UI (поставка + каталог пользователя)
 ├── assets/               # ресурсы (rust-embed)
 ├── vendor/               # вендорные gpui + gpui_platform_linux с патчами + patches/ (диффы)
-├── .github/              # workflow релизов: сборка на 3 ОС + публикация
+├── .github/              # релизы: 3 ОС × уровни x86-64 v1–v4 + PGO (pgo.yml)
 ├── Cargo.toml            # манифест: пакет, зависимости, [patch] вендора gpui
 └── opencode.json         # MCP-конфигурация (github, filesystem)
 ```
