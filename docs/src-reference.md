@@ -21,7 +21,7 @@ src/
 │   ├── bootstrap.rs       — GET страницы → ytInitialData/ytcfg → continuation
 │   ├── models.rs          — serde-модели innertube + нормализация ввода
 │   └── transport.rs       — polling get_live_chat, пейсинг timeoutMs
-├── kick/                  — адаптер Kick (REST + Pusher-WS)
+├── kick/                  — адаптер Kick (REST + Centrifugo-WS, гостевой токен)
 │   ├── api.rs             — KickApi: REST через системный curl (WAF)
 │   └── transport.rs       — Pusher-подписка chatrooms.<id>.v2
 ├── vk/                    — адаптер VK Видео Live (экспериментально)
@@ -120,15 +120,17 @@ src/
 
 | Элемент | Что делает | Почему так |
 |---------|-----------|------------|
-| `api.rs::KickApi` | `GET /api/v2/channels/<slug>` → `chatroom.id`; **через системный curl** (`tokio::process`) | WAF Kick блокирует reqwest по TLS-отпечатку (эмпирика 2026-12-18: curl → 200) |
-| `transport.rs::KickChatTransport` | Pusher-WS `chatrooms.<id>.v2`, `ChatMessageEvent`/`Delete`/`Subscription`, нативные эмодзи (`files.kick.com`) | **WS заблокирован Kick** (Centrifugo + отзыв ключа, 2026-12-18) — транспорт готов, стартует при открытии доступа; статус — `docs/research/api-notes.md` |
+| `api.rs::KickApi` | `chatroom_id` + `channel_profile` (`GET /api/v2/channels/<slug>`: аватар, followers, livestream); **через системный curl** (`tokio::process`) | WAF Kick блокирует reqwest на kick.com по TLS-отпечатку (эмпирика 2026-12-18/19) |
+| `realtime.rs::KickRealtimeApi` | `resolve_connection` (WS-URL) + `guest_token` (JWT 45 мин) — `web.kick.com/api/v1/realtime/*`; reqwest-основной, curl-fallback; uuid client_id без зависимостей; JWT не логируется | web.kick.com reqwest пропускает (проба 2026-12-19); full-протокол — `docs/research/api-notes.md` |
+| `transport.rs::KickChatTransport` | Centrifugo-WS: connect/subscribe `chatrooms.<id>.v2`, ping `{}`↔`{}`, refresh JWT, коды закрытия; `ChatMessageEvent`/`MessageDeleted`/`Subscription`/`UserBanned`; emote-токены `[emote:<id>:<name>]` → `fullsize`; Origin+UA на handshake | гостевой протокол без аккаунта (KICK.md §6.1, живая проба 2026-12-19); native-tls для WS (kickterino) |
 
 ## `src/vk/` — VK Видео Live (экспериментально)
 
 | Элемент | Что делает | Почему так |
 |---------|-----------|------------|
-| `transport.rs::VkChatTransport` | `/v1/blog/<ch>` → `publicWebSocketChannel` → `/v1/ws/connect` (анонимно) → WS `pubsub.live.vkvideo.ru` (Origin) → `connect` → `subscribe public-chat:<id>` | официальный DevAPI анонимного чтения не даёт (Task 25); протокол — `docs/research/vk-live-chat-api.md` |
-| `render_blocks` | text → текст, smile → `:name:`, mention → `@ник`, link → content/url; неизвестные блоки — DEBUG | MVP VK: обычные сообщения |
+| `transport.rs::VkChatTransport` | `/v1/blog/<ch>` → `publicWebSocketChannel` (числовой хвост) → `/v1/ws/connect` (анонимно) → WS `pubsub.live.vkvideo.ru` (Origin) → `connect` → `subscribe public-chat:<id>`; фид-сверка 2026-12-19 | официальный DevAPI анонимного чтения не даёт (Task 25); протокол — `docs/research/vk-live-chat-api.md` |
+| `render_blocks` / `decode_content` | text → текст (content бывает JSON-массив-строкой — lenient-декод), smile → `:name:`, mention → `@ник`, link → content/url; неизвестные блоки — DEBUG | живые сообщения 2026-12-19 шлют массив-строку |
+| `map_message_v8` / `VkMessageV8Data` | новый формат `message_v8` (`chatMessageSend.message.textData`) → тот же `ChatEvent::Message` | сервер шлёт оба формата параллельно; фикс-дрифт 2026-12-19 |
 | ping/pong | пустые кадры `{}` в обе стороны | конвенция Centrifugo v2 |
 
 ## `src/emotes/` — смайлы

@@ -8,7 +8,7 @@
 |-----------|--------------|--------------------------|---------------|----------------|
 | Twitch | IRC over WSS | Не нужна (аноним) / OAuth | ✅ официально | `twitch-irc` 6.2 |
 | YouTube | HTTP polling (innertube) | Не нужна (неофиц.) или OAuth (офиц.) | ⚠️ два пути | `reqwest` |
-| Kick | WebSocket (Pusher) | Не нужна | ❌ неофиц. API | `tokio-tungstenite` |
+| Kick | WebSocket (Centrifugo, guest-JWT) | Не нужна (гостевой токен) | ❌ неофиц. realtime | `tokio-tungstenite` (native-tls) + `reqwest` |
 | VK Play Live | WebSocket | Не нужна | ❌ неофиц. API | `tokio-tungstenite` |
 | Смайлы BTTV / 7TV | REST + CDN | Не нужна | полуофиц. | `reqwest` |
 | Досье зрителя (Twitch) | REST Helix + EventSub WS | OAuth user token | ✅ официально | `reqwest` / `twitch_api` |
@@ -82,27 +82,34 @@
 
 ## 4. Kick
 
-> **Статус (2026-12-19): REST реализован — но через системный curl**: WAF Kick блокирует reqwest целиком по TLS-отпечатку (эмпирика: curl → 200, reqwest при любом TLS-стеке → 403). **WS-чат по схеме ниже заблокирован самой Kick** — миграция на Centrifugo (`wss://websockets.kick.com/viewer/v1/connect`), Pusher-ключ отозван на всех кластерах; чужие клиенты читают чат только браузерным контекстом (детали — `docs/research/api-notes.md`). `src/kick/transport.rs` реализован по схеме ниже и стартует при открытии доступа. Официальный API (`dev.kick.com`) анонимного чтения чата не даёт.
+> **Статус (2026-12-19): реализовано** — `src/kick/realtime.rs` + `src/kick/transport.rs`, живая проверка на канале `zuihvh` (см. `docs/research/api-notes.md`). Блокер снят: старый вывод «WS заблокирован WAF» был основан на протухших эндпоинтах (`websockets.kick.com/viewer/v1/connect`, `POST kick.com/v1/realtime/auth/connection`). Официальный Public API (`api.kick.com`, OAuth 2.1) анонимного чтения чата не даёт — только send/delete (`POST /public/v1/chat`) → для чтения отклонён.
 
-Всё неофициально: API прикрыт Cloudflare — нужен реалистичный браузерный `User-Agent`; иногда помечают запросы как бот-трафик. Контракт менять не обещали, но и не гарантируют.
+### 4.1 REST
 
-1. Канал: `GET https://kick.com/api/v2/channels/<slug>` → `chatroom.id`, `livestream` (онлайн?), `user` (аватар и пр.).
-2. Чат — WebSocket Pusher: `wss://ws-us2.pusher.com/app/32cbd69e4b950bf97679?protocol=7&client=js&version=8.4.0-rc2&flash=false` (ключ публичный, зашит в их веб-клиенте).
-3. После `pusher:connection_established` отправить `pusher:subscribe` c `auth: ""`, `channel: "chatrooms.<chatroom-id>.v2"`.
-4. События: `App\\Events\\ChatMessageEvent` (текст, author — username/identity.color/badges), `App\\Events\\DeleteMessageEvent`, `App\\Events\\SubscriptionEvent`. Данные приходят строкой JSON внутри поля `data`.
+- Канал: `GET https://kick.com/api/v2/channels/<slug>` → `chatroom.id`, `user.profile_pic`, `followers_count` (строка!), `livestream`, `follower_badges`/`subscriber_badges`. Через системный **curl** (kick.com режет reqwest по TLS-отпечатку; эмпирика 2026-12-18/19).
+- Realtime-конфиг: `POST https://web.kick.com/api/v1/realtime/connection`, тело `{"client":{"id":"<uuid>","type":"web"},"capabilities":{"accepted_providers":[{"provider":"pusher"},{"provider":"centrifugo"}]}}` → URL `wss://realtime.<region>.platform.kick.com/connection/websocket`. **web.kick.com reqwest пропускает** (проба 2026-12-19: HTTP 200) — reqwest основной, curl — fallback.
+- Токен: `POST https://web.kick.com/api/v1/realtime/auth/connection`, `{"client_id":"<тот же uuid>"}` → guest-JWT (`sub:"guest:<uuid>"`, ttl 2700 с, аккаунт не нужен).
 
-Крейт: `tokio-tungstenite` (rustls). Ребут/реконнект с экспоненциальным backoff. Альтернатива на будущее: у Kick заявлялся официальный публичный API — проверить на kick.com/dev на момент реализации.
+### 4.2 WebSocket (Centrifugo, сервер `6.9.7 PRO`)
+
+- Handshake c `Origin: https://kick.com` (+ браузерный UA); TLS-коннектор — **native-tls/OpenSSL** (kickterino тоже; rustls-сокет жил ~9 с при сломанном пробнике — причина была в тесте, но native-tls совпадает с fingerprint работающих клиентов и оставлен).
+- Кадры: `{"id":1,"connect":{"token":"<JWT>","name":"js"}}` → reply `{version, ttl:2700, ping:25, pong:true}`; подписка `{"id":N,"subscribe":{"channel":"chatrooms.<chatroom_id>.v2"}}`; ping `{}` от сервера каждые 25 с → pong `{}`; refresh `{"id":N,"refresh":{"token":"<новый JWT>"}}` за 60 с до exp.
+- Публикации: `push.pub.data = {"event":"App\Events\...","data":"<JSON-строка>"}` — вложенный `data` декодировать дважды. События: `ChatMessageEvent` (content с inline-токенами `[emote:<id>:<name>]`, картинка `files.kick.com/emotes/<id>/fullsize`; `badges`/`badges_v2`, `selected:false` = скрыт), `MessageDeletedEvent` (бывш. `DeleteMessageEvent`), `SubscriptionEvent`, `UserBannedEvent` и пр. Фиды: `chatrooms.<id>.v2` (основной), `chatroom_<id>` (подарки/награды), `channel.<id>` (live/offline), `channel_<id>` (Kicks).
+- Коды закрытия: 3000–3499/4000–4499 — реконнект (хаб), 3500–3999/4500–4999 — терминальные (новый client_id при пересоздании). Лимит Centrifugo: ≤128 подписок на соединение (all-chat). Непонятные события — WARN.
+
+Канонический протокольный справочник: `docs/KICK.md` в `AnisAbdellatif/kicksdk` (MIT OR Apache-2.0) + `docs/research/api-notes.md`.
 
 ## 5. VK Play Live (VK Видео Live) — реализовано, экспериментально
 
-> **Статус (2026-12-19): реализовано** — `src/vk/transport.rs`. Официальный DevAPI (`dev.live.vkvideo.ru`) анонимное чтение чужого чата не покрывает: hook-события без сообщений чата, обязательная регистрация VK ID. Ниже — актуальная неофициальная схема (старая схема `hello`/`message`/`subscribe` + `chatToken` из страницы устарела); полный справочник — `docs/research/vk-live-chat-api.md`.
+> **Статус (2026-12-19): реализовано + сверено живыми пробами** — `src/vk/transport.rs`. Официальный DevAPI (`dev.live.vkvideo.ru`) анонимное чтение чужого чата не покрывает: hook-события без сообщений чата, обязательная регистрация VK ID. Схема `hello`/`message`/`subscribe` + `chatToken` из страницы устарела давно; полный справочник — `docs/research/vk-live-chat-api.md`, дрейф-заметки — `docs/research/api-notes.md`.
 
-1. `GET https://api.live.vkvideo.ru/v1/blog/<channel>` → `publicWebSocketChannel` (формат `"...:<id>"`, брать хвост после `:`).
-2. `GET https://api.live.vkvideo.ru/v1/ws/connect` → `{token}` — анонимно, без Authorization.
+1. `GET https://api.live.vkvideo.ru/v1/blog/<channel>` → `publicWebSocketChannel` (формат `"...:<id>"`, брать числовой хвост после `:`).
+2. `GET https://api.live.vkvideo.ru/v1/ws/connect` → `{token}` — анонимно (`sub:"UNREG:"`), без Authorization.
 3. WebSocket `wss://pubsub.live.vkvideo.ru/connection/websocket?cf_protocol_version=v2`, заголовок `Origin: https://live.vkvideo.ru`; `connect{token, name:"js"}` → `subscribe{channel:"public-chat:<id>"}` (без токена); ping/pong — пустые кадры `{}`.
-4. Сообщения: `push.pub.data.type == "message"` — блоки `text`/`smile`/`mention`/`link`; чат живёт и без активного стрима.
+4. **Фиды (контрольный эксперимент 2026-12-19):** доставку дают и `public-chat:<числовой id>`, и `channel-chat:<id>` (транспорт на первом — корректен); `public-chat:blogger:<id>` (полное значение `publicWebSocketChannel`) — ack без данных. Статусы линка: `channel-info:<id>` → `stream_online_status`.
+5. Сообщения: `push.pub.data.type == "message"` — блоки `text`/`smile`/`mention`/`link`; **`message_v8`** — новый формат (`chatMessageSend.message.textData`), маппится параллельно; текст блока — JSON-массив-строка `[текст, unstyled, []]` (lenient-декод). Чат живёт и без активного стрима.
 
-Референс-реализация: `vklive-message-client@5.3.2` (github.com/thearturca). Отправка сообщений — только с пользовательским токеном (вне MVP). Контракт неофициальный, сломаться может в любой момент — модуль деградирует тихо (WARN).
+Референс-реализация: `vklive-message-client@5.3.2` (github.com/thearturca; схема фида `public-chat:blogger:` у него протухла). Отправка сообщений — только с пользовательским токеном (вне MVP). Контракт неофициальный, сломаться может в любой момент — модуль деградирует тихо (WARN).
 
 ## 6. Кастомные смайлы
 

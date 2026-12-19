@@ -15,7 +15,8 @@
 | Интеграция | twitch-irc (клиент IRC-чата Twitch) | 6.2.0 |
 | Кеш путей | dirs (`cache_dir` для кеша смайлов) | 6 |
 | HTTP gpui-мост | http_client (алиас `gpui_http_client`) + http + bytes | 0.3 / 1 / 1 |
-| WS-клиент | tokio-tungstenite (rustls) — EventSub Twitch, Pusher Kick | 0.28 |
+| Kick realtime | web.kick.com/api/v1/realtime/* → Centrifugo guest-JWT; токен-парсинг без uuid/base64 крейтов | — |
+| WS-клиент | tokio-tungstenite — rustls (EventSub Twitch) + native-tls/OpenSSL (Kick realtime) | 0.28 |
 | Сборка | Cargo | — |
 
 ## Структура
