@@ -50,6 +50,7 @@ jobs:
         run: cargo build --release
         env:
           RUSTFLAGS: -Cprofile-generate=/tmp/pgo-data
+          POVLY_RELEASES_REPO: ${{ vars.POVLY_RELEASES_REPO || '<owner>/povly-stream-releases' }}
 
       - name: Run instrumented app (profile workload)
         run: |
@@ -70,6 +71,7 @@ jobs:
         run: cargo build --release
         env:
           RUSTFLAGS: -Cprofile-use=/tmp/pgo-data/merged.profdata
+          POVLY_RELEASES_REPO: ${{ vars.POVLY_RELEASES_REPO || '<owner>/povly-stream-releases' }}
 
       - name: Package (tar.gz)
         run: |

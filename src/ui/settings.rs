@@ -140,15 +140,18 @@ impl Render for SettingsView {
 			);
 
 		// Контакты (Task 26): «Сообщить о проблеме». GitHub issues —
-		// репозиторий релизов (плейсхолдер <owner> уточняет владелец,
-		// docs/releases.md); Telegram/email — плейсхолдеры.
-		let contacts: [(&str, &str); 3] = [
+		// репозиторий релизов из единого RELEASES_REPO (updater.rs);
+		// Telegram/email — плейсхолдеры.
+		let issues_url = format!(
+			"https://github.com/{}/povly-stream-releases/issues",
+			updater::RELEASES_REPO
+		);
+		let contacts: [(&str, String); 2] = [
+			("GitHub Issues — сообщить о проблеме", issues_url),
 			(
-				"GitHub Issues — сообщить о проблеме",
-				"https://github.com/<owner>/povly-stream-releases/issues",
+				"Telegram — канал проекта",
+				"https://t.me/povly_stream".to_owned(),
 			),
-			("Telegram — канал проекта", "https://t.me/povly_stream"),
-			("Email — povly@example.com", "mailto:povly@example.com"),
 		];
 		let mut contacts_list = div().flex().flex_col().gap_px();
 		for (index, (label, url)) in contacts.iter().enumerate() {

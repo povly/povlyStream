@@ -85,6 +85,9 @@ jobs:
         run: cargo build --release
         env:
           RUSTFLAGS: ${{ matrix.rustflags || '' }}
+          # Единственное место правды для owner: вшивается в бинарник
+          # (проверка обновлений, контакты).
+          POVLY_RELEASES_REPO: ${{ vars.POVLY_RELEASES_REPO || '<owner>/povly-stream-releases' }}
 
       # themes/ — рантайм-каталог: кладётся РЯДОМ с бинарником,
       # иначе у пользователя будут только встроенные Default-темы.
@@ -215,6 +218,12 @@ jobs:
 
       - name: Install script + checksums
         run: |
+          # Подставляем единственное место правды (variable) в
+          # публикуемый install.sh.
+          repo="${{ vars.POVLY_RELEASES_REPO }}"
+          if [ -n "$repo" ]; then
+            sed -i "s|<owner>/povly-stream-releases|$repo|" packaging/linux/install.sh
+          fi
           cp packaging/linux/install.sh dist/install.sh
           (cd dist && sha256sum * > checksums.txt)
 

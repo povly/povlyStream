@@ -24,9 +24,14 @@ use std::process::Command;
 
 use anyhow::{Context as _, anyhow, bail};
 
-/// «owner/name» публичного релизного репозитория. Плейсхолдер —
-/// заменить реальным owner при настройке релизов (`docs/releases.md`).
-pub const RELEASES_REPO: &str = "<owner>/povly-stream-releases";
+/// «owner/name» публичного релизного репозитория — ЕДИНСТВЕННОЕ место
+/// задания: вшивается при сборке из переменной окружения
+/// `POVLY_RELEASES_REPO` (CI берёт её из GitHub Variables). Без неё —
+/// плейсхолдер, проверки обновлений тихо не проходят.
+pub const RELEASES_REPO: &str = match option_env!("POVLY_RELEASES_REPO") {
+	Some(repo) => repo,
+	None => "<owner>/povly-stream-releases",
+};
 
 /// Глобал: тег последнего найденного релиза — индикатор в шапке
 /// главного окна. `None` — проверки не было / новой версии нет.

@@ -36,7 +36,10 @@ Actions запускаются в **приватном** репозитории 
    - **Secrets** → New repository secret: `POVLY_RELEASES_TOKEN` =
      токен из п. 2 (секрет, не переменная: значение не должно светиться в логах);
    - **Variables** → New repository variable: `POVLY_RELEASES_REPO` =
-     `твой-ник/povly-stream-releases` (это не секрет — «owner/name»).
+     `твой-ник/povly-stream-releases` (это не секрет — «owner/name»);
+     **ЕДИНСТВЕННОЕ место задания owner** — значение вшивается в бинарник
+     при сборке (проверка обновлений, контакты) и подставляется в
+     публикуемый install.sh.
 
 Схема в работе: тег → Actions в приватном репо → три сборки → джоба
 `publish` качает артефакты и создаёт Release в публичном репо
@@ -68,12 +71,13 @@ git push origin :refs/tags/v0.0.0-test
 
 1. Разовая настройка (секция выше): публичный релизный репозиторий,
    secret `POVLY_RELEASES_TOKEN`, variable `POVLY_RELEASES_REPO`.
-2. Заменить плейсхолдеры (один коммит):
-   - `src/infrastructure/updater.rs` → `RELEASES_REPO` — источник
-     проверки «есть ли новая версия» (GitHub API `releases/latest`);
-   - `src/ui/settings.rs` → контакты «Сообщить о проблеме»;
-   - `packaging/linux/install.sh` → `REPO` по умолчанию
-     (переопределяется переменной окружения `POVLY_RELEASES_REPO`).
+2. Единственное место правды — GitHub variable
+   `POVLY_RELEASES_REPO` («owner/name», заведена в п.1): сборка
+   вшивает её в бинарник (кнопка обновлений, проверка при старте,
+   контакты), публикация подставляет её в публикуемый install.sh.
+   Локальная сборка для себя:
+   `POVLY_RELEASES_REPO=owner/name cargo build --release` — или
+   ничего: останется плейсхолдер.
 3. Выпустить тег (`git tag v0.1.0 && git push origin v0.1.0`) — релиз
    соберётся автоматически; `install.sh` и `checksums.txt` появятся
    в ассетах релиза.
@@ -85,8 +89,9 @@ git push origin :refs/tags/v0.0.0-test
    индикатор «⬆ v0.1.1» в шапке; в настройках кнопка «Обновить до
    v0.1.1» — portable самообновится, пакеты уйдут в свой менеджер.
 
-До замены `<owner>` проверки обновлений тихо не проходят (GitHub API
-вернёт 404, причина — в debug-логе) — приложение работает как обычно.
+Если variable не задана, в бинарник вшивается плейсхолдер и проверки
+обновлений тихо не проходят (GitHub API вернёт 404, причина — в
+debug-логе) — приложение работает как обычно.
 
 ## Выпуск версии
 
