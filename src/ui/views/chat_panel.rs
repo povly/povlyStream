@@ -13,7 +13,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::*;
 
 use crate::app::{EmoteGlobal, TokioGlobal};
-use crate::emotes::images::{ext_from_url, ImageCache};
+use crate::emotes::images::{ImageCache, ext_from_url};
 use crate::emotes::models::Emote;
 use crate::emotes::tokenize::MessageSegment;
 use crate::state::AppState;
@@ -110,7 +110,11 @@ fn message_row(
 	} else {
 		message.author.clone()
 	};
-	let author_color_line = if message.system { colors.border } else { author_color };
+	let author_color_line = if message.system {
+		colors.border
+	} else {
+		author_color
+	};
 	let author_line: AnyElement = if message.system {
 		div()
 			.text_color(author_color_line)
@@ -169,16 +173,18 @@ fn message_row(
 				body = body.child(div().child(text.clone()));
 			}
 			MessageSegment::Emote(emote) => {
-				body = body.child(emote_element(emote, index, message.id, colors.border, cx, images));
+				body = body.child(emote_element(
+					emote,
+					index,
+					message.id,
+					colors.border,
+					cx,
+					images,
+				));
 			}
 		}
 	}
-	div()
-		.flex()
-		.flex_col()
-		.gap_px()
-		.child(head)
-		.child(body)
+	div().flex().flex_col().gap_px().child(head).child(body)
 }
 
 /// Элемент смайла (Task 15.8): картинка из дискового кеша по пути
@@ -270,12 +276,12 @@ fn start_image_download(cx: &mut App, images: &Arc<ImageCache>, url: &str, path:
 				true
 			}
 			Ok(Err(err)) => {
-				images.mark_done(&url);
+				images.mark_failed(&url);
 				tracing::warn!(url, %err, "[emotes.images] загрузка не удалась");
 				false
 			}
 			Err(err) => {
-				images.mark_done(&url);
+				images.mark_failed(&url);
 				tracing::warn!(url, %err, "[emotes.images] задача загрузки упала");
 				false
 			}

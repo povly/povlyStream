@@ -86,18 +86,26 @@ impl HttpClient for ReqwestHttpClient {
 				));
 			}
 			let headers = response.headers().clone();
+			// Task 7: chunked-ответы без Content-Length не буферизуем
+			// целиком — читаем чанками и обрываем при превышении лимита.
 			let bytes = tokio
-				.spawn(async move { response.bytes().await })
+				.spawn(async move {
+					let mut buffer = Vec::with_capacity(64 * 1024);
+					let mut response = response;
+					while let Some(chunk) = response.chunk().await.context("чтение чанка")?
+					{
+						if buffer.len() + chunk.len() > MAX_RESPONSE_BYTES {
+							anyhow::bail!(
+								"тело ответа превысило лимит {MAX_RESPONSE_BYTES} (обрыв по ходу загрузки)"
+							);
+						}
+						buffer.extend_from_slice(&chunk);
+					}
+					Ok::<Bytes, anyhow::Error>(buffer.into())
+				})
 				.await
 				.context("задача чтения тела прервана")?
 				.context("чтение тела ответа")?;
-			if bytes.len() > MAX_RESPONSE_BYTES {
-				// Content-Length мог отсутствовать (chunked) — проверяем факт.
-				return Err(anyhow::anyhow!(
-					"тело ответа {} байт превышает лимит {MAX_RESPONSE_BYTES}",
-					bytes.len()
-				));
-			}
 
 			let mut builder = http::Response::builder().status(status);
 			for (name, value) in &headers {

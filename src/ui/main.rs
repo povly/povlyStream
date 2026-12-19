@@ -7,28 +7,29 @@
 use gpui_kit::component::Icon;
 use gpui_kit::component::message_scroller::MessageScrollerState;
 use gpui_kit::component::{
+	IconName, TitleBar, WindowExt,
 	button::{Button, ButtonVariants},
 	input::{Input, InputState},
 	label::Label,
 	notification::NotificationType,
-	WindowExt,
-	IconName,
-	TitleBar,
 };
+use std::collections::HashSet;
+use std::sync::Arc;
+
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 
 use tokio::sync::mpsc::Receiver;
 
 use crate::app::{EmoteGlobal, HubGlobal, TokioGlobal};
-use crate::chat::hub::{ConnectionKey, TransportFactory};
+use crate::chat::hub::{ConnectionKey, HubError, TransportFactory};
 use crate::chat::models::ChatEvent;
 use crate::emotes::tokenize::EmoteDictionary;
 use crate::state::{AppState, StateGlobal};
 use crate::twitch::transport::TwitchIrcTransport;
 use crate::ui::platforms::{LinkState, Platform};
 use crate::ui::view_models::Tab;
-use crate::ui::views::chat_panel::{messages_list, PanelColors};
+use crate::ui::views::chat_panel::{PanelColors, messages_list};
 
 /// Корневой view приложения.
 pub struct BaseRender {
@@ -62,8 +63,10 @@ impl BaseRender {
 	) -> Self {
 		cx.spawn(async move |_this, cx| {
 			let mut event_rx = event_rx;
-			let tokio_handle = cx
-				.update(|app| app.global::<TokioGlobal>().0.handle().clone());
+			let tokio_handle = cx.update(|app| app.global::<TokioGlobal>().0.handle().clone());
+			// Task 5: дедупликация параллельных загрузок одного канала —
+			// pump спавнит загрузки, не дожидаясь их завершения.
+			let emote_loads_in_flight: Arc<std::sync::Mutex<HashSet<String>>> = Arc::default();
 			while let Some(event) = event_rx.recv().await {
 				cx.update(|app| {
 					let state = app.global::<StateGlobal>().state.clone();
@@ -77,34 +80,66 @@ impl BaseRender {
 				// user id нового канала — фоново грузим канальные наборы
 				// BTTV/7TV/FFZ и вливаем в словарь (канальные коды
 				// перезаписывают глобальные), история пересобирается.
+				// Task 5: загрузка спавнится без .await в pump-цикле —
+				// дренаж событий не останавливается (худший случай без
+				// фикса — 3 провайдера × 15 c timeout на канал).
 				let pending_ids = cx.update(|app| {
 					let state = app.global::<StateGlobal>().state.clone();
 					state.update(app, |s, _| s.take_pending_channel_ids())
 				});
+				let pending_ids: Vec<String> = {
+					let mut guard = emote_loads_in_flight.lock().unwrap();
+					pending_ids
+						.into_iter()
+						.filter(|id| guard.insert(id.clone()))
+						.collect()
+				};
 				let pending_count = pending_ids.len();
 				if !pending_ids.is_empty() {
 					let (cache, providers) = cx.update(|app| {
 						let emotes = app.global::<EmoteGlobal>();
 						(emotes.cache.clone(), emotes.providers.clone())
 					});
-					let sets = tokio_handle
-						.spawn(async move {
-							let mut all = Vec::new();
-							for user_id in &pending_ids {
-								all.extend(
-									crate::emotes::load_channel_sets(
-										cache.clone(),
-										providers.clone(),
-										user_id,
-									)
-									.await,
-								);
+					let inflight = emote_loads_in_flight.clone();
+					// Клоны для задачи: хендл нужен pump-циклу на следующих
+					// итерациях, ids — для снятия in-flight после завершения.
+					let load_handle = tokio_handle.clone();
+					let load_ids = pending_ids.clone();
+					cx.spawn(async move |cx| {
+						let sets = load_handle
+							.spawn(async move {
+								let mut all = Vec::new();
+								for user_id in &load_ids {
+									all.extend(
+										crate::emotes::load_channel_sets(
+											cache.clone(),
+											providers.clone(),
+											user_id,
+										)
+										.await,
+									);
+								}
+								all
+							})
+							.await;
+						// Task 5: паника/отмена задачи — WARN, не пустой дефолт
+						// (unwrap_or_default глотал причину).
+						let sets = match sets {
+							Ok(sets) => sets,
+							Err(err) => {
+								tracing::warn!("[ui.emotes] задача загрузки наборов упала: {err}");
+								Vec::new()
 							}
-							all
-						})
-						.await
-						.unwrap_or_default();
-					if !sets.is_empty() {
+						};
+						{
+							let mut guard = inflight.lock().unwrap();
+							for id in &pending_ids {
+								guard.remove(id);
+							}
+						}
+						if sets.is_empty() {
+							return;
+						}
 						cx.update(|app| {
 							let state = app.global::<StateGlobal>().state.clone();
 							state.update(app, |s, s_cx| {
@@ -119,7 +154,8 @@ impl BaseRender {
 							sets = sets.len(),
 							"[app.pump] канальные наборы загружены"
 						);
-					}
+					})
+					.detach();
 				}
 				// Уведомления о смене жизненного цикла — справа сверху.
 				let note = match &event {
@@ -157,11 +193,9 @@ impl BaseRender {
 				.spawn(async move {
 					let mut attempt = 0usize;
 					loop {
-						let dict = crate::emotes::bootstrap_dictionary(
-							cache.clone(),
-							providers.clone(),
-						)
-						.await;
+						let dict =
+							crate::emotes::bootstrap_dictionary(cache.clone(), providers.clone())
+								.await;
 						if !dict.is_empty() || attempt >= 2 {
 							break dict;
 						}
@@ -190,8 +224,8 @@ impl BaseRender {
 		})
 		.detach();
 
-		let chat_scroller = cx
-			.new(|cx| MessageScrollerState::new(0, cx).with_alignment(ListAlignment::Bottom));
+		let chat_scroller =
+			cx.new(|cx| MessageScrollerState::new(0, cx).with_alignment(ListAlignment::Bottom));
 
 		Self {
 			state: cx.global::<StateGlobal>().state.clone(),
@@ -222,15 +256,14 @@ impl Render for BaseRender {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		// 1. Ленивые инпуты: InputState требует window, который есть только здесь.
 		if self.message_input.is_none() {
-			self.message_input = Some(cx.new(|cx| {
-				InputState::new(window, cx).placeholder("Сообщение…")
-			}));
+			self.message_input =
+				Some(cx.new(|cx| InputState::new(window, cx).placeholder("Сообщение…")));
 		}
 		for (idx, platform) in Platform::ALL.iter().enumerate() {
 			if self.channel_inputs[idx].is_none() {
-				self.channel_inputs[idx] = Some(cx.new(|cx| {
-					InputState::new(window, cx).placeholder(platform.placeholder())
-				}));
+				self.channel_inputs[idx] = Some(
+					cx.new(|cx| InputState::new(window, cx).placeholder(platform.placeholder())),
+				);
 			}
 		}
 
@@ -252,11 +285,17 @@ impl Render for BaseRender {
 			.gap_2()
 			.p_2()
 			.child(Label::new("Мультичат"))
-			.child(div().text_color(panel.foreground).child(self.online_counter(cx)));
+			.child(
+				div()
+					.text_color(panel.foreground)
+					.child(self.online_counter(cx)),
+			);
 
 		for (idx, platform) in Platform::ALL.iter().enumerate() {
 			let link = self.state.read(cx).links[idx];
-			let input = self.channel_inputs[idx].clone().expect("инпуты созданы выше");
+			let input = self.channel_inputs[idx]
+				.clone()
+				.expect("инпуты созданы выше");
 
 			let status_row = div()
 				.flex()
@@ -306,7 +345,10 @@ impl Render for BaseRender {
 		let (visible_count, pruned_total) = {
 			let s = self.state.read(cx);
 			(
-				s.messages.iter().filter(|m| self.tab.matches(m.platform)).count(),
+				s.messages
+					.iter()
+					.filter(|m| self.tab.matches(m.platform))
+					.count(),
 				s.pruned_total(),
 			)
 		};
@@ -348,27 +390,26 @@ impl Render for BaseRender {
 					if text.is_empty() {
 						return;
 					}
-					let handle = cx.global::<TokioGlobal>().0.handle().clone();
 					let keys: Vec<ConnectionKey> =
 						cx.global::<HubGlobal>().hub.lock().unwrap().connections();
 					let targets = keys.len();
 
 					// Честное эхо (Task 15.6): сначала отправляем, потом
 					// показываем сообщение со статусом доставки.
+					// Task 4: send_now — синхронный push в командный канал
+					// задачи связи (сети нет): UI-поток не блокируется.
 					let mut delivered = 0usize;
 					{
 						let hub = cx.global::<HubGlobal>().hub.lock().unwrap();
-						handle.block_on(async {
-							for key in keys {
-								match hub.send(&key, text.clone()).await {
-									Ok(()) => delivered += 1,
-									Err(err) => tracing::warn!(
-										"[app] отправка в {} не удалась: {err}",
-										key.label()
-									),
-								}
+						for key in keys {
+							match hub.send(&key, text.clone()) {
+								Ok(()) => delivered += 1,
+								Err(err) => tracing::warn!(
+									"[app] отправка в {} не удалась: {err}",
+									key.label()
+								),
 							}
-						});
+						}
 					}
 					let author = if targets == 0 {
 						"вы (нет подключения)"
@@ -384,7 +425,16 @@ impl Render for BaseRender {
 							Tab::All => Platform::Twitch,
 						};
 						root.state.update(rcx, |s, s_cx| {
-							s.push_view(echo_platform, author.to_owned(), String::new(), None, None, text.clone(), false, Vec::new());
+							s.push_view(
+								echo_platform,
+								author.to_owned(),
+								String::new(),
+								None,
+								None,
+								text.clone(),
+								false,
+								Vec::new(),
+							);
 							s_cx.notify();
 						});
 					});
@@ -446,7 +496,11 @@ impl Render for BaseRender {
 			.flex_row()
 			.flex_1()
 			.min_h_0()
-			.child(if self.chat_only { div() } else { sidebar.w(px(300.)) })
+			.child(if self.chat_only {
+				div()
+			} else {
+				sidebar.w(px(300.))
+			})
 			.child(chat_area);
 
 		div()
@@ -480,17 +534,69 @@ fn connect_button(
 						s_cx.notify();
 					});
 				});
-				let handle = cx.global::<TokioGlobal>().0.handle().clone();
-				let mut hub = cx.global::<HubGlobal>().hub.lock().unwrap();
-				let result = handle.block_on(async { hub.disconnect(&key).await });
-				drop(hub);
-				match result {
-					Ok(()) => {
+				// Task 4: без block_on — команда уходит в задачу связи
+				// синхронно (короткий lock), ответ ждём в gpui-задаче с
+				// таймаутом 5 c: UI-поток не блокируется даже при забитом
+				// канале событий.
+				let reply = cx
+					.global::<HubGlobal>()
+					.hub
+					.lock()
+					.unwrap()
+					.disconnect_request(&key);
+				match reply {
+					Ok(reply) => {
 						window.push_notification(
-							(NotificationType::Info, format!("Отключаемся от {}…", platform.label())),
+							(
+								NotificationType::Info,
+								format!("Отключаемся от {}…", platform.label()),
+							),
 							cx,
 						);
 						// Событие Disconnected от задачи связи переведёт в Offline.
+						let view = view.clone();
+						let window_handle = window.window_handle();
+						cx.spawn(async move |cx| {
+							let result = match tokio::time::timeout(
+								std::time::Duration::from_secs(5),
+								reply,
+							)
+							.await
+							{
+								Ok(Ok(res)) => res,
+								Ok(Err(_)) => {
+									Err(crate::chat::transport::TransportError::Connection(
+										"задача связи не ответила".to_owned(),
+									))
+								}
+								Err(_elapsed) => {
+									Err(crate::chat::transport::TransportError::Connection(
+										"таймаут отключения (5 с)".to_owned(),
+									))
+								}
+							};
+							if let Err(err) = result {
+								tracing::warn!("[app] отключение не удалось: {err}");
+								cx.update(|app| {
+									view.update(app, |root, rcx| {
+										root.state.update(rcx, |s, s_cx| {
+											s.links[idx] = LinkState::Offline;
+											s_cx.notify();
+										});
+									});
+								});
+								let _ = cx.update_window(window_handle, |_, window, cx| {
+									window.push_notification(
+										(
+											NotificationType::Error,
+											format!("Не удалось отключиться: {err}"),
+										),
+										cx,
+									);
+								});
+							}
+						})
+						.detach();
 					}
 					Err(err) => {
 						tracing::warn!("[app] отключение не удалось: {err}");
@@ -501,7 +607,10 @@ fn connect_button(
 							});
 						});
 						window.push_notification(
-							(NotificationType::Error, format!("Не удалось отключиться: {err}")),
+							(
+								NotificationType::Error,
+								format!("Не удалось отключиться: {err}"),
+							),
 							cx,
 						);
 					}
@@ -517,10 +626,13 @@ fn connect_button(
 			.on_click(move |_, window, cx| {
 				let key = ConnectionKey::new(platform, input.read(cx).value().trim());
 				tracing::info!("[app] отмена подключения {}", key.label());
-				let handle = cx.global::<TokioGlobal>().0.handle().clone();
-				let mut hub = cx.global::<HubGlobal>().hub.lock().unwrap();
-				let result = handle.block_on(async { hub.disconnect(&key).await });
-				drop(hub);
+				// Task 4: без block_on — команда синхронно, ответ в gpui-задаче.
+				let reply = cx
+					.global::<HubGlobal>()
+					.hub
+					.lock()
+					.unwrap()
+					.disconnect_request(&key);
 				// Точка в Offline независимо от ответа: задача связи
 				// закроется по команде; парный Disconnected придёт из хаба.
 				view.update(cx, |root, rcx| {
@@ -529,12 +641,42 @@ fn connect_button(
 						s_cx.notify();
 					});
 				});
-				if let Err(err) = result {
-					tracing::warn!("[app] отмена подключения: {err}");
-					window.push_notification(
-						(NotificationType::Warning, format!("Остановка: {err}")),
-						cx,
-					);
+				match reply {
+					Ok(reply) => {
+						cx.spawn(async move |_cx| {
+							// Offline уже поставлен; ответ ждём с таймаутом 5 c,
+							// чтобы gpui-задача не висела вечно.
+							let result = match tokio::time::timeout(
+								std::time::Duration::from_secs(5),
+								reply,
+							)
+							.await
+							{
+								Ok(Ok(res)) => res,
+								Ok(Err(_)) => {
+									Err(crate::chat::transport::TransportError::Connection(
+										"задача связи не ответила".to_owned(),
+									))
+								}
+								Err(_elapsed) => {
+									Err(crate::chat::transport::TransportError::Connection(
+										"таймаут отключения (5 с)".to_owned(),
+									))
+								}
+							};
+							if let Err(err) = result {
+								tracing::warn!("[app] отмена подключения: {err}");
+							}
+						})
+						.detach();
+					}
+					Err(err) => {
+						tracing::warn!("[app] отмена подключения: {err}");
+						window.push_notification(
+							(NotificationType::Warning, format!("Остановка: {err}")),
+							cx,
+						);
+					}
 				}
 			}),
 		LinkState::Disconnecting => Button::new(format!("connect-{idx}")).label("Отключение…"),
@@ -562,28 +704,48 @@ fn connect_button(
 				});
 				tracing::info!("[app] запуск подключения {}#{}", platform.label(), channel);
 				window.push_notification(
-					(NotificationType::Info, format!("Подключаемся к {}#{channel}…", platform.label())),
+					(
+						NotificationType::Info,
+						format!("Подключаемся к {}#{channel}…", platform.label()),
+					),
 					cx,
 				);
 
+				// Task 4: connect спавнится в tokio-рантайме (tokio::spawn
+				// требует его контекст); lock берётся в задаче на мгновение,
+				// сети нет. Ответ — в gpui-задаче: UI-поток не блокируется.
 				let handle = cx.global::<TokioGlobal>().0.handle().clone();
-				let mut hub = cx.global::<HubGlobal>().hub.lock().unwrap();
-				let result = handle.block_on(async { hub.connect(key, factory).await });
-				drop(hub);
-				if let Err(err) = result {
-					tracing::error!("[app] подключение не удалось: {err}");
-					// Возврат в Offline — иначе точка навсегда «подключение…».
-					view.update(cx, |root, rcx| {
-						root.state.update(rcx, |s, s_cx| {
-							s.links[idx] = LinkState::Offline;
-							s_cx.notify();
+				let hub = cx.global::<HubGlobal>().hub.clone();
+				let task = handle.spawn(async move { hub.lock().unwrap().connect(key, factory) });
+				let view = view.clone();
+				let window_handle = window.window_handle();
+				cx.spawn(async move |cx| {
+					let result = task
+						.await
+						.unwrap_or_else(|err| Err(HubError::Closed(format!("runtime: {err}"))));
+					if let Err(err) = result {
+						tracing::error!("[app] подключение не удалось: {err}");
+						// Возврат в Offline — иначе точка навсегда «подключение…».
+						cx.update(|app| {
+							view.update(app, |root, rcx| {
+								root.state.update(rcx, |s, s_cx| {
+									s.links[idx] = LinkState::Offline;
+									s_cx.notify();
+								});
+							});
 						});
-					});
-					window.push_notification(
-						(NotificationType::Error, format!("Не удалось подключиться: {err}")),
-						cx,
-					);
-				}
+						let _ = cx.update_window(window_handle, |_, window, cx| {
+							window.push_notification(
+								(
+									NotificationType::Error,
+									format!("Не удалось подключиться: {err}"),
+								),
+								cx,
+							);
+						});
+					}
+				})
+				.detach();
 			}),
 	}
 }
@@ -605,15 +767,15 @@ fn tab_button(view: Entity<BaseRender>, tab: Tab, active: Tab) -> Div {
 		button
 	};
 	let button = button.on_click(move |_, _window, cx| {
-			view.update(cx, |root, rcx| {
-				root.tab = tab;
-				// При смене вкладки показываем свежие сообщения хвоста.
-				root.chat_scroller.update(rcx, |s, scx| {
-					s.scroll_to_end(scx);
-				});
-				rcx.notify();
+		view.update(cx, |root, rcx| {
+			root.tab = tab;
+			// При смене вкладки показываем свежие сообщения хвоста.
+			root.chat_scroller.update(rcx, |s, scx| {
+				s.scroll_to_end(scx);
 			});
+			rcx.notify();
 		});
+	});
 
 	div().flex().flex_col().child(button)
 }

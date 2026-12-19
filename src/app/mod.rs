@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use gpui_kit::{component::init, component::ThemeRegistry, component::TitleBar, *};
+use gpui_kit::{component::ThemeRegistry, component::TitleBar, component::init, *};
 
 use crate::chat::hub::{Backoff, ChatHub};
 use crate::emotes::bttv::BttvProvider;
@@ -20,7 +20,7 @@ use crate::emotes::provider::EmoteProvider;
 use crate::emotes::seventv::SevenTvProvider;
 use crate::infrastructure::http_client::ReqwestHttpClient;
 use crate::state::{AppState, StateGlobal};
-use crate::twitch::eventsub::{discover as eventsub_discover, EventSubClient, SuspiciousStatus};
+use crate::twitch::eventsub::{EventSubClient, SuspiciousStatus, discover as eventsub_discover};
 use crate::twitch::helix::{HelixCredentials, HelixError};
 use crate::ui::main::BaseRender;
 
@@ -31,10 +31,11 @@ pub struct TokioGlobal(pub tokio::runtime::Runtime);
 impl Global for TokioGlobal {}
 
 /// Глобальный хаб чата. Методы хаба асинхронные, но это спавн-операции
-/// (быстрые, без сетевого IO на вызывающем потоке) — UI вызывает их
-/// через `handle.block_on`.
+/// (Task 4: UI больше не блокирует поток через block_on) — операции без
+/// сети идут синхронно под коротким lock, ожидание ответа disconnect —
+/// в gpui-задаче; Arc позволяет вызывать connect из задачи tokio-рантайма.
 pub struct HubGlobal {
-	pub hub: Mutex<ChatHub>,
+	pub hub: Arc<Mutex<ChatHub>>,
 }
 
 impl Global for HubGlobal {}
@@ -184,13 +185,15 @@ pub fn run() {
 			let (event_tx, event_rx) = tokio::sync::mpsc::channel(256);
 			let hub = ChatHub::new(event_tx, Backoff::production());
 			cx.set_global(HubGlobal {
-				hub: Mutex::new(hub),
+				hub: Arc::new(Mutex::new(hub)),
 			});
 			tracing::debug!("[app.init] хаб чата создан");
 
 			// 3. Состояние приложения (демо-сообщения до первого подключения).
 			let state_entity = cx.new(|_| AppState::new().with_demo());
-			cx.set_global(StateGlobal { state: state_entity });
+			cx.set_global(StateGlobal {
+				state: state_entity,
+			});
 
 			// 3.1. Смайлы: кеш + дисковый кеш картинок + провайдеры
 			// (Composition Root). Сама загрузка глобальных наборов —
@@ -247,8 +250,7 @@ fn spawn_helix_controller(cx: &mut App) {
 		// значение замыкания напрямую (см. pump в ui/main.rs).
 		let tokio_handle = cx.update(|app| app.global::<TokioGlobal>().0.handle().clone());
 
-		let (events_tx, mut events_rx) =
-			tokio::sync::mpsc::channel::<SuspiciousStatus>(64);
+		let (events_tx, mut events_rx) = tokio::sync::mpsc::channel::<SuspiciousStatus>(64);
 		let mut runner: Option<tokio::task::JoinHandle<()>> = None;
 		let mut subscribed_ids: Vec<String> = Vec::new();
 		let mut eventsub_client: Option<Arc<EventSubClient>> = None;
@@ -312,9 +314,7 @@ fn spawn_helix_controller(cx: &mut App) {
 			subscribed_ids = channel_ids.clone();
 
 			if channel_ids.is_empty() {
-				tracing::debug!(
-					"[app.helix] известных Twitch-каналов нет — подписки отложены"
-				);
+				tracing::debug!("[app.helix] известных Twitch-каналов нет — подписки отложены");
 				continue;
 			}
 
@@ -325,9 +325,9 @@ fn spawn_helix_controller(cx: &mut App) {
 				let http_for_discover = http.clone();
 				let creds_for_discover = (*credentials).clone();
 				match tokio_handle
-					.spawn(async move {
-						eventsub_discover(http_for_discover, creds_for_discover).await
-					})
+					.spawn(
+						async move { eventsub_discover(http_for_discover, creds_for_discover).await },
+					)
 					.await
 				{
 					Ok(Ok(client)) => Some(Arc::new(client)),

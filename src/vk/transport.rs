@@ -49,6 +49,39 @@ type WsStream = futures::stream::SplitStream<
 	tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
 >;
 
+/// Watchdog неактивности (Task 3): Centrifugo пингует пустыми кадрами
+/// регулярно; тишина 90 c подряд — соединение считается мёртвым
+/// (NAT timeout, тихий обрыв): обрываем связь, хаб переподключит
+/// с backoff.
+const INACTIVITY_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// Исход чтения кадра с watchdog (Task 3).
+enum FrameOrTimeout {
+	Frame(Result<WsMessage, tokio_tungstenite::tungstenite::Error>),
+	/// Поток закрыт сервером.
+	Closed,
+	/// Тишина дольше порога — соединение мёртвое.
+	Timeout,
+}
+
+/// Чтение следующего кадра WS с watchdog неактивности (Task 3):
+/// тишина дольше timeout — не блокируемся навсегда.
+async fn next_frame_with_watchdog<S>(stream: &mut S, timeout: Duration) -> FrameOrTimeout
+where
+	S: futures::Stream<Item = Result<WsMessage, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+	match tokio::time::timeout(timeout, stream.next()).await {
+		Ok(Some(frame)) => FrameOrTimeout::Frame(frame),
+		Ok(None) => FrameOrTimeout::Closed,
+		Err(_elapsed) => {
+			tracing::warn!(
+				"[vk.transport] нет кадров {timeout:?} — watchdog неактивности, обрываем связь"
+			);
+			FrameOrTimeout::Timeout
+		}
+	}
+}
+
 /// Подключённое состояние.
 struct Connected {
 	/// Slug канала (= channel_id сообщений, как ввёл пользователь).
@@ -572,22 +605,26 @@ impl ChatTransport for VkChatTransport {
 		loop {
 			let state = self.connected.as_mut()?;
 
-			let frame = match state.stream.next().await {
-				Some(frame) => frame,
-				None => {
-					tracing::warn!("[vk.transport] поток WS закрыт");
-					self.connected = None;
-					return None;
-				}
-			};
-			let message = match frame {
-				Ok(message) => message,
-				Err(err) => {
-					tracing::error!("[vk.transport] обрыв WS: {err}");
-					self.connected = None;
-					return None;
-				}
-			};
+			// Task 3: watchdog неактивности — тишина дольше порога считается
+			// мёртвым соединением; обрыв вернёт None → хаб переподключит с backoff.
+			let message =
+				match next_frame_with_watchdog(&mut state.stream, INACTIVITY_TIMEOUT).await {
+					FrameOrTimeout::Frame(Ok(message)) => message,
+					FrameOrTimeout::Frame(Err(err)) => {
+						tracing::error!("[vk.transport] обрыв WS: {err}");
+						self.connected = None;
+						return None;
+					}
+					FrameOrTimeout::Closed => {
+						tracing::warn!("[vk.transport] поток WS закрыт");
+						self.connected = None;
+						return None;
+					}
+					FrameOrTimeout::Timeout => {
+						self.connected = None;
+						return None;
+					}
+				};
 			let WsMessage::Text(text) = message else {
 				continue;
 			};
@@ -749,5 +786,33 @@ mod tests {
 		};
 		// ChatMessage::new тримит текст — хвостовой пробел блока отбрасывается.
 		assert_eq!(message.text(), "текст с");
+	}
+
+	#[tokio::test]
+	async fn watchdog_fires_on_silent_connection() {
+		// Task 3: молчащее соединение (NAT timeout, тихий обрыв) не
+		// блокирует чтение навсегда — таймаут даёт Timeout.
+		let mut stream =
+			futures::stream::pending::<Result<WsMessage, tokio_tungstenite::tungstenite::Error>>();
+		let started = std::time::Instant::now();
+		assert!(matches!(
+			next_frame_with_watchdog(&mut stream, Duration::from_millis(50)).await,
+			FrameOrTimeout::Timeout
+		));
+		assert!(started.elapsed() >= Duration::from_millis(45));
+	}
+
+	#[tokio::test]
+	async fn watchdog_passes_frames_and_closed() {
+		// Живой поток: кадры проходят, закрытие — Closed, не Timeout.
+		let mut stream = futures::stream::iter(vec![Ok(WsMessage::text("{}"))]);
+		assert!(matches!(
+			next_frame_with_watchdog(&mut stream, Duration::from_secs(1)).await,
+			FrameOrTimeout::Frame(_)
+		));
+		assert!(matches!(
+			next_frame_with_watchdog(&mut stream, Duration::from_secs(1)).await,
+			FrameOrTimeout::Closed
+		));
 	}
 }

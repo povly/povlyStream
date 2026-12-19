@@ -60,6 +60,37 @@ const TYPE_MESSAGE: &str = "channel.suspicious_user.message";
 const TYPE_UPDATE: &str = "channel.suspicious_user.update";
 /// Версия обеих подписок.
 const SUBSCRIPTION_VERSION: &str = "1";
+/// Watchdog неактивности (Task 2): сервер обещает keepalive каждые 30 c
+/// (параметр в EVENTSUB_URL); тишина 3 интервала подряд — соединение
+/// считается мёртвым (NAT timeout, тихий обрыв): сессия падает и
+/// переподключается через backoff.
+const INACTIVITY_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// Чтение следующего кадра WS с watchdog неактивности (Task 2):
+/// тишина дольше timeout — соединение считается мёртвым. Ok(None) —
+/// поток закрыт сервером; Err — WS-ошибка или срабатывание watchdog.
+async fn next_frame_with_watchdog<S>(
+	stream: &mut S,
+	timeout: Duration,
+) -> Result<Option<WsMessage>, EventSubError>
+where
+	S: futures::Stream<Item = Result<WsMessage, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+	match tokio::time::timeout(timeout, stream.next()).await {
+		Ok(Some(frame)) => frame
+			.map(Some)
+			.map_err(|err| EventSubError::Ws(format!("{err}"))),
+		Ok(None) => Ok(None),
+		Err(_elapsed) => {
+			tracing::warn!(
+				"[twitch.eventsub] нет кадров {timeout:?} — watchdog неактивности, переподключение"
+			);
+			Err(EventSubError::Ws(format!(
+				"нет кадров {timeout:?} — watchdog неактивности (сервер обещает keepalive 30 c)"
+			)))
+		}
+	}
+}
 
 /// Ошибки EventSub-модуля.
 #[derive(Debug, thiserror::Error)]
@@ -232,7 +263,10 @@ pub(crate) enum IncomingFrame {
 	/// `session_welcome` — идентификатор сессии для подписок.
 	Welcome(String),
 	/// `notification` — тип подписки + событие.
-	Notification { kind: String, event: serde_json::Value },
+	Notification {
+		kind: String,
+		event: serde_json::Value,
+	},
 	/// `reconnect` — сервер требует переподключение (новая сессия).
 	Reconnect,
 	/// `revocation` — подписка отозвана (scope/модератор lost).
@@ -240,7 +274,9 @@ pub(crate) enum IncomingFrame {
 	/// `keepalive` — пульс.
 	Keepalive,
 	/// `ping` — обязан ответить `pong` с тем же timestamp.
-	Ping { timestamp: String },
+	Ping {
+		timestamp: String,
+	},
 	/// `disconnect` — сервер закрыл соединение с причиной.
 	Disconnect(String),
 	Other(String),
@@ -249,21 +285,18 @@ pub(crate) enum IncomingFrame {
 /// Разобрать текстовый кадр WS в действие. Ошибка — только кривой JSON:
 /// незнакомые message_type — `Other` (WARN на месте вызова).
 pub(crate) fn classify_frame(text: &str) -> Result<IncomingFrame, EventSubError> {
-	let frame: WsFrame = serde_json::from_str(text)
-		.map_err(|err| EventSubError::Parse(format!("{err}")))?;
+	let frame: WsFrame =
+		serde_json::from_str(text).map_err(|err| EventSubError::Parse(format!("{err}")))?;
 
 	match frame.metadata.message_type.as_str() {
 		"session_welcome" => {
-			let payload: WelcomePayload = serde_json::from_value(frame.payload).map_err(|err| {
-				EventSubError::Parse(format!("session_welcome: {err}"))
-			})?;
+			let payload: WelcomePayload = serde_json::from_value(frame.payload)
+				.map_err(|err| EventSubError::Parse(format!("session_welcome: {err}")))?;
 			Ok(IncomingFrame::Welcome(payload.session.id))
 		}
 		"notification" => {
-			let payload: NotificationPayload =
-				serde_json::from_value(frame.payload).map_err(|err| {
-					EventSubError::Parse(format!("notification: {err}"))
-				})?;
+			let payload: NotificationPayload = serde_json::from_value(frame.payload)
+				.map_err(|err| EventSubError::Parse(format!("notification: {err}")))?;
 			Ok(IncomingFrame::Notification {
 				kind: payload.subscription.kind,
 				event: payload.event,
@@ -364,12 +397,11 @@ impl EventSubClient {
 		tracing::debug!("[twitch.eventsub] WS подключён");
 
 		// 1. Ждём welcome (ping по пути отвечаем): 10 секунд на подписки.
+		// Watchdog (Task 2): тишина до welcome — мёртвое соединение.
 		let session_id = loop {
-			let frame = stream
-				.next()
-				.await
-				.ok_or_else(|| EventSubError::Ws("поток закрыт до welcome".to_owned()))?
-				.map_err(|err| EventSubError::Ws(format!("{err}")))?;
+			let frame = next_frame_with_watchdog(&mut stream, INACTIVITY_TIMEOUT)
+				.await?
+				.ok_or_else(|| EventSubError::Ws("поток закрыт до welcome".to_owned()))?;
 			match frame {
 				WsMessage::Text(text) => match classify_frame(&text)? {
 					IncomingFrame::Welcome(id) => break id,
@@ -396,9 +428,14 @@ impl EventSubClient {
 		}
 
 		// 3. Чтение кадров до reconnect/disconnect/закрытия приёмника.
-		while let Some(frame) = stream.next().await {
-			let message = frame.map_err(|err| EventSubError::Ws(format!("{err}")))?;
-			let WsMessage::Text(text) = message else {
+		// Watchdog (Task 2): тишина дольше INACTIVITY_TIMEOUT — Err →
+		// сессия падает → run() переподключается с backoff.
+		loop {
+			let frame = match next_frame_with_watchdog(&mut stream, INACTIVITY_TIMEOUT).await? {
+				Some(frame) => frame,
+				None => break,
+			};
+			let WsMessage::Text(text) = frame else {
 				continue;
 			};
 
@@ -463,7 +500,10 @@ impl EventSubClient {
 			TYPE_MESSAGE => parse_message_event(event),
 			TYPE_UPDATE => parse_update_event(event),
 			other => {
-				tracing::debug!(subscription = other, "[twitch.eventsub] чужая подписка — пропущена");
+				tracing::debug!(
+					subscription = other,
+					"[twitch.eventsub] чужая подписка — пропущена"
+				);
 				return;
 			}
 		};
@@ -515,7 +555,10 @@ impl EventSubClient {
 			.http
 			.post(format!("{HELIX_BASE}/helix/eventsub/subscriptions"))
 			.header("Client-Id", self.credentials.client_id())
-			.header("Authorization", format!("Bearer {}", self.credentials.token()))
+			.header(
+				"Authorization",
+				format!("Bearer {}", self.credentials.token()),
+			)
 			.json(&body)
 			.send()
 			.await
@@ -620,12 +663,18 @@ mod tests {
 
 	#[test]
 	fn lifecycle_frames_are_classified() {
-		let reconnect = r#"{"metadata":{"message_type":"reconnect","message_timestamp":""},"payload":{}}"#;
-		let revocation = r#"{"metadata":{"message_type":"revocation","message_timestamp":""},"payload":{}}"#;
-		let keepalive = r#"{"metadata":{"message_type":"keepalive","message_timestamp":""},"payload":{}}"#;
+		let reconnect =
+			r#"{"metadata":{"message_type":"reconnect","message_timestamp":""},"payload":{}}"#;
+		let revocation =
+			r#"{"metadata":{"message_type":"revocation","message_timestamp":""},"payload":{}}"#;
+		let keepalive =
+			r#"{"metadata":{"message_type":"keepalive","message_timestamp":""},"payload":{}}"#;
 
 		assert_eq!(classify_frame(reconnect).unwrap(), IncomingFrame::Reconnect);
-		assert_eq!(classify_frame(revocation).unwrap(), IncomingFrame::Revocation);
+		assert_eq!(
+			classify_frame(revocation).unwrap(),
+			IncomingFrame::Revocation
+		);
 		assert_eq!(classify_frame(keepalive).unwrap(), IncomingFrame::Keepalive);
 	}
 
@@ -644,7 +693,11 @@ mod tests {
 				// пользователя: «получить количество каналов где забанен»).
 				assert_eq!(status.shared_ban_channels, 3);
 				assert!(status.types.contains(&"ban_evader".to_owned()));
-				assert!(status.types.contains(&"banned_in_shared_channel".to_owned()));
+				assert!(
+					status
+						.types
+						.contains(&"banned_in_shared_channel".to_owned())
+				);
 				assert_eq!(status.ban_evasion_evaluation, "likely");
 				assert_eq!(status.message_text.as_deref(), Some("привет чат"));
 			}
@@ -680,6 +733,35 @@ mod tests {
 	#[test]
 	fn broken_json_is_parse_error() {
 		assert!(classify_frame("{битый json").is_err());
+	}
+
+	#[tokio::test]
+	async fn watchdog_fires_on_silent_connection() {
+		// Task 2: соединение, которое молчит (NAT timeout, тихий обрыв),
+		// не должно блокировать чтение навсегда.
+		let mut stream =
+			futures::stream::pending::<Result<WsMessage, tokio_tungstenite::tungstenite::Error>>();
+		let started = std::time::Instant::now();
+		let err = next_frame_with_watchdog(&mut stream, Duration::from_millis(50))
+			.await
+			.expect_err("watchdog обязан сработать");
+		assert!(err.to_string().contains("watchdog"), "текст ошибки: {err}");
+		assert!(started.elapsed() >= Duration::from_millis(45));
+	}
+
+	#[tokio::test]
+	async fn watchdog_passes_frames_through() {
+		// Живой поток: кадры проходят, закрытие — Ok(None), не ошибка.
+		let mut stream = futures::stream::iter(vec![Ok(WsMessage::text("{}"))]);
+		let frame = next_frame_with_watchdog(&mut stream, Duration::from_secs(1))
+			.await
+			.expect("кадр должен пройти через watchdog");
+		assert!(matches!(frame, Some(WsMessage::Text(_))));
+
+		let frame = next_frame_with_watchdog(&mut stream, Duration::from_secs(1))
+			.await
+			.expect("закрытие потока — не ошибка");
+		assert!(frame.is_none());
 	}
 
 	#[test]

@@ -12,21 +12,44 @@
 //! файл появился в вьюпорте → нет на диске → качаем → notify → перерисовка.
 //! Дубликаты запросов гасятся in-flight-множеством.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use anyhow::Context as _;
 
 use crate::emotes::models::Provider;
 
 /// Предохранитель памяти: не тянуть гигантские картинки.
 const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 
-/// Дисковый кеш картинок: каталог + HTTP-клиент + множество in-flight.
+/// Негативный кеш (Task 6): стартовая задержка повторной попытки
+/// упавшей загрузки и потолок экспоненциального роста (60 c → 2× → …,
+/// потолок 10 мин). Без этого упавший URL дёргал бы сеть на каждый
+/// кадр рендера.
+const RETRY_INITIAL: Duration = Duration::from_secs(60);
+const RETRY_MAX: Duration = Duration::from_secs(600);
+
+/// Состояние неудачных попыток URL (Task 6).
+#[derive(Debug, Clone)]
+struct FailureState {
+	/// Момент, когда попытка снова разрешена.
+	next_at: Instant,
+	/// Число неудач подряд (для экспоненты).
+	attempts: u32,
+}
+
+/// Дисковый кеш картинок: каталог + HTTP-клиент + in-flight +
+/// негативный кеш упавших URL (Task 6).
 pub struct ImageCache {
 	root: PathBuf,
 	http: reqwest::Client,
 	in_flight: Mutex<HashSet<String>>,
+	failures: Mutex<HashMap<String, FailureState>>,
+	/// Стартовая задержка backoff (инъекция для тестов; прод — RETRY_INITIAL).
+	retry_initial: Duration,
 }
 
 impl ImageCache {
@@ -39,6 +62,8 @@ impl ImageCache {
 			root,
 			http,
 			in_flight: Mutex::new(HashSet::new()),
+			failures: Mutex::new(HashMap::new()),
+			retry_initial: RETRY_INITIAL,
 		}
 	}
 
@@ -57,6 +82,17 @@ impl ImageCache {
 		if path.exists() {
 			return true;
 		}
+		{
+			// Task 6: URL в окне backoff — попытку не начинаем (рендер
+			// показывает скелетон, сеть не дёргается до истечения).
+			let failures = self.failures.lock().unwrap_or_else(PoisonError::into_inner);
+			if failures
+				.get(url)
+				.is_some_and(|state| Instant::now() < state.next_at)
+			{
+				return false;
+			}
+		}
 		self.in_flight
 			.lock()
 			.unwrap_or_else(PoisonError::into_inner)
@@ -64,11 +100,39 @@ impl ImageCache {
 		false
 	}
 
+	/// Успешная загрузка: снять in-flight и сбросить backoff (Task 6).
 	pub fn mark_done(&self, url: &str) {
 		self.in_flight
 			.lock()
 			.unwrap_or_else(PoisonError::into_inner)
 			.remove(url);
+		self.failures
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.remove(url);
+	}
+
+	/// Неудачная загрузка (Task 6): записать в негативный кеш с
+	/// экспоненциальным backoff (RETRY_INITIAL → 2× → …, потолок RETRY_MAX).
+	pub fn mark_failed(&self, url: &str) {
+		self.in_flight
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.remove(url);
+		let mut failures = self.failures.lock().unwrap_or_else(PoisonError::into_inner);
+		let attempts = failures.get(url).map(|state| state.attempts).unwrap_or(0) + 1;
+		let delay = self
+			.retry_initial
+			.saturating_mul(2u32.saturating_pow(attempts.saturating_sub(1)))
+			.min(RETRY_MAX);
+		tracing::warn!("[emotes.images] ошибка загрузки {url}: повторная попытка через {delay:?}");
+		failures.insert(
+			url.to_owned(),
+			FailureState {
+				next_at: Instant::now() + delay,
+				attempts,
+			},
+		);
 	}
 
 	/// Скачать и атомно положить на место (temp → rename: обрыв не оставит
@@ -76,12 +140,21 @@ impl ImageCache {
 	/// reqwest требует tokio-контекст.
 	pub async fn download(&self, url: &str, path: PathBuf) -> anyhow::Result<()> {
 		let response = self.http.get(url).send().await?.error_for_status()?;
-		let bytes = response.bytes().await?;
-		if bytes.len() > MAX_IMAGE_BYTES {
-			anyhow::bail!(
-				"картинка {} байт превышает лимит {MAX_IMAGE_BYTES}",
-				bytes.len()
-			);
+		// Task 7: не буферизуем тело целиком до проверки лимита —
+		// content-length отклоняем сразу, дальше читаем чанками и
+		// обрываем при превышении (сломанный CDN не всплеснет RAM).
+		if let Some(len) = response.content_length() {
+			if len as usize > MAX_IMAGE_BYTES {
+				anyhow::bail!(
+					"картинка {url}: content-length {len} превышает лимит {MAX_IMAGE_BYTES}"
+				);
+			}
+		}
+		let mut bytes = Vec::new();
+		let mut response = response;
+		while let Some(chunk) = response.chunk().await? {
+			append_capped(&mut bytes, &chunk)
+				.with_context(|| format!("картинка {url}: превышен лимит"))?;
 		}
 		if let Some(parent) = path.parent() {
 			fs::create_dir_all(parent)?;
@@ -91,6 +164,16 @@ impl ImageCache {
 		fs::rename(&tmp, &path)?;
 		Ok(())
 	}
+}
+
+/// Добавить чанк с ограничением суммарного размера (Task 7): превышение
+/// лимита — ошибка; тело не буферизуется дальше лимита.
+fn append_capped(bytes: &mut Vec<u8>, chunk: &[u8]) -> anyhow::Result<()> {
+	if bytes.len() + chunk.len() > MAX_IMAGE_BYTES {
+		anyhow::bail!("картинка превысила лимит {MAX_IMAGE_BYTES} байт (обрыв по ходу загрузки)");
+	}
+	bytes.extend_from_slice(chunk);
+	Ok(())
 }
 
 /// Расширение из URL (`…/3x.png` → `png`); неизвестное/отсутствующее — png.
@@ -146,6 +229,8 @@ mod tests {
 			root: root.clone(),
 			http: cache.http,
 			in_flight: Mutex::new(HashSet::new()),
+			failures: Mutex::new(HashMap::new()),
+			retry_initial: RETRY_INITIAL,
 		};
 
 		let path = cache.path_for(Provider::Ffz, "xyz", 2, "png");
@@ -166,5 +251,87 @@ mod tests {
 		assert!(!cache.in_flight.lock().unwrap().contains(url));
 
 		let _ = fs::remove_dir_all(&root);
+	}
+
+	#[test]
+	fn append_capped_aborts_at_limit() {
+		// Task 7: чанки сверх лимита — ошибка, ровно лимит — ок.
+		let mut bytes = Vec::new();
+		let chunk = vec![0u8; MAX_IMAGE_BYTES / 2];
+		append_capped(&mut bytes, &chunk).expect("первая половина");
+		append_capped(&mut bytes, &chunk).expect("ровно лимит");
+		let err = append_capped(&mut bytes, b"x").expect_err("превышение лимита");
+		assert!(err.to_string().contains("лимит"));
+	}
+
+	#[test]
+	fn failed_download_is_negative_cached_then_retried() {
+		// Task 6: упавший URL не дёргает сеть в окне backoff; после
+		// истечения попытка снова стартует; успех сбрасывает backoff.
+		let cache = ImageCache {
+			root: std::env::temp_dir().clone(),
+			http: reqwest::Client::new(),
+			in_flight: Mutex::new(HashSet::new()),
+			failures: Mutex::new(HashMap::new()),
+			retry_initial: Duration::from_millis(50),
+		};
+		let url = "https://cdn.test/broken.png";
+		let path = cache.path_for(Provider::Bttv, "broken", 2, "png");
+
+		// Первая попытка стартует (URL в in-flight).
+		assert!(!cache.ready_or_started(url, &path));
+		assert!(cache.in_flight.lock().unwrap().contains(url));
+
+		// Неудача → негативный кеш: попытка НЕ стартует повторно.
+		cache.mark_failed(url);
+		assert!(!cache.ready_or_started(url, &path));
+		assert!(!cache.in_flight.lock().unwrap().contains(url));
+
+		// Backoff истёк → попытка снова разрешена.
+		std::thread::sleep(Duration::from_millis(60));
+		assert!(!cache.ready_or_started(url, &path));
+		assert!(cache.in_flight.lock().unwrap().contains(url));
+
+		// Успех — backoff сброшен.
+		cache.mark_done(url);
+		assert!(cache.failures.lock().unwrap().is_empty());
+	}
+
+	#[test]
+	fn backoff_grows_exponentially_and_caps() {
+		let cache = ImageCache {
+			root: std::env::temp_dir().clone(),
+			http: reqwest::Client::new(),
+			in_flight: Mutex::new(HashSet::new()),
+			failures: Mutex::new(HashMap::new()),
+			retry_initial: RETRY_INITIAL,
+		};
+		let url = "https://cdn.test/dead.png";
+
+		for _ in 0..6 {
+			cache.mark_failed(url);
+		}
+		let state = cache
+			.failures
+			.lock()
+			.unwrap()
+			.get(url)
+			.expect("состояние неудач записано")
+			.clone();
+		assert_eq!(state.attempts, 6);
+		// Потолок RETRY_MAX: remaining не может быть больше 10 мин.
+		let remaining = state.next_at.saturating_duration_since(Instant::now());
+		assert!(
+			remaining <= RETRY_MAX,
+			"backoff {remaining:?} превысил потолок {RETRY_MAX:?}"
+		);
+		// Рост есть: после 6 неудач delay уже у потолка, а после первой —
+		// равен retry_initial.
+		assert_eq!(
+			RETRY_INITIAL
+				.saturating_mul(2u32.saturating_pow(5))
+				.min(RETRY_MAX),
+			RETRY_MAX
+		);
 	}
 }

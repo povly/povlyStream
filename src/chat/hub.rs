@@ -15,7 +15,9 @@
 //! `TransportFactory`, которую даёт Composition Root.
 
 use std::collections::HashMap;
+use std::panic::AssertUnwindSafe;
 
+use futures::FutureExt;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
@@ -25,8 +27,7 @@ use crate::chat::transport::ChatTransport;
 /// Фабрика транспортов: каждый вызов даёт свежий транспорт для попытки
 /// подключения (после обрыва старый клиент непригоден). Даётся извне —
 /// хаб не знает twitch-irc и прочих SDK.
-pub type TransportFactory =
-	Box<dyn Fn() -> Box<dyn ChatTransport> + Send + Sync>;
+pub type TransportFactory = Box<dyn Fn() -> Box<dyn ChatTransport> + Send + Sync>;
 
 /// Параметры переподключения (инъецируются для тестов: маленькие задержки).
 #[derive(Debug, Clone, Copy)]
@@ -96,12 +97,16 @@ enum ConnectionCmd {
 /// Контроль связи со стороны хаба.
 struct ConnectionCtl {
 	cmd_tx: mpsc::UnboundedSender<ConnectionCmd>,
+	/// Хендл супервизора (Task 1): он владеет хендлом задачи связи и
+	/// репортит её панику. Завершённый супервизор — связь умерла.
 	task: JoinHandle<()>,
 }
 
 impl Drop for ConnectionCtl {
 	fn drop(&mut self) {
-		// Дроп хаба: закрываем командный канал — задача завершится сама.
+		// Дроп хаба: абортим супервизор, командный канал закрывается
+		// полем следом — задача связи увидит None и завершится сама
+		// (или её добьёт шатдаун рантайма).
 		self.task.abort();
 	}
 }
@@ -116,7 +121,11 @@ pub struct ChatHub {
 impl ChatHub {
 	/// Новый хаб. `event_tx` — общий поток событий для UI (буферизация 256).
 	pub fn new(event_tx: mpsc::Sender<ChatEvent>, backoff: Backoff) -> Self {
-		tracing::debug!("[chat.hub] хаб создан (backoff {}..{} мс)", backoff.initial_ms, backoff.max_ms);
+		tracing::debug!(
+			"[chat.hub] хаб создан (backoff {}..{} мс)",
+			backoff.initial_ms,
+			backoff.max_ms
+		);
 		Self {
 			event_tx,
 			backoff,
@@ -124,9 +133,11 @@ impl ChatHub {
 		}
 	}
 
-	/// Подключиться к каналу платформы. Задача связи спавнится через
-	/// `tokio::spawn` — вызывать в контексте tokio-рантайма.
-	pub async fn connect(
+	/// Подключиться к каналу платформы: спавн задачи связи + супервизора
+	/// и запись в карту связей. Синхронный — сети нет, только spawn;
+	/// требует контекст tokio-рантайма (`tokio::spawn` внутри), из UI
+	/// вызывать через `handle.spawn` (Task 4).
+	pub fn connect(
 		&mut self,
 		key: ConnectionKey,
 		factory: TransportFactory,
@@ -138,12 +149,20 @@ impl ChatHub {
 		tracing::info!("[chat.hub] запрос подключения: {}", key.label());
 
 		let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
-		let task = tokio::spawn(run_connection(
+		// Супервизор (Task 1): штатно задача связи не паникует (паники
+		// фабрики и транспорта ловятся внутри run_connection), но если
+		// задача всё же умерла — синтезируем Disconnected, чтобы UI не
+		// показывал «зомби-онлайн».
+		let task = tokio::spawn(supervise_connection(
 			key.clone(),
-			factory,
-			cmd_rx,
+			tokio::spawn(run_connection(
+				key.clone(),
+				factory,
+				cmd_rx,
+				self.event_tx.clone(),
+				self.backoff,
+			)),
 			self.event_tx.clone(),
-			self.backoff,
 		));
 
 		self.connections.insert(key, ConnectionCtl { cmd_tx, task });
@@ -152,6 +171,27 @@ impl ChatHub {
 
 	/// Отключить связь. Ждёт подтверждения задачи связи.
 	pub async fn disconnect(&mut self, key: &ConnectionKey) -> Result<(), HubError> {
+		let reply = self.disconnect_request(key)?;
+		match reply.await {
+			Ok(res) => {
+				if let Err(err) = res {
+					tracing::warn!("[chat.hub] disconnect транспорта: {err}");
+				}
+				Ok(())
+			}
+			Err(_) => Err(HubError::Closed(key.label())),
+		}
+	}
+
+	/// Синхронный запрос отключения (Task 4): удаляет связь из карты и
+	/// отправляет командy Disconnect, возвращая канал подтверждения.
+	/// Ожидание ответа — вне блокировки хаба: UI ждёт в gpui-задаче
+	/// с таймаутом, не держа mutex.
+	pub fn disconnect_request(
+		&mut self,
+		key: &ConnectionKey,
+	) -> Result<oneshot::Receiver<Result<(), crate::chat::transport::TransportError>>, HubError>
+	{
 		let ctl = self
 			.connections
 			.remove(key)
@@ -163,25 +203,13 @@ impl ChatHub {
 		ctl.cmd_tx
 			.send(ConnectionCmd::Disconnect { reply: reply_tx })
 			.map_err(|_| HubError::Closed(key.label()))?;
-
-		match reply_rx.await {
-			Ok(res) => {
-				if let Err(err) = res {
-					tracing::warn!("[chat.hub] disconnect транспорта: {err}");
-				}
-				Ok(())
-			}
-			Err(_) => Err(HubError::Closed(key.label())),
-		}
+		Ok(reply_rx)
 	}
 
 	/// Отправить сообщение в канал (MVP: адаптеры вернут `Unsupported`,
-	/// ошибка уйдёт в лог задачи связи).
-	pub async fn send(
-		&self,
-		key: &ConnectionKey,
-		text: impl Into<String>,
-	) -> Result<(), HubError> {
+	/// ошибка уйдёт в лог задачи связи). Синхронный push в командный
+	/// канал (Task 4): сети нет — вызывающий поток не блокируется.
+	pub fn send(&self, key: &ConnectionKey, text: impl Into<String>) -> Result<(), HubError> {
 		let ctl = self
 			.connections
 			.get(key)
@@ -192,14 +220,80 @@ impl ChatHub {
 			.map_err(|_| HubError::Closed(key.label()))
 	}
 
-	/// Есть ли живая связь (платформа, канал).
-	pub fn is_connected(&self, key: &ConnectionKey) -> bool {
+	/// Есть ли живая связь (платформа, канал). Мёртвые задачи (крах
+	/// мимо ловушек Task 1) считаются неподключёнными, записи чистятся
+	/// лениво.
+	pub fn is_connected(&mut self, key: &ConnectionKey) -> bool {
+		self.prune_dead(key);
 		self.connections.contains_key(key)
 	}
 
-	/// Список активных связей.
-	pub fn connections(&self) -> Vec<ConnectionKey> {
+	/// Список активных связей (мёртвые записи подчищаются).
+	pub fn connections(&mut self) -> Vec<ConnectionKey> {
+		self.connections.retain(|_, ctl| !ctl.task.is_finished());
 		self.connections.keys().cloned().collect()
+	}
+
+	/// Ленивая чистка мёртвой связи: супервизор завершился — задача
+	/// связи тоже; запись из карты удаляем (Task 1).
+	fn prune_dead(&mut self, key: &ConnectionKey) {
+		if self
+			.connections
+			.get(key)
+			.is_some_and(|ctl| ctl.task.is_finished())
+		{
+			let ctl = self.connections.remove(key).expect("связь проверена выше");
+			ctl.task.abort(); // супервизор уже завершается
+		}
+	}
+}
+
+/// Пейлоад паники (Task 1: паники адаптеров/фабрик не убивают задачу).
+type PanicPayload = Box<dyn std::any::Any + Send>;
+
+/// Await-вызов, устойчивый к панике: паника адаптера — это ошибка
+/// соединения, а не смерть задачи связи (Task 1).
+async fn caught<T>(fut: impl std::future::Future<Output = T>) -> Result<T, PanicPayload> {
+	AssertUnwindSafe(fut).catch_unwind().await
+}
+
+/// Человекочитаемое сообщение из пейлоада паники (диагностика Task 1).
+fn panic_message(payload: &PanicPayload) -> String {
+	if let Some(s) = payload.downcast_ref::<&str>() {
+		(*s).to_owned()
+	} else if let Some(s) = payload.downcast_ref::<String>() {
+		s.clone()
+	} else {
+		"неизвестный payload".to_owned()
+	}
+}
+
+/// Супервизор задачи связи (Task 1): ждёт завершения; паника — ERROR
+/// в лог и синтез Disconnected (задача умирает, не успев отправить
+/// событие сама). Отмена (abort при дропе хаба) — тихо, событие не нужно.
+async fn supervise_connection(
+	key: ConnectionKey,
+	task: JoinHandle<()>,
+	event_tx: mpsc::Sender<ChatEvent>,
+) {
+	match task.await {
+		Ok(()) => {}
+		Err(join_err) => {
+			if join_err.is_panic() {
+				let payload = join_err.into_panic();
+				tracing::error!(
+					"[chat.hub] {}: задача связи паниковала: {}",
+					key.label(),
+					panic_message(&payload)
+				);
+				let _ = event_tx
+					.send(ChatEvent::Disconnected {
+						platform: key.platform,
+						channel: key.channel.clone(),
+					})
+					.await;
+			}
+		}
 	}
 }
 
@@ -215,11 +309,29 @@ async fn run_connection(
 	let label = key.label();
 	let mut delay_ms = backoff.initial_ms;
 	let mut attempt: u32 = 0;
-	let mut transport = factory();
 
 	tracing::debug!("[chat.hub] задача связи запущена: {label}");
 
 	loop {
+		// Фаза «транспорт» (Task 1): фабрика — внешний код, конструкторы
+		// SDK могут паниковать. Паника — неудачная попытка: ERROR-лог и
+		// общий backoff-цикл (свежий транспорт на следующем витке — по
+		// контракту фабрика и должна давать транспорт на попытку).
+		let mut transport =
+			// &factory: вызов по ссылке — фабрика нужна на каждый виток цикла.
+			match std::panic::catch_unwind(std::panic::AssertUnwindSafe(&factory)) {
+				Ok(transport) => transport,
+				Err(payload) => {
+					tracing::error!(
+						"[chat.hub] {label}: фабрика транспорта паниковала: {}",
+						panic_message(&payload)
+					);
+					delay_ms = (delay_ms.saturating_mul(2)).min(backoff.max_ms);
+					attempt += 1;
+					continue;
+				}
+			};
+
 		// Фаза «подключение»: первая попытка сразу, дальше — с задержкой.
 		if attempt > 0 {
 			tracing::warn!(
@@ -238,8 +350,9 @@ async fn run_connection(
 		}
 		attempt += 1;
 
-		match transport.connect(&key.channel).await {
-			Ok(()) => {
+		// Подключение (Task 1): паника транспорта — неудача попытки.
+		match caught(transport.connect(&key.channel)).await {
+			Ok(Ok(())) => {
 				tracing::info!("[chat.hub] {label}: подключено (попытка {attempt})");
 				delay_ms = backoff.initial_ms;
 				let _ = event_tx
@@ -249,8 +362,18 @@ async fn run_connection(
 					})
 					.await;
 			}
-			Err(err) => {
-				tracing::error!("[chat.hub] {label}: не удалось подключиться (попытка {attempt}): {err}");
+			Ok(Err(err)) => {
+				tracing::error!(
+					"[chat.hub] {label}: не удалось подключиться (попытка {attempt}): {err}"
+				);
+				delay_ms = (delay_ms.saturating_mul(2)).min(backoff.max_ms);
+				continue;
+			}
+			Err(payload) => {
+				tracing::error!(
+					"[chat.hub] {label}: паника транспорта при подключении (попытка {attempt}): {}",
+					panic_message(&payload)
+				);
 				delay_ms = (delay_ms.saturating_mul(2)).min(backoff.max_ms);
 				continue;
 			}
@@ -262,12 +385,34 @@ async fn run_connection(
 				cmd = cmd_rx.recv() => {
 					match cmd {
 						Some(ConnectionCmd::Send(text)) => {
-							if let Err(err) = transport.send(&text).await {
-								tracing::warn!("[chat.hub] {label}: send не удался: {err}");
+							// Task 1: паника транспорта при отправке — как ошибка.
+							match caught(transport.send(&text)).await {
+								Ok(Ok(())) => {}
+								Ok(Err(err)) => {
+									tracing::warn!("[chat.hub] {label}: send не удался: {err}");
+								}
+								Err(payload) => {
+									tracing::warn!(
+										"[chat.hub] {label}: паника транспорта при send: {}",
+										panic_message(&payload)
+									);
+								}
 							}
 						}
 						Some(ConnectionCmd::Disconnect { reply }) => {
-							let res = transport.disconnect().await;
+							// Task 1: паника транспорта при disconnect — как ошибка.
+							let res = match caught(transport.disconnect()).await {
+								Ok(res) => res,
+								Err(payload) => {
+									tracing::error!(
+										"[chat.hub] {label}: паника транспорта при disconnect: {}",
+										panic_message(&payload)
+									);
+									Err(crate::chat::transport::TransportError::Connection(
+										"транспорт паниковал при отключении".to_owned(),
+									))
+								}
+							};
 							// В online-фазе Connected уже был отправлен —
 							// paired-событие обязательно.
 							let _ = event_tx.send(ChatEvent::Disconnected {
@@ -280,29 +425,41 @@ async fn run_connection(
 						}
 						None => {
 							// Хаб дропнут — тихо завершаем связь.
-							let _ = transport.disconnect().await;
+							let _ = caught(transport.disconnect()).await;
 							tracing::debug!("[chat.hub] {label}: хаб дропнут, связь закрыта");
 							return;
 						}
 					}
 				}
-				event = transport.next_event() => {
+				event = caught(transport.next_event()) => {
 					match event {
-						Some(event) => {
+						// Task 1: паника транспорта = обрыв потока: Disconnected,
+						// свежий транспорт, backoff-переподключение.
+						Err(payload) => {
+							tracing::error!(
+								"[chat.hub] {label}: паника транспорта в next_event: {}",
+								panic_message(&payload)
+							);
+							let _ = event_tx.send(ChatEvent::Disconnected {
+								platform: key.platform,
+								channel: key.channel.clone(),
+							}).await;
+							break; // к фазе «транспорт» — фабрика даст новый клиент
+						}
+						Ok(Some(event)) => {
 							if event_tx.send(event).await.is_err() {
 								// Приёмник событий дропнут (UI закрылся) — жить незачем.
 								tracing::warn!("[chat.hub] {label}: приёмник событий закрыт");
 								return;
 							}
 						}
-						None => {
+						Ok(None) => {
 							tracing::warn!("[chat.hub] {label}: поток транспорта закрыт — переподключение");
 							let _ = event_tx.send(ChatEvent::Disconnected {
 								platform: key.platform,
 								channel: key.channel.clone(),
 							}).await;
-							transport = factory(); // старый клиент непригоден
-							break; // к фазе «подключение» с backoff
+							break; // к фазе «транспорт» — фабрика даст новый клиент
 						}
 					}
 				}
@@ -330,7 +487,11 @@ async fn handle_cmd_while_offline(
 					channel: key.channel.clone(),
 				})
 				.await;
-			tracing::info!("[chat.hub] {}#{}: связь закрыта (offline-фаза)", key.platform.label(), key.channel);
+			tracing::info!(
+				"[chat.hub] {}#{}: связь закрыта (offline-фаза)",
+				key.platform.label(),
+				key.channel
+			);
 			true
 		}
 		Some(ConnectionCmd::Send(text)) => {
@@ -338,7 +499,7 @@ async fn handle_cmd_while_offline(
 			false
 		}
 		None => {
-			let _ = transport.disconnect().await;
+			let _ = caught(transport.disconnect()).await;
 			tracing::debug!("[chat.hub] хаб дропнут (offline-фаза), связь закрыта");
 			true
 		}
@@ -349,9 +510,9 @@ async fn handle_cmd_while_offline(
 mod tests {
 	use super::*;
 	use crate::chat::models::{Author, ChatMessage};
-	use crate::chat::transport::MockTransport;
-	use std::sync::atomic::{AtomicUsize, Ordering};
+	use crate::chat::transport::{MockTransport, TransportError};
 	use std::sync::Arc;
+	use std::sync::atomic::{AtomicUsize, Ordering};
 	use std::time::Duration;
 
 	fn author() -> Author {
@@ -365,9 +526,7 @@ mod tests {
 	}
 
 	fn message_event(platform: Platform, channel: &str, text: &str) -> ChatEvent {
-		ChatEvent::Message(
-			ChatMessage::new(platform, channel, author(), text).unwrap(),
-		)
+		ChatEvent::Message(ChatMessage::new(platform, channel, author(), text).unwrap())
 	}
 
 	fn mock_factory(script: Vec<ChatEvent>) -> TransportFactory {
@@ -387,13 +546,24 @@ mod tests {
 		let (event_tx, mut event_rx) = mpsc::channel(256);
 		// Гигантский backoff: переподключение не должно вспыхнуть во время
 		// чтения — тест проверяет ровно первую попытку каждой связи.
-		let no_reconnect = Backoff { initial_ms: 60_000, max_ms: 60_000 };
+		let no_reconnect = Backoff {
+			initial_ms: 60_000,
+			max_ms: 60_000,
+		};
 		let mut hub = ChatHub::new(event_tx, no_reconnect);
 
 		let key1 = ConnectionKey::new(Platform::Twitch, "povly");
 		let key2 = ConnectionKey::new(Platform::YouTube, "abc123");
-		hub.connect(key1.clone(), mock_factory(vec![message_event(Platform::Twitch, "povly", "твич")])).await.unwrap();
-		hub.connect(key2.clone(), mock_factory(vec![message_event(Platform::YouTube, "abc123", "ютуб")])).await.unwrap();
+		hub.connect(
+			key1.clone(),
+			mock_factory(vec![message_event(Platform::Twitch, "povly", "твич")]),
+		)
+		.unwrap();
+		hub.connect(
+			key2.clone(),
+			mock_factory(vec![message_event(Platform::YouTube, "abc123", "ютуб")]),
+		)
+		.unwrap();
 
 		// Собираем все события первой жизни обеих связей: для каждой
 		// Connected → Message → Disconnected (скрипт мока исчерпается
@@ -464,25 +634,37 @@ mod tests {
 		let (event_tx, mut event_rx) = mpsc::channel(256);
 		let mut hub = ChatHub::new(event_tx, Backoff::test());
 		let key = ConnectionKey::new(Platform::Kick, "kickchan");
-		hub.connect(key.clone(), factory).await.unwrap();
+		hub.connect(key.clone(), factory).unwrap();
 
 		// 1) Connected + "раз" из первой попытки.
-		assert!(matches!(next_event(&mut event_rx).await, ChatEvent::Connected { .. }));
+		assert!(matches!(
+			next_event(&mut event_rx).await,
+			ChatEvent::Connected { .. }
+		));
 		let ChatEvent::Message(m) = next_event(&mut event_rx).await else {
 			panic!("ожидали Message");
 		};
 		assert_eq!(m.text(), "раз");
 
 		// 2) Поток исчерпан → хаб шлёт Disconnected и переподключается.
-		assert!(matches!(next_event(&mut event_rx).await, ChatEvent::Disconnected { .. }));
+		assert!(matches!(
+			next_event(&mut event_rx).await,
+			ChatEvent::Disconnected { .. }
+		));
 
 		// 3) После backoff — новый Connected и "два" из свежего мока.
-		assert!(matches!(next_event(&mut event_rx).await, ChatEvent::Connected { .. }));
+		assert!(matches!(
+			next_event(&mut event_rx).await,
+			ChatEvent::Connected { .. }
+		));
 		let ChatEvent::Message(m) = next_event(&mut event_rx).await else {
 			panic!("ожидали Message после переподключения");
 		};
 		assert_eq!(m.text(), "два");
-		assert!(attempts.load(Ordering::SeqCst) >= 2, "фабрика должна была вызываться повторно");
+		assert!(
+			attempts.load(Ordering::SeqCst) >= 2,
+			"фабрика должна была вызываться повторно"
+		);
 
 		hub.disconnect(&key).await.unwrap();
 	}
@@ -493,8 +675,8 @@ mod tests {
 		let mut hub = ChatHub::new(event_tx, Backoff::test());
 		let key = ConnectionKey::new(Platform::Twitch, "povly");
 
-		hub.connect(key.clone(), mock_factory(vec![])).await.unwrap();
-		let err = hub.connect(key.clone(), mock_factory(vec![])).await.unwrap_err();
+		hub.connect(key.clone(), mock_factory(vec![])).unwrap();
+		let err = hub.connect(key.clone(), mock_factory(vec![])).unwrap_err();
 		assert!(matches!(err, HubError::AlreadyConnected(_)));
 		assert!(matches!(hub.disconnect(&key).await, Ok(())));
 	}
@@ -507,5 +689,156 @@ mod tests {
 
 		let err = hub.disconnect(&key).await.unwrap_err();
 		assert!(matches!(err, HubError::NotConnected(_)));
+	}
+
+	/// Транспорт, паникующий в next_event (Task 1: смерть задачи связи
+	/// из-за бага адаптера не должна оставлять связь «зомби-онлайн»).
+	struct PanickyTransport;
+
+	#[async_trait::async_trait]
+	impl ChatTransport for PanickyTransport {
+		async fn connect(&mut self, _channel: &str) -> Result<(), TransportError> {
+			Ok(())
+		}
+
+		async fn disconnect(&mut self) -> Result<(), TransportError> {
+			Ok(())
+		}
+
+		async fn send(&mut self, _text: &str) -> Result<(), TransportError> {
+			Err(TransportError::Unsupported)
+		}
+
+		async fn next_event(&mut self) -> Option<ChatEvent> {
+			panic!("[тест] адаптер паникует в next_event");
+		}
+	}
+
+	#[tokio::test]
+	async fn transport_panic_triggers_disconnected_and_reconnect() {
+		// Первая фабрика — паникующий транспорт, дальше — живой мок.
+		let attempts = Arc::new(AtomicUsize::new(0));
+		let attempts_for_factory = attempts.clone();
+		let factory: TransportFactory = Box::new(move || {
+			let n = attempts_for_factory.fetch_add(1, Ordering::SeqCst);
+			if n == 0 {
+				Box::new(PanickyTransport)
+			} else {
+				Box::new(MockTransport::new(vec![message_event(
+					Platform::Twitch,
+					"povly",
+					"выжила",
+				)]))
+			}
+		});
+
+		let (event_tx, mut event_rx) = mpsc::channel(256);
+		let mut hub = ChatHub::new(event_tx, Backoff::test());
+		let key = ConnectionKey::new(Platform::Twitch, "povly");
+		hub.connect(key.clone(), factory).unwrap();
+
+		// 1) Успешный connect → Connected; 2) паника next_event →
+		// Disconnected и переподключение; 3) свежий транспорт →
+		// Connected + сообщение.
+		assert!(matches!(
+			next_event(&mut event_rx).await,
+			ChatEvent::Connected { .. }
+		));
+		assert!(matches!(
+			next_event(&mut event_rx).await,
+			ChatEvent::Disconnected { .. }
+		));
+		assert!(matches!(
+			next_event(&mut event_rx).await,
+			ChatEvent::Connected { .. }
+		));
+		let ChatEvent::Message(m) = next_event(&mut event_rx).await else {
+			panic!("ожидали Message после восстановления");
+		};
+		assert_eq!(m.text(), "выжила");
+		assert!(
+			attempts.load(Ordering::SeqCst) >= 2,
+			"фабрика дала свежий транспорт"
+		);
+
+		hub.disconnect(&key).await.unwrap();
+	}
+
+	#[tokio::test]
+	async fn factory_panic_is_contained_with_backoff() {
+		// Первая фабрика паникует (конструктор SDK), вторая — рабочая:
+		// задача связи не умирает, связь появляется после backoff.
+		let attempts = Arc::new(AtomicUsize::new(0));
+		let attempts_for_factory = attempts.clone();
+		let factory: TransportFactory = Box::new(move || {
+			let n = attempts_for_factory.fetch_add(1, Ordering::SeqCst);
+			if n == 0 {
+				panic!("[тест] фабрика паникует при создании транспорта");
+			}
+			Box::new(MockTransport::new(vec![message_event(
+				Platform::Kick,
+				"kickchan",
+				"после падения фабрики",
+			)]))
+		});
+
+		let (event_tx, mut event_rx) = mpsc::channel(256);
+		let mut hub = ChatHub::new(event_tx, Backoff::test());
+		let key = ConnectionKey::new(Platform::Kick, "kickchan");
+		hub.connect(key.clone(), factory).unwrap();
+
+		assert!(matches!(
+			next_event(&mut event_rx).await,
+			ChatEvent::Connected { .. }
+		));
+		let ChatEvent::Message(m) = next_event(&mut event_rx).await else {
+			panic!("ожидали Message");
+		};
+		assert_eq!(m.text(), "после падения фабрики");
+		assert!(attempts.load(Ordering::SeqCst) >= 2);
+		assert!(hub.is_connected(&key), "связь жива после паники фабрики");
+
+		hub.disconnect(&key).await.unwrap();
+	}
+
+	#[tokio::test]
+	async fn disconnect_request_times_out_instead_of_blocking() {
+		// Task 4: disconnect_request синхронен и не ждёт сеть; если задача
+		// связи не может отправить Disconnected (канал событий забит),
+		// вызывающий поток не блокируется — ожидание завершается таймаутом.
+		let (event_tx, _event_rx) = mpsc::channel::<ChatEvent>(1);
+		let mut hub = ChatHub::new(event_tx, Backoff::test());
+		let key = ConnectionKey::new(Platform::Twitch, "povly");
+		hub.connect(
+			key.clone(),
+			mock_factory(vec![message_event(Platform::Twitch, "povly", "текст")]),
+		)
+		.unwrap();
+
+		// Задача связи застрянет на отправке Message (канал 1 забит
+		// Connected) — ответ на Disconnect не придёт никогда.
+		let reply = hub.disconnect_request(&key).expect("команда отправлена");
+		let result = tokio::time::timeout(Duration::from_millis(100), reply).await;
+		assert!(
+			result.is_err(),
+			"ожидали таймаут, а не ответ: канал забит — UI не должен блокироваться"
+		);
+	}
+
+	#[tokio::test]
+	async fn supervisor_reports_task_panic_as_disconnected() {
+		// Прямой контракт супервизора: паника задачи связи (мимо ловушек
+		// run_connection) → ERROR-лог + синтез Disconnected.
+		let (event_tx, mut event_rx) = mpsc::channel(16);
+		let inner = tokio::spawn(async {
+			panic!("[тест] задача связи паникует мимо ловушек");
+		});
+		let key = ConnectionKey::new(Platform::Twitch, "povly");
+		tokio::spawn(supervise_connection(key.clone(), inner, event_tx));
+
+		assert!(matches!(
+			next_event(&mut event_rx).await,
+			ChatEvent::Disconnected { .. }
+		));
 	}
 }
