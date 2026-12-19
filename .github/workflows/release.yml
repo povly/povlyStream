@@ -311,24 +311,24 @@ jobs:
 
             **Варианты x86-64** (как пакеты CachyOS): без суффикса — базовый, работает на любом 64-битном CPU; суффиксы `-v2` / `-v3` / `-v4` — под процессоры с SSE4.2 / AVX2 / AVX-512 (быстрее, но на более старых CPU бинарник не запустится). Пакеты deb/rpm — всегда базовые.
 
-### Linux
+            ### Linux
 
-- `povly-stream-linux-amd64.tar.gz` (+ `-v2` / `-v3` / `-v4`) — portable: распаковать, рядом с бинарником лежит `themes/`
-- `povly-stream-linux-amd64.deb` / `.rpm` — установка с иконкой в меню приложений (`sudo dpkg -i …` / `sudo dnf install ./…rpm`)
-- `povly-stream-linux-amd64.AppImage` — одиночный файл: `chmod +x` и запуск
-- `povly-stream-linux-amd64.flatpak` — установка: `flatpak install ./…flatpak`
-- `install.sh` — авто-установка: сам определит уровень вашего CPU
-- `povly-stream-linux-amd64-pgo.tar.gz` — сборка с PGO-оптимизацией
+            - `povly-stream-linux-amd64.tar.gz` (+ `-v2` / `-v3` / `-v4`) — portable: распаковать, рядом с бинарником лежит `themes/`
+            - `povly-stream-linux-amd64.deb` / `.rpm` — установка с иконкой в меню приложений (`sudo dpkg -i …` / `sudo dnf install ./…rpm`)
+            - `povly-stream-linux-amd64.AppImage` — одиночный файл: `chmod +x` и запуск
+            - `povly-stream-linux-amd64.flatpak` — установка: `flatpak install ./…flatpak`
+            - `install.sh` — авто-установка: сам определит уровень вашего CPU
+            - `povly-stream-linux-amd64-pgo.tar.gz` — сборка с PGO-оптимизацией
 
-### Windows
+            ### Windows
 
-- `povly-stream-windows-amd64-setup.exe` (+ `-v2` / `-v3` / `-v4`) — установщик per-user с ярлыками и деинсталлятором
-- `povly-stream-windows-amd64.zip` (+ варианты) — portable
+            - `povly-stream-windows-amd64-setup.exe` (+ `-v2` / `-v3` / `-v4`) — установщик per-user с ярлыками и деинсталлятором
+            - `povly-stream-windows-amd64.zip` (+ варианты) — portable
 
-### macOS
+            ### macOS
 
-- `povly-stream-macos-arm64.tar.gz` — Apple Silicon; первый запуск: `xattr -d com.apple.quarantine povly-stream`
+            - `povly-stream-macos-arm64.tar.gz` — Apple Silicon; первый запуск: `xattr -d com.apple.quarantine povly-stream`
 
-Целостность проверяется `checksums.txt`. Отправка сообщений — в планах (нужна OAuth-авторизация платформ), чтение чатов всех платформ работает.
+            Целостность проверяется `checksums.txt`. Отправка сообщений — в планах (нужна OAuth-авторизация платформ), чтение чатов всех платформ работает.
           files: dist/*
           token: ${{ secrets.POVLY_RELEASES_TOKEN }}
