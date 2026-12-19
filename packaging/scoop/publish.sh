@@ -21,6 +21,7 @@ TAG_ARG=()
 FIXTURE_ARGS=()
 
 log_info()  { echo "[scoop_publish][info] $*" >&2; }
+log_debug() { if [ "${RELEASE_META_LOG:-info}" = debug ]; then echo "[scoop_publish][debug] $*" >&2; fi; }
 notice()    { echo "::notice::$*"; }
 die()       { echo "[scoop_publish][error] $*" >&2; exit 1; }
 

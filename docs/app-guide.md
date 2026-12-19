@@ -107,6 +107,7 @@ Connecting → Online (точка + подпись), отключение с т�
 | deb/rpm (apt/dnf/zypper) | pkexec: polkit запросит пароль GUI-диалогом и выполнит обновление; при неудаче — терминал с готовой командой; если и терминала нет — подсказка + страница релизов |
 | Arch/CachyOS (pacman + AUR-хелпер: paru → yay → pikaur → trizen → aura) | терминал с готовой командой (`paru -S povly-stream-bin`); без хелпера — `sudo pacman -S` |
 | Flatpak | подсказка: центр приложений или `flatpak update` (из песочницы самообновление невозможно) |
+| AppImage | скачивание нового `.AppImage` с релизов; в артефактах есть `.zsync` — самообновление через `appimageupdatetool` |
 | системный путь без пакета (install.sh --system) | подсказка + страница релизов |
 
 **Как обновляться**:
@@ -119,6 +120,8 @@ Connecting → Online (точка + подпись), отключение с т�
 | Windows (setup.exe) | новый установщик поверх — Inno по AppId обновляет in-place; `winget upgrade` для winget-канала |
 | Windows (zip) | распаковать новый zip поверх |
 | macOS | `brew upgrade --cask povly-stream` |
+| NixOS | `nix profile upgrade` / `nix run github:povly/povly-stream-releases` |
+| AppImage | новый `.AppImage` поверх; либо `appimageupdatetool` (`.zsync` в релизе) |
 
 **Почему ничего не ломается**: установщики меняют только бинарник и
 «поставку» тем; каталог конфига (выбор темы, свои темы, токен) не

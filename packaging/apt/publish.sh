@@ -89,7 +89,7 @@ cp -a "$SCRIPT_DIR/conf" "$APT/conf"
 GNUPGHOME="$GNUPGHOME" reprepro -b "$APT" includedeb stable "$DEB"
 GNUPGHOME="$GNUPGHOME" reprepro -b "$APT" export stable
 [ -f "$APT/dists/stable/InRelease" ] || die "InRelease не создан"
-log_info "dists/stable готов: $(ls "$APT/pool/main/p/povly-stream" 2>/dev/null | head -1)"
+log_info "dists/stable готов: $(find "$APT/pool/main/p/povly-stream" -name '*.deb' 2>/dev/null | head -1)"
 
 DRY_RUN_ARGS=()
 if [ "$DRY_RUN" = yes ]; then DRY_RUN_ARGS=(--dry-run); fi

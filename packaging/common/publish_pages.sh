@@ -10,8 +10,6 @@
 
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-RELEASE_META="$SCRIPT_DIR/release_meta.sh"
 REPO_ARG="${REPO:-povly/povly-stream-releases}"
 DRY_RUN="no"
 KEEP_TEMP="no"

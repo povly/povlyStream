@@ -59,3 +59,27 @@
 
 - Основано на `.github/workflows/release.yml` @ d28214d (матрица ассетов не менялась после 7c03db0), сверено 2026-12-19.
 - Публичный релизный репо ещё не создан/не содержит релизов — после первого релиза сверить фактический список ассетов с этой таблицей (пометка для задачи 17: таблица «проверка → результат»).
+
+## Верификация (Task 17)
+
+Дата: 2026-12-19 · коммит релизной инфраструктуры: 746b35a. Окружения: host (Linux, jq/python3/docker), docker `debian:stable-slim`, docker `archlinux:base`, docker `fedora:latest`, docker `ruby:3-alpine`, docker `rhysd/actionlint`, docker `koalaman/shellcheck`.
+
+| Проверка | Инструмент | Результат |
+|---|---|---|
+| bash -n всех publish-скриптов (8 шт.) | bash | OK |
+| shellcheck 8 скриптов | docker koalaman/shellcheck:stable | SHELLCHECK_CLEAN (0 находок) |
+| release_meta.sh: поля/ошибки (T1–T7, вкл. живой 404) | fixtures + curl | OK, 7/7 |
+| apt/publish.sh dry-run: reprepro + подпись + gpg --verify InRelease | docker debian | OK — Good signature |
+| rpm/publish.sh dry-run: createrepo_c + подпись repomd + self-verify + KEY.gpg | docker debian | OK — Good signature |
+| winget: генерация 3 манифестов + validate + негативный sha | python3 | OK (баг indented-regex найден и починен) |
+| PKGBUILD: makepkg --printsrcinfo + сверка .SRCINFO | docker archlinux:base | OK (в т.ч. после metainfo-правки) |
+| cask: ruby -c | docker ruby:3-alpine | Syntax OK |
+| scoop: jq empty + jq-трансформ + jq -e валидация | jq 1.8.2 | OK |
+| nix: sed-обновление + hex→SRI | python3 | OK (nix flake check недоступен локально — CI) |
+| actionlint обоих workflow | docker rhysd/actionlint | release.yml: 3 pre-existing info; package-managers.yml: 0 |
+| py_compile: generate_manifests.py, update_metainfo.py | python3 3.14 | OK |
+| metainfo: xmllint well-formed + генерация <releases> из реального тега | xmllint, git | OK (v0.1.0) |
+| rpmbuild -bs (COPR SRPM) | docker fedora | OK: povly-stream-0.2.0-1.fc45.src.rpm |
+| AUR publish.sh: git clone/push runtime | — | NOT RUN локально: permission-блок harness на git clone/push; ядро (sed, guards, .SRCINFO) проверено; полный прогон — в CI |
+| release_meta.sh против живого релиза | — | BLOCKED: репо релизов ещё не существует; повторить после первого релиза |
+| publish_pages.sh: push в gh-pages | — | NOT RUN локально (git push заблокирован harness); guard-путь проверен |

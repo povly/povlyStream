@@ -37,6 +37,26 @@ RUST_LOG=info ./target/release/povly-stream
 - **Досье зрителя Twitch** — карточка по клику на автора: профиль и история
   (Helix REST, токен по желанию), «подозрительные» статусы (EventSub WS).
 
+## Установка
+
+Готовые сборки — в [релизах](https://github.com/povly/povly-stream-releases/releases);
+`install.sh` сам выбирает вариант под уровень CPU (x86-64 v1–v4).
+
+| Платформа | Способ |
+|-----------|--------|
+| Arch / Manjaro / CachyOS | `paru -S povly-stream-bin` (AUR) |
+| Ubuntu / Debian / Mint | свой APT-репозиторий (см. `docs/packaging.md`) |
+| Fedora / openSUSE | свой RPM-репозиторий или COPR (`docs/packaging.md`) |
+| NixOS | `nix run github:povly/povly-stream-releases` |
+| Linux (любой) | `curl -fsSL <install.sh из релиза> \| bash` |
+| Windows 10/11 | `winget install PovlyStream` либо setup.exe из релиза |
+| Windows (Scoop) | свой bucket (`docs/packaging.md`) |
+| macOS 12+ | `brew tap povly/tap && brew install --cask povly-stream` |
+
+Каналы обновляются автоматически после каждого релиза
+(`package-managers.yml`); инструкция сопровождающего по включению
+каналов — [`docs/packaging.md`](docs/packaging.md).
+
 ## Токены
 
 MVP читает чаты **без токенов**. Единственный опциональный токен — Twitch Helix

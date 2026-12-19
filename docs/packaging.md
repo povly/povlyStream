@@ -1,356 +1,283 @@
 # Пакетные менеджеры: интеграция по дистрибутивам
 
-> Как попасть в пакетные менеджеры разных платформ при модели «два
-> репозитория» (исходники приватные, релизы публичные): всё строится на
-> **готовых артефактах релизов** — исходники не нужны. deb/rpm уже
-> собираются (`nfpm.yaml`); здесь — способы «поставить и обновляться
-> автоматически» на каждом канале.
+> Модель «два репозитория»: исходники приватные (`povlyStream`), релизы
+> публичные (`povly-stream-releases`). Каналы потребляют **готовые
+> артефакты** — исходники нигде не нужны. Автоматизация после первой
+> (ручной) подачи: `.github/workflows/package-managers.yml` срабатывает
+> после каждого релиза и обновляет все каналы.
+>
+> Контракт артефактов релиза — `packaging/README.md`. Рецепты каналов и
+> их локальные проверки — `packaging/<канал>/README.md`.
 
 ## Матрица каналов
 
-| Канал | Платформа | Трудоёмкость | Обновление | Исходники нужны |
-|-------|-----------|--------------|------------|-----------------|
-| AUR `povly-stream-bin` | Arch/Manjaro/**CachyOS** | низкая | yay/paru | нет |
-| winget | Windows | низкая | winget upgrade | нет |
-| Homebrew cask (свой tap) | macOS | низкая | brew upgrade | нет |
-| Scoop bucket (свой) | Windows | низкая | scoop update | нет |
-| APT-репозиторий | Debian/Ubuntu/Mint | средняя | apt upgrade | нет |
-| RPM-репозиторий | Fedora/openSUSE | средняя | dnf upgrade | нет |
-| Nix flake | NixOS | средняя | nix | нет |
-| COPR | Fedora | средняя | dnf | **да** |
-| Flatpak (Flathub) | Linux все | высокая | flatpak update | **да** |
-| Snap Store | Linux все | средняя | snap refresh | нет |
+| Канал | Платформа | Первая подача | Последующие релизы | Исходники |
+|-------|-----------|---------------|--------------------|-----------|
+| AUR `povly-stream-bin` | Arch/Manjaro/CachyOS | 🖐 аккаунт + SSH-ключ + первый push | ✅ CI (git push в AUR) | нет |
+| winget | Windows | 🖐 PR в microsoft/winget-pkgs + ревью | ✅ CI (winget-releaser) | нет |
+| Homebrew tap (свой) | macOS | 🖐 репо `homebrew-tap` + первый cask | ✅ CI (коммит в tap) | нет |
+| Scoop bucket (свой) | Windows | 🖐 репо `scoop-bucket` + первый манифест | ✅ CI (коммит в bucket) | нет |
+| APT-репозиторий | Debian/Ubuntu/Mint | 🖐 GPG-ключ в секреты CI | ✅ CI (reprepro + gh-pages) | нет |
+| RPM-репозиторий | Fedora/openSUSE | 🖐 тот же GPG-ключ | ✅ CI (createrepo_c + gh-pages) | нет |
+| Nix flake | NixOS | 🖐 `nix/` в релизном репо | ✅ CI (version+hash) | нет |
+| AppImage (zsync) | Linux все | ✅ уже собирается | ✅ уже собирается | нет |
+| AppImageHub | Linux все | 🖐 PR в appimage.github.io | ⚠️ отложено до стабилизации | нет |
+| COPR | Fedora | 🖐 аккаунт Fedora + SRPM | ⚠️ опционально, вручную (build_srpm.sh) | нет¹ |
+| Flatpak (Flathub) | Linux все | 🖐 PR + ревью + manifest | ✅ после принятия без повторной подачи | нет² |
+| Snap | Linux все | — | отложен | нет |
 
-**Рекомендуемый минимум на старте: AUR-bin + winget + Homebrew cask** —
-все три не требуют исходников и работают прямо из артефактов релизов.
-Файлы релиза уже содержат всё нужное: в Linux-архивах лежат
-`povly-stream`, `themes/`, `povly-stream.desktop` и иконки PNG.
+¹ COPR требует публичный **рецепт сборки** (SRPM), а не исходники: `Source0`
+указывает на публичный артефакт релиза (`packaging/rpm/povly-stream.spec`).
+² Flathub допускает проприетарные приложения (case-by-case): нужен публичный
+manifest, metainfo и ревью — см. `packaging/flathub/README.md`.
 
-## Какой дистрибутив → что делать (шпаргалка)
+---
 
-| Дистрибутив | Способ | Команда пользователя |
-|-------------|--------|----------------------|
-| **CachyOS** | AUR `povly-stream-bin` (Arch-основы) + уровни v3/v4 из релиза | `paru -S povly-stream-bin` |
-| **Arch / Manjaro / EndeavourOS** | AUR `povly-stream-bin` | `yay -S povly-stream-bin` |
-| **Ubuntu 22.04+/Debian 12+** | deb из релиза | `sudo dpkg -i povly-stream-linux-amd64.deb` |
-| **Debian/Ubuntu/Mint** (авто-обновления) | APT-репозиторий (GPG, GitHub Pages) | `sudo apt install povly-stream` |
-| **Fedora** | rpm из релиза | `sudo dnf install ./povly-stream-linux-amd64.rpm` |
-| **openSUSE** | rpm из релиза | `sudo zypper install ./povly-stream-linux-amd64.rpm` |
-| **NixOS** | flake (fetchurl + autoPatchelf) | `nix run github:povly/povly-nix` |
-| **Windows 10/11** | winget (или setup.exe) | `winget install PovlyStream` |
-| **Windows (Scoop)** | свой bucket | `scoop install povly-stream` |
-| **macOS 12+** | Homebrew cask | `brew install --cask povly-stream` |
-| **любой Linux (portable)** | tar.gz из релиза | распаковать, `./povly-stream` (`themes/` рядом) |
+## Пошаговая инструкция владельца: что и как делать руками
 
-Заметки по железу: на CachyOS для максимум-производительности качать
-вариант `-v3`/`-v4` из релиза или собирать с `target-cpu=native`
-(`docs/releases.md`); уровни v2/v3/v4 — только для CPU с SSE4.2/AVX2/
-AVX-512 соответственно (список — `docs/releases.md`, раздел
-«Варианты x86-64»).
+> Порядок подобран так, чтобы каждый шаг был маленьким и проверяемым.
+> После шагов 0–2 пакетная инфраструктура уже полезна пользователям;
+> остальное добавляется по желанию.
 
-## Arch / Manjaro / CachyOS — AUR (`povly-stream-bin`)
+### Шаг 0. Релизный репозиторий и первый релиз (база для всего)
 
-AUR — путь для CachyOS (устанавливается `paru -S povly-stream-bin`,
-обновляется вместе с системой). Регистрация аккаунта на
-aur.archlinux.org, затем:
+1. Создать **публичный** репозиторий `povly-stream-releases` (пустой).
+2. В приватном `povlyStream`: **Settings → Secrets and variables → Actions**:
+   - Variable `POVLY_RELEASES_REPO` = `povly/povly-stream-releases`;
+   - Secret `POVLY_RELEASES_TOKEN` — PAT (classic) со скоупом `repo`,
+     владелец = аккаунт, который может пушить в релизный репо.
+3. Первый релиз:
 
-```bash
-git clone ssh://aur@aur.archlinux.org/povly-stream-bin.git
-cd povly-stream-bin
-```
+   ```bash
+   git tag v0.1.0 && git push origin v0.1.0   # Release соберёт и опубликует
+   ```
 
-`PKGBUILD` (скачивает готовый tar.gz релиза):
+4. Проверить: на странице релиза лежат `povly-stream-linux-amd64.tar.gz`,
+   `.deb`, `.rpm`, `.flatpak`, `.AppImage`, windows zip/setup.exe,
+   `install.sh`, `checksums.txt`. Сверить с таблицей контракта
+   (`packaging/README.md`).
+5. Смоук: `curl -fsSL <ссылка install.sh> | bash` в домашний каталог
+   (`--system` — в /usr, `--uninstall` — удалить).
 
-```bash
-# Maintainer: Anatoly Porshnyov <povly19995@gmail.com>
-pkgname=povly-stream-bin
-pkgver=0.1.0
-pkgrel=1
-pkgdesc="Мультичат стримов: Twitch, YouTube, Kick, VK Video (готовый бинарник)"
-arch=('x86_64')
-url="https://github.com/povly/povly-stream-releases"
-license=('LicenseRef-Proprietary')
-depends=('libx11' 'libxcb' 'libxkbcommon' 'libxkbcommon-x11' 'openssl')
-source=("$pkgname-$pkgver.tar.gz::$url/releases/download/v$pkgver/povly-stream-linux-amd64.tar.gz")
-sha256sums=('')  # заполнить: sha256sum архива (или updpkgsums)
+### Шаг 1. AUR (CachyOS / Arch / Manjaro)
 
-package() {
-	install -Dm755 povly-stream-linux-amd64/povly-stream \
-		"$pkgdir/usr/bin/povly-stream"
-	install -Dm644 povly-stream-linux-amd64/themes/*.json \
-		-t "$pkgdir/usr/share/povly-stream/themes"
-	install -Dm644 povly-stream-linux-amd64/povly-stream.desktop \
-		"$pkgdir/usr/share/applications/povly-stream.desktop"
-	install -Dm644 povly-stream-linux-amd64/povly-stream-256.png \
-		"$pkgdir/usr/share/icons/hicolor/256x256/apps/povly-stream.png"
-	install -Dm644 povly-stream-linux-amd64/povly-stream-128.png \
-		"$pkgdir/usr/share/icons/hicolor/128x128/apps/povly-stream.png"
-}
-```
+1. Аккаунт: [aur.archlinux.org/register](https://aur.archlinux.org/register/).
+2. Отдельный SSH-ключ и профиль:
 
-Сгенерировать метаданные и запушить:
+   ```bash
+   ssh-keygen -f ~/.ssh/aur
+   # публичный ~/.ssh/aur.pub вставить в профиль → My Account → SSH Keys
+   cat >> ~/.ssh/config <<'EOF'
+   Host aur.archlinux.org
+     IdentityFile ~/.ssh/aur
+     User aur
+   EOF
+   ```
 
-```bash
-makepkg --printsrcinfo > .SRCINFO
-git add PKGBUILD .SRCINFO && git commit && git push
-```
+3. Первая подача по `packaging/aur/README.md` (клон пустого репо →
+   `PKGBUILD` + `LICENSE` + `.SRCINFO` → push). Версию/sha256 подставить
+   через `packaging/common/release_meta.sh`.
 
-Обновление версии: `pkgver=…` + `pkgrel=1` + `updpkgsums` + новая
-`.SRCINFO`. Для CachyOS-железа продвинутые пользователи могут собрать
-из AUR с `-C target-cpu=native` (см. `docs/releases.md`) — AUR
-поддерживает `makepkg` с пользовательскими опциями через
-`RUSTFLAGS` в `makepkg.conf`/окружении.
+   ```bash
+   git -c init.defaultBranch=master clone ssh://aur@aur.archlinux.org/povly-stream-bin.git
+   ```
 
-## CachyOS: как настроить v1–v4
+4. После первой подачи: приватный ключ в секрет CI `AUR_SSH_PRIVATE_KEY`.
+5. Проверка: `paru -S povly-stream-bin` (или yay) на Arch-машине.
 
-### Шаг 1 — узнать уровень своего CPU
+### Шаг 2. winget (Windows 10/11)
 
-```bash
-# свежий glibc сам перечисляет уровни (supported = ваш максимум):
-/lib64/ld-linux-x86-64.so.2 --help | grep -E 'x86-64-v[234]'
-# грубая проверка по флагам:
-grep -q avx512f /proc/cpuinfo && echo 'v4-совместим'; \
-grep -q avx2 /proc/cpuinfo && echo 'v3-совместим'; \
-grep -q sse4_2 /proc/cpuinfo && echo 'v2-совместим'
-```
+1. Fork [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) под аккаунтом `povly`.
+2. Сгенерировать манифесты версии (локально, из `checksums.txt` релиза):
 
-### Как это устроено в самом CachyOS (для понимания аналогии)
+   ```bash
+   python3 packaging/winget/generate_manifests.py \
+     --version 0.1.0 --checksums checksums.txt --out /tmp/winget --layout pkgs
+   python3 packaging/winget/generate_manifests.py --validate /tmp/winget
+   ```
 
-CachyOS собирает свои репозитории по уровням: основной `cachyos`
-(x86-64-v2-совместимый) и отдельные `[cachyos-v3]` / `[cachyos-v4]` в
-`/etc/pacman.conf` — установщик ОС сам дописывает их, если CPU
-поддерживает, и pacman берёт пакеты максимального доступного уровня.
-Наши релизы работают так же, только уровень выбирается **суффиксом
-файла**, а не отдельным репозиторием: `povly-stream-linux-amd64{-v2,-v3,-v4}`.
+3. Положить 3 файла в fork: `manifests/p/PovlyStream/PovlyStream/0.1.0/`
+   → PR в `master` (гайд: doc/FirstContribution.md в winget-pkgs).
+4. На Windows проверить перед PR: `winget install --manifest … -e` и
+   `winget validate`.
+5. CLA-бот → автовалидация → ревью. После принятия:
+   - Secret `WINGET_TOKEN` — **classic** PAT со скоупами
+     `public_repo` + `workflow`.
+6. Проверка: следующая версия → `package-managers.yml` сам откроет PR;
+   локально `winget upgrade` подхватит после мержа.
 
-### Шаг 2 — поставить povly-stream нужного уровня
+### Шаг 3. Homebrew tap (macOS 12+, Apple Silicon)
 
-| Кто вы | Путь |
-|--------|------|
-| Обычный пользователь CachyOS/Arch | AUR `povly-stream-bin` — базовый, работает на любом CPU |
-| Хочу максимум от своего железа | скачать из релиза `povly-stream-linux-amd64-v4.tar.gz` (или `-v3` по шагу 1) — распаковать, `themes/` рядом, `.desktop` в комплекте |
-| Владелец исходников (вы) | локальная сборка с native:
+1. Создать публичный пустой репо `povly/homebrew-tap` (ветка `main`).
+2. Скопировать `packaging/homebrew/Casks/povly-stream.rb` в
+   `Casks/povly-stream.rb`, подставив version/sha256 из `checksums.txt`
+   (артефакт `povly-stream-macos-arm64.tar.gz`). Закоммитить.
+3. Secret `TAP_TOKEN` — fine-grained PAT (Contents: read/write, только этот репо).
+4. Проверка на Mac:
 
-```bash
-RUSTFLAGS="-C target-cpu=native" cargo build --release
-# подберёт максимум вашего CPU (CachyOS v4-железо → AVX-512 и т.д.)
-```
+   ```bash
+   brew tap povly/tap && brew install --cask povly-stream
+   ```
 
-Важно: `povly-stream-bin` из AUR — **бинарный** пакет (внутри готовый
-артефакт релиза), поэтому «пересобрать под себя» из него нельзя —
-native-вариант только из исходников или готовый `-vN` артефакт.
-Собирать `-C target-cpu=native` в PKGBUILD для всех не имеет смысла:
-native у каждого свой.
+   Gatekeeper при первом запуске снимается `xattr -d com.apple.quarantine`
+   (caveat в cask подсказывает).
 
-### Авто-установка одной командой (как в CachyOS)
+### Шаг 4. Scoop bucket (Windows portable)
 
-`packaging/linux/install.sh` публикуется ассетом каждого релиза и делает
-то же, что установщик CachyOS: сам определяет уровень CPU (glibc
-`--help` + `/proc/cpuinfo`), качает соответствующий вариант
-(v4/v3/v2/базовый), проверяет sha256 по `checksums.txt` и ставит
-бинарник, темы, `.desktop` (с абсолютным Exec) и иконки:
+1. Создать публичный пустой репо `povly/scoop-bucket` (ветка `main`).
+2. Скопировать `packaging/scoop/bucket/povly-stream.json` в
+   `bucket/povly-stream.json`, подставив version/hash. Закоммитить.
+3. Secret `BUCKET_TOKEN` — аналогично TAP_TOKEN.
+4. Проверка: `scoop bucket add povly https://github.com/povly/scoop-bucket && scoop install povly-stream`.
 
-```bash
-curl -fsSL <ссылка install.sh из релиза> | bash   # в ~/.local
-./install.sh --system                             # в /usr (sudo)
-./install.sh v0.2.0                               # конкретная версия
-./install.sh --uninstall                          # удаление (конфиг не трогается)
-```
+### Шаг 5. APT и RPM-репозитории (Debian/Ubuntu/Mint, Fedora/openSUSE)
 
-Темы: стандартные — в `<data>/povly-stream/themes` (обновляются при
-переустановке), пользовательские правки — в каталоге конфига,
-не затрагиваются. Обновление = повторный запуск.
-`POVLY_RELEASES_REPO` внутри — константа: замените `povly` после
-настройки релизного репозитория.
+1. GPG-ключ подписи репозитория (можно один на оба канала):
 
-## Debian/Ubuntu/Mint — APT-репозиторий (продвинутый вариант)
+   ```bash
+   gpg --batch --gen-key <<'EOF'
+   %no-protection
+   Key-Type: RSA
+   Key-Length: 4096
+   Name-Real: povly-stream repo
+   Name-Email: povly19995@gmail.com
+   Expire-Date: 0
+   %commit
+   EOF
+   # секрет в CI:
+   gpg --list-secret-keys --with-colons | awk -F: '/^sec/{print $5; exit}'  # KEYID
+   gpg --export-secret-keys --armor <KEYID> | base64 -w0   # → Secret GPG_PRIVATE_KEY
+   ```
 
- deb лежит в релизе — `sudo dpkg -i …deb` уже работает. Для
-`apt upgrade` нужен собственный репозиторий: GitHub Pages публичного
-релизного репо раздаёт статику — там можно держать apt-метаданные.
+   (`%no-protection` — ключ без passphrase: защита уровнем CI-секрета,
+   обычная практика для подписи репозиториев.)
 
-```bash
-# в CI/локально: собрать индексы поверх папки с deb
-dpkg-scanpackages --multiversion . > Packages
-gzip -k Packages
-# + обязательна GPG-подпись Release-файла (apt ругается на unsigned)
-gpg --detach-sign --armor -o InRelease Release  # упрощённо: см. reprepro/aptly
-```
+2. Первый прогон `package-managers.yml` по тегу выложит в gh-pages и
+   `apt/`, и `rpm/`, и `KEY.gpg` рядом.
+3. Проверка (Ubuntu/Debian/Mint):
 
-Пользователь:
+   ```bash
+   curl -fsSL https://povly.github.io/povly-stream-releases/apt/KEY.gpg \
+     | sudo gpg --dearmor -o /usr/share/keyrings/povly-stream.gpg
+   echo "deb [signed-by=/usr/share/keyrings/povly-stream.gpg] https://povly.github.io/povly-stream-releases/apt stable main" \
+     | sudo tee /etc/apt/sources.list.d/povly-stream.list
+   sudo apt update && sudo apt install povly-stream
+   ```
 
-```bash
-curl -fsSL https://povly.github.io/povly-stream-releases/apt/KEY.gpg \
-  | sudo gpg --dearmor -o /usr/share/keyrings/povly-stream.gpg
-echo "deb [signed-by=/usr/share/keyrings/povly-stream.gpg] https://povly.github.io/povly-stream-releases/apt ./" \
-  | sudo tee /etc/apt/sources.list.d/povly-stream.list
-sudo apt update && sudo apt install povly-stream
-```
+4. Проверка (Fedora): `packaging/rpm/README.md` (dnf config-manager +
+   `rpm --import`); (openSUSE): `zypper ar`.
 
-Без GPG-ключа apt будет выдавать предупреждения/отказ — ключ генерируется
-один раз и живёт в секретах CI. Альтернатива без своего репо: PPA нельзя
-(исходники закрыты), но можно сторонние PPA-зеркала — не рекомендуется.
+### Шаг 6. Nix flake (NixOS)
 
-## Fedora/openSUSE — RPM и COPR
+1. В релизном репо: каталог `nix/` ← `packaging/nix/flake.nix`.
+   Плейсхолдеры можно оставить — CI закроет при первом прогоне.
+2. Проверка: `nix run github:povly/povly-stream-releases`.
 
-- Прямая установка уже работает: `sudo dnf install ./povly-stream-linux-amd64.rpm`.
-- Свой RPM-репозиторий — как apt: `createrepo_c` поверх папки rpm на
-  GitHub Pages, `/etc/yum.repos.d/povly-stream.repo` (подпись GPG
-  аналогично).
-- **COPR** требует публичные исходники (собирает SRPM из git) — пока
-  репозиторий кода приватный, недоступно. Разблокируется, если когда-нибудь
-  откроете исходники или заведёте публичное зеркало исходников релизов.
+### Шаг 7. Проверка автоматизации целиком
 
-## NixOS — flake
+1. Поднять версию (`cargo smart-release`/руками) → тег `v0.1.1` → push.
+2. Дождаться: `Release` → `Package managers` (секунд 20 — все каналы).
+3. Каналы без секретов покажут `::notice::…skipped` — это норма;
+   добавите секрет — канал включится сам.
+4. AUR: `paru -Syu` видит `povly-stream-bin 0.1.1` (после шагов 1).
 
-```nix
-{
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-  outputs = { self, nixpkgs }:
-    let
-      system = "x86_64-linux";
-      pkgs = nixpkgs.legacyPackages.${system};
-    in {
-      packages.${system}.default = pkgs.stdenv.mkDerivation {
-        name = "povly-stream";
-        version = "0.1.0";
-        src = pkgs.fetchurl {
-          url = "https://github.com/povly/povly-stream-releases/releases/download/v0.1.0/povly-stream-linux-amd64.tar.gz";
-          sha256 = pkgs.lib.fakeSha256; # первый запуск подскажет хеш
-        };
-        sourceRoot = "povly-stream-linux-amd64";
-        nativeBuildInputs = [ pkgs.autoPatchelfHook ];
-        buildInputs = with pkgs; [
-          stdenv.cc.cc libxcb libxkbcommon libxkbcommon-x11 openssl
-          xorg.libX11 libGL
-        ];
-        installPhase = ''
-          install -Dm755 povly-stream $out/bin/povly-stream
-          cp -r themes $out/share/povly-stream/themes
-        '';
-      };
-    };
-}
-```
+### Таблица секретов и переменных CI
 
-Двоичный пакет: `autoPatchelfHook` переписывает пути к glibc/OpenSSL.
-Ключ OpenSSL в buildInputs обязателен — нативный WS Kick идёт через
-OpenSSL (tokio-tungstenite native-tls).
+| Имя | Тип | Что это | Для какого канала |
+|-----|-----|---------|-------------------|
+| `POVLY_RELEASES_REPO` | Variable | `owner/name` релизного репо | все |
+| `POVLY_RELEASES_TOKEN` | Secret | PAT (classic, `repo`) на релизный репо | publish + apt/rpm/nix/pages |
+| `AUR_SSH_PRIVATE_KEY` | Secret | приватный ключ аккаунта AUR | aur |
+| `WINGET_TOKEN` | Secret | classic PAT (`public_repo`+`workflow`) | winget |
+| `TAP_TOKEN` | Secret | PAT на `homebrew-tap` | tap |
+| `BUCKET_TOKEN` | Secret | PAT на `scoop-bucket` | bucket |
+| `GPG_PRIVATE_KEY` | Secret | `gpg --export-secret-keys --armor … \| base64 -w0` | apt/rpm |
+| `GPG_PASSPHRASE` | Secret | пусто, если ключ без passphrase | apt/rpm |
 
-## macOS — Homebrew cask (свой tap)
+---
 
-```bash
-# свой публичный репо povly/homebrew-tap, файл Casks/povly-stream.rb
-cask "povly-stream" do
-  version "0.1.0"
-  sha256 "…" # sha256 архива tar.gz
-  url "https://github.com/povly/povly-stream-releases/releases/download/v#{version}/povly-stream-macos-arm64.tar.gz"
-  name "PovlyStream"
-  desc "Stream chats in one window: Twitch, YouTube, Kick, VK"
-  homepage "https://github.com/povly/povly-stream-releases"
+## Каналы: детали
 
-  binary "povly-stream-macos-arm64/povly-stream"
-end
-```
+Коротко здесь; пошагово — `packaging/<канал>/README.md`.
 
-Пользователь: `brew tap povly/tap && brew install --cask povly-stream`.
+### Arch / Manjaro / CachyOS — AUR (`povly-stream-bin`)
 
-**Каверз Gatekeeper**: бинарь не подписан и не нотаризован — при первом
-запуске macOS блокирует. Сейчас снимается вручную
-(`xattr -d com.apple.quarantine povly-stream`); правильное решение —
-Apple Developer ID + `codesign` + notarization в CI (отдельная задача,
-нужен аккаунт Apple Developer $99/год).
+Суффикс `-bin` обязателен (prebuilt-пакет — правило ArchWiki). Зависимости
+`libx11 libxcb libxkbcommon libxkbcommon-x11 openssl`; файлы — бинарник в
+`/usr/bin`, темы, `.desktop`, иконки hicolor, metainfo. CachyOS-железо:
+AUR ставит baseline; максимум — `install.sh` (сам выберет v4/v3/v2) или
+сборка из исходников с `RUSTFLAGS="-C target-cpu=native"` (см.
+`docs/releases.md`).
 
-## Windows — winget
+### Windows — winget и Scoop
 
-Манифест подаётся PR'ом в публичный репозиторий
-`microsoft/winget-pkgs` (издатель = вы, вендор подтверждается по
-домену/репозиторию — для первого PR достаточно GitHub-аккаунта автора
-проекта). Три файла на версию, например
-`manifests/p/PovlyStream/PovlyStream/0.1.0/PovlyStream.PovlyStream.installer.yaml`:
+winget: Inno Setup per-user (`packaging/windows/installer.iss`, тихая
+установка поддерживается). Scoop: portable zip, `extract_dir`, ярлык,
+`checkver: github` + `autoupdate` с hash из `checksums.txt`.
 
-```yaml
-PackageIdentifier: PovlyStream.PovlyStream
-PackageVersion: 0.1.0
-Installers:
-  - Architecture: x64
-    InstallerType: inno
-    InstallerUrl: https://github.com/povly/povly-stream-releases/releases/download/v0.1.0/povly-stream-windows-amd64-setup.exe
-    InstallerSha256: <SHA256 установщика>
-    Scope: user
-```
+### macOS — Homebrew cask
 
-Плюс `…locale.yaml` (описание) и `…yaml` (метаданные). Пользователь:
-`winget install PovlyStream`, обновление — `winget upgrade`.
-Тихая установка Inno Setup поддерживается из коробки
-(`/VERYSILENT` — у нас per-user, см. `packaging/windows/installer.iss`).
+Tap без критериев нотабельности (официальный `homebrew/cask` требует
+30+ forks/watchers или 75+ stars — дорога на будущее). Бинарник без
+подписи: caveat с `xattr`; полное решение — Apple Developer ID +
+notarization в CI (отдельная задача, $99/год).
 
-## Windows — Scoop bucket (свой репозиторий)
+### Linux — APT/RPM-репозитории на GitHub Pages
 
-Публичный репо `povly/scoop-bucket`, файл `bucket/povly-stream.json`:
+`reprepro` (InRelease) и `createrepo_c` (подпись repomd) поверх gh-pages
+релизного репо; пользовательские команды — `packaging/apt/README.md` и
+`packaging/rpm/README.md`. Без GPG-ключа apt/dnf работать не будут —
+ключ обязателен.
 
-```json
-{
-  "version": "0.1.0",
-  "architecture": { "64bit": { "url": "https://github.com/povly/povly-stream-releases/releases/download/v0.1.0/povly-stream-windows-amd64.zip", "hash": "<SHA256 zip>" } },
-  "extract_dir": "povly-stream-windows-amd64",
-  "bin": "povly-stream.exe",
-  "shortcuts": [ [ "povly-stream.exe", "PovlyStream" ] ],
-  "checkver": { "github": "https://github.com/povly/povly-stream-releases" },
-  "autoupdate": { "architecture": { "64bit": { "url": "https://github.com/povly/povly-stream-releases/releases/download/v$version/povly-stream-windows-amd64.zip" } } }
-}
-```
+### Linux — NixOS
 
-Пользователь: `scoop bucket add povly https://github.com/povly/scoop-bucket`
-→ `scoop install povly-stream`. С `autoupdate` манифест обновляется
-одной правкой `version` (или ботом `scoop checkup`-подобным в CI).
+Flake с `fetchurl` + `autoPatchelfHook`; `openssl` в buildInputs
+обязателен (native-tls для Kick). Flake живёт в релизном репо.
 
-## Flatpak и Snap — почему не сейчас
+### Linux — AppImage
 
-- **Flathub** требует воспроизводимую сборку из **публичных исходников**
-  (manifest в репозитории Flathub) — при приватном коде не пройти.
-  Вариант «repack чужого бинарника» проходит только для проприетарного
-  софта с подтверждением прав — флатхаб-модерация попросит доказательства.
-- **Snap** — аккаунт издателя и snapcraft-манифест; бинарный repack
-  возможен, но store-модерация и крэденсиалы — отдельная возня. Отложить,
-  если спрос не появится.
+Уже собирается в релизе; с `updateinformation` + `.zsync` включается
+самообновление через `appimageupdatetool`. AppImageHub (каталог
+appimage.github.io) — подача отдельным PR, отложена до стабилизации.
 
-## Обновления: по каждой ОС, ничего не ломается
+### Fedora — COPR (опционально)
 
-Всё пользовательское живёт в каталоге конфига (`theme.json`, свои темы,
-`twitch.json`) — установщики его не трогают, поэтому обновление и
-удаление не теряют настройки. Приложение раз за запуск показывает
+SRPM собирает `packaging/rpm/build_srpm.sh` (docker fedora); `Source0`
+spec'а — публичный URL релиза, поэтому приватные исходники не мешают.
+Загрузка SRPM в COPR — вручную (автоматизации нет).
+
+## Flatpak и Snap — статус
+
+- **Flathub** проприетарные приложения допускает (case-by-case): нужен
+  публичный manifest, metainfo (готов), линтер и ревью permissions.
+  Отложено — см. `packaging/flathub/README.md` (критерии старта).
+- **Snap** — аккаунт издателя + snapcraft-манифест; бинарный repack
+  возможен, но store-модерация — отдельная возня. Отложен до спроса.
+
+## Обновления: ничего не ломается
+
+Пользовательское живёт в каталоге конфига (`theme.json`, свои темы,
+`twitch.json`) — ни один канал его не трогает. Приложение показывает
 уведомление о новой версии (`src/infrastructure/update_check.rs`).
 
 | Платформа | Как обновляться |
 |-----------|-----------------|
-| Из приложения | настройки → «Обновления»: portable — самообновление под свой уровень x86-64; Windows — запускает установщик; deb/rpm — pkexec (polkit-пароль), при неудаче терминал; pacman + хелперы (paru/yay/pikaur/trizen/aura, CachyOS/AUR) — терминал с готовой командой, без хелпера `sudo pacman -S`; Flatpak — подсказка; если всё недоступно — подсказка + страница релизов |
-| Linux (install.sh) | повторный запуск скрипта — новые темы добавляются, правки в конфиге сохраняются |
-| Linux (deb/rpm) | новый пакет поверх либо `apt/dnf upgrade` через свой репозиторий |
-| Arch/CachyOS (AUR) | `pacman -Syu` (AUR-хелпер подхватит) |
-| Windows (setup.exe) | новый установщик поверх — Inno обновляет in-place по AppId; `winget upgrade` |
-| Windows (zip/Scoop) | новый zip поверх / `scoop update` |
+| Из приложения | настройки → «Обновления»: portable — самообновление под уровень CPU; Windows — запускает установщик; deb/rpm — pkexec (polkit); pacman-хелперы (paru/yay/…) — терминал с готовой командой; AppImage — appimageupdatetool (.zsync); иначе — страница релизов |
+| install.sh | повторный запуск (новые темы добавляются, конфиг сохраняется) |
+| deb/rpm | `apt/dnf upgrade` через свой репозиторий |
+| Arch/CachyOS | `pacman -Syu` (AUR-хелпер подхватит) |
+| Windows setup | установщик поверх (Inno по AppId); `winget upgrade` |
+| Windows zip | новый zip поверх; `scoop update` |
 | macOS | `brew upgrade --cask povly-stream` |
+| NixOS | `nix profile upgrade` / `nix run` |
 
 Полный пользовательский разбор — `docs/app-guide.md` (§7).
 
-## Автоматизация (следующий шаг)
+## Диагностика
 
-Один workflow (`package-managers.yml`) по завершении релиза:
-1. считает sha256 артефактов;
-2. открывает PR в winget-pkgs с манифестами новой версии;
-3. коммитит новый `pkgver` в AUR (`git push` в aur-remote с SSH-ключом
-   в секретах);
-4. обновляет cask/bucket в своих tap-репозиториях (deploy key).
-
-Пока версий мало (ежемесячные теги) — руками хватает; автоматизировать
-стоит, когда релизы станут регулярными.
-
-## Чек-лист первого запуска интеграции
-
-1. Заменить `povly` во всех примерах на реальный owner релизного репо.
-2. AUR: аккаунт → создать `povly-stream-bin` → PKGBUILD/.SRCINFO → push.
-3. winget: PR с манифестами 3 файлов в winget-pkgs.
-4. Homebrew: репо `homebrew-tap` → cask → «инструкция на сайте».
-5. Проверить обновление: поднять `pkgver` в PKGBUILD → `paru -Syu`
-   подхватывает; `winget upgrade` видит новую версию.
+- Логи каналов: Actions → `Package managers` → конкретный job; пропуски
+  — `::notice::…` с причиной (нет секрета / первый PR не принят /
+  версия уже опубликована).
+- Локальная проверка любого канала: `packaging/<канал>/publish.sh
+  --dry-run --keep-temp` (+ `--release-json/--checksums-file` фикстуры
+  без сети). Сводная таблица проверок — `packaging/README.md` §Верификация.
