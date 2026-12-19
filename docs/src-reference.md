@@ -77,8 +77,11 @@ src/
 | `MAX_MESSAGE_LEN = 500`, `MessageError` | Empty / TooLong / UnknownPlatform | самый строгий лимит; unicode по символам |
 | `ChatMessage::new(...)` + `with_channel_id` | единственный конструктор с инвариантами; channel_id платформенный | правила в модели, не в адаптерах |
 | `NativeEmote { id, start, end, url }` + `with_url` | родной смайл в тексте; `url` — прямая ссылка для платформ без CDN-шаблона (YouTube emoji-runs, Kick) | решение 2026-12-18: смайлы в сообщениях всех платформ |
+| `ChatMessage::with_id` | платформенный id сообщения (Twitch msg-id, Kick uuid, YouTube renderer id) | ключ реальных удалений (Task 17/20) |
 | `Author` (`display_name()`, `is_moderator()`) | богатая модель автора | бейджи/цвет приходят из адаптеров |
-| `ChatEvent` | Message / System / Connected / Disconnected | lifecycle синтезирует хаб |
+| `Badge { kind, version, image }` / `BadgeImage` | бейдж автора: тип + версия тега (`subscriber/12` — тиры сабов 1–24) + картинка/тултип | Task 18: rich-структура вместо плоского enum |
+| `BadgeSet`/`BadgeVersion`, `resolve_badge_image` | наборы бейджей платформы (Helix `chat/badges/*`); резолв: канальные перекрывают глобальные, точная версия — иначе первая | чистая функция — тесты без сети |
+| `ChatEvent` | Message / System (+ `accent`) / Connected / Disconnected / `MessageDeleted` / `PlatformStatus` / `SuperChat` | lifecycle синтезирует хаб; SuperChat (Task 20) — структурированная сумма с цветом уровня YouTube |
 
 ## `src/chat/transport.rs` — порт
 
@@ -101,8 +104,8 @@ src/
 
 | Элемент | Что делает | Почему так |
 |---------|-----------|------------|
-| `transport.rs::TwitchIrcTransport` | анонимный вход (`ClientConfig::default()`), `server_message_to_event`: Privmsg → модель, Notice/UserNotice → System, служебные IRC — тихо | чтение без токена; строгие теги Twitch учтены в фикстурах |
-| `helix.rs::HelixClient` | `users`, история сообщений канала, `moderation/banned` (метод готов, отклонён пользователем) | досье зрителя; Bearer из `HelixCredentials` |
+| `transport.rs::TwitchIrcTransport` | анонимный вход (`ClientConfig::default()`), `server_message_to_event`: Privmsg → модель (с id сообщения и бейджами из тега), Notice/UserNotice → System, `ClearMsg` → MessageDeleted, служебные IRC — тихо | чтение без токена; twitch-irc 6.2 парсит CLEARMSG в отдельный вариант (Task 21), строгие теги учтены в фикстурах |
+| `helix.rs::HelixClient` | `users`/`me`, `global/channel_chat_badges` (Task 18), `moderation/banned` (метод готов, вызов — фаза авторизации) | досье зрителя и бейджи; Bearer из `HelixCredentials` |
 | `helix.rs::HelixCredentials::load()/save()` | токен в файле 0600 | безопасность токенов (integrations §9) |
 | `eventsub.rs::EventSubClient` | WS `eventsub.wss.twitch.tv`: welcome/ping/keepalive, подписки каналов | suspicious-статусы (low-trust, баны в связанных каналах) |
 | `eventsub.rs::SuspiciousStatus` | `user_id`/`user_login`/`shared_ban_channels` | ключ карты `AppState::suspicious` |
@@ -113,8 +116,8 @@ src/
 |---------|-----------|------------|
 | `bootstrap.rs::bootstrap(target, http)` | GET `watch?v=` или `/@handle/live`; скан `ytInitialData`/`ytcfg` подсчётом скобок (не жадный regex); cookie `CONSENT=YES+` | без токена; лимит тела 16 МБ |
 | `models.rs::normalize_input` | video id (11 симв.) / `@хэндл` / URL → `YoutubeTarget` | три формы ввода пользователя |
-| `models.rs` (renderer'ы) | `LiveChatTextMessageRenderer`, PaidMessage/PaidSticker/Membership — `#[serde(default)]` | неполные ответы не роняют парсер |
-| `transport.rs::YouTubeChatTransport` | polling `get_live_chat`, пауза **ровно `timeoutMs`** (дедлайн между `next_event`); суперчат/мембершип → System; пустой `continuations` → None; невалидный токен → re-bootstrap | темпом управляет сервер YouTube |
+| `models.rs` (renderer'ы) | `LiveChatTextMessageRenderer` (+header-форма), PaidMessage/PaidSticker/Membership — `#[serde(default)]`; `id` renderer'а + `authorBadges`/`badges` (Task 20) | неполные ответы не роняют парсер; бейджи → доменный `Badge` |
+| `transport.rs::YouTubeChatTransport` | polling `get_live_chat`, пауза **ровно `timeoutMs`** (дедлайн между `next_event`); суперчат/стикер → `SuperChat` (сумма + цвет уровня `superchat_color`), мембершип → System; пустой `continuations` → None; невалидный токен → re-bootstrap | темпом управляет сервер YouTube |
 
 ## `src/kick/` — Kick
 
@@ -122,7 +125,7 @@ src/
 |---------|-----------|------------|
 | `api.rs::KickApi` | `chatroom_id` + `channel_profile` (`GET /api/v2/channels/<slug>`: аватар, followers, livestream); **через системный curl** (`tokio::process`) | WAF Kick блокирует reqwest на kick.com по TLS-отпечатку (эмпирика 2026-12-18/19) |
 | `realtime.rs::KickRealtimeApi` | `resolve_connection` (WS-URL) + `guest_token` (JWT 45 мин) — `web.kick.com/api/v1/realtime/*`; reqwest-основной, curl-fallback; uuid client_id без зависимостей; JWT не логируется | web.kick.com reqwest пропускает (проба 2026-12-19); full-протокол — `docs/research/api-notes.md` |
-| `transport.rs::KickChatTransport` | Centrifugo-WS: connect/subscribe `chatrooms.<id>.v2`, ping `{}`↔`{}`, refresh JWT, коды закрытия; `ChatMessageEvent`/`MessageDeleted`/`Subscription`/`UserBanned`; emote-токены `[emote:<id>:<name>]` → `fullsize`; Origin+UA на handshake | гостевой протокол без аккаунта (KICK.md §6.1, живая проба 2026-12-19); native-tls для WS (kickterino) |
+| `transport.rs::KickChatTransport` | Centrifugo-WS: connect/subscribe `chatrooms.<id>.v2` + `channel.<id>` (live) + `chatroom_<id>` (подарки/награды, Task 19), ping `{}`↔`{}`, refresh JWT, коды закрытия; `ChatMessageEvent`/`MessageDeleted`/`Subscription`/`UserBanned` + подарки/пины → System с акцентом (lenient-парсеры); emote-токены `[emote:<id>:<name>]` → `fullsize`; Origin+UA на handshake | гостевой протокол без аккаунта (KICK.md §6.1, живая проба 2026-12-19); native-tls для WS (kickterino) |
 
 ## `src/vk/` — VK Видео Live (экспериментально)
 
@@ -140,15 +143,16 @@ src/
 | `provider.rs::EmoteProvider` | порт: глобальный + канальный наборы | BTTV/7TV/FFZ взаимозаменяемы |
 | `bttv.rs / seventv.rs / ffz.rs` | провайдеры (`new()` + `with_client`) | общий HTTP-клиент из Composition Root |
 | `cache.rs::EmoteCache` | двухуровневый кеш (память LRU + диск, TTL) | CPU/RAM-оптимизация — `docs/emotes.md` |
-| `images.rs` | дисковый кеш картинок; дедупликация одновременных загрузок | готовая картинка разблокирует ожидающих |
+| `images.rs` | дисковый кеш картинок; дедупликация одновременных загрузок (`Started`/`Pending`); негативный кеш упавших URL с экспоненциальным backoff 60 c → 10 мин (Task 6); лимит тела 16 МБ чанками (Task 7); eviction диска 512 МБ по mtime LRU (Task 9) | упавший URL не дёргает сеть каждый кадр; сломанный CDN не всплеснет RAM |
 | `tokenize.rs::EmoteDictionary → segment_with_native` | текст → сегменты с смайлами (позиции) | рендер подставляет `img()`/`NativeEmote.url` |
 
 ## `src/state/mod.rs` — состояние приложения
 
 | Элемент | Что делает | Почему так |
 |---------|-----------|------------|
-| `ChatMessageView` | строка UI: платформа, автор, `author_login`/`author_id` (досье), цвет, текст, сегменты смайлов, время, system | render только отрисовывает — всё подготовлено заранее |
-| `AppState::apply(&ChatEvent)` | единственная точка входа сетевых данных | фильтрация по вкладкам — при построении дерева |
+| `ChatMessageView` | строка UI: платформа, канал, автор, `author_login`/`author_id` (досье), цвет, текст, сегменты смайлов, время, system, `badges` (Task 18), `superchat` (Task 20), `message_id` (Task 17) | render только отрисовывает — всё подготовлено заранее |
+| `AppState::apply(&ChatEvent)` | единственная точка входа сетевых данных (включая удаление по id и суперчат-плашки) | фильтрация по вкладкам — при построении дерева |
+| `set_global_badges / set_channel_badges` | кеш наборов бейджей Twitch (Task 18); история перевычисляет картинки | паттерн `set_emote_dictionary` — наборы приходят позже сообщений |
 | `set_suspicious / suspicious_for / twitch_channel_ids` | статусы EventSub → карточка; дренаж узнанных каналов | контроллер досье в `app/mod.rs` |
 | `links: [LinkState; N]` | статусы связей сайдбара | точка честная: из pump, не по факту клика |
 
@@ -174,7 +178,7 @@ src/
 | Элемент | Что делает | Почему так |
 |---------|-----------|------------|
 | `messages_list(state, tab, colors)` | фильтр + строки; `.id("messages")` до `overflow_y_scroll` | скролл gpui привязан к id |
-| `message_row` | точка платформы, автор (кликабельный → карточка), время, сегменты смайлов | чистый рендер |
+| `message_row` | иконка платформы, бейджи-картинки 18px с тултипами (Task 18), плашка суперчата с цветом уровня (Task 20), автор (кликабельный → карточка), время, сегменты смайлов; акцентные System — цветом платформы (Task 19) | чистый рендер; бейджи/суперчат-файлы — лениво через `ImageCache` |
 | `user_card.rs` | карточка зрителя: профиль/история (Helix), suspicious-статусы; локальная история без токена | досье Task 19; открытие — из chat_panel |
 
 ## `src/ui/platforms.rs`, `view_models.rs`, `settings.rs`, `theme.rs`

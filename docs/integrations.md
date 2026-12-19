@@ -27,6 +27,7 @@
 - Отправка сообщений и полный функционал — логин через OAuth: `RefreshingLoginCredentials` (refresh-токен в файле 0600; **токен никогда не логировать**).
 - Типы сообщений крейта: `ServerMessage::Privmsg` (обычное), `::Notice`, `::RoomState`, `::UserNotice` (подписки/рейды: `system_message`) и др. — маппить в доменные `ChatEvent`.
 - Требования парсера крейта 6.2 к тегам (проверено тестами 2026-12-11): PRIVMSG требует `badge-info`; ROOMSTATE — `room-id`; USERNOTICE — `msg-param-should-share-streak`, `msg-param-sub-plan`, `tmi-sent-ts`; JOIN — полный префикс с ником. У реального Twitch эти теги всегда есть.
+- Удаления сообщений (Task 17/21): `CLEARMSG` (тег `target-msg-id` = id исходного Privmsg) крейт 6.2 парсит в **отдельный вариант `ServerMessage::ClearMsg`** (поле `message_id`) — не в `Generic`; маппится в `ChatEvent::MessageDeleted`, состояние убирает сообщение из истории.
 - Rate limit отправки: ~20 сообщений/30 c (для обычного пользователя), у модераторов выше — крейт учитывает.
 
 ### 2.2 Helix REST (`api.twitch.tv/helix`)
@@ -42,6 +43,7 @@
 | Список банов канала | `GET /helix/moderation/banned?broadcaster_id=&user_id=` (до 100 user_id за раз) | `moderator:read:banned_users` |
 
 - App access token (client credentials) — для «публичных» данных; user access token — для модерации.
+- Бейджи-картинки (Task 18): `chat/badges/global` + `chat/badges/broadcaster` грузятся pump'ом при первом сообщении канала; канальные наборы **перекрывают глобальные**; резолв `resolve_badge_image` — точная версия из тега (`subscriber/12` = тиры сабов 1–24), иначе первая версия набора; картинка 2x кешируется через `ImageCache` (диск, дедупликация по uuid бейджа).
 - Rate limit: ~800 очков/мин на токен; веса запросов считать по докам Helix.
 - OAuth flow для десктопа: **Authorization Code + PKCE** с redirect на `http://localhost:<порт>`. Device code flow Twitch отменил — не использовать.
 - Готовые крейты вместо ручного HTTP: `twitch_api` (Helix-клиент), `twitch_oauth2` (флоу+refresh), `twitch_types` (типы ID). Либо `reqwest` руками — меньше зависимостей.
@@ -96,6 +98,7 @@
 - Кадры: `{"id":1,"connect":{"token":"<JWT>","name":"js"}}` → reply `{version, ttl:2700, ping:25, pong:true}`; подписка `{"id":N,"subscribe":{"channel":"chatrooms.<chatroom_id>.v2"}}`; ping `{}` от сервера каждые 25 с → pong `{}`; refresh `{"id":N,"refresh":{"token":"<новый JWT>"}}` за 60 с до exp.
 - Публикации: `push.pub.data = {"event":"App\Events\...","data":"<JSON-строка>"}` — вложенный `data` декодировать дважды. События: `ChatMessageEvent` (content с inline-токенами `[emote:<id>:<name>]`, картинка `files.kick.com/emotes/<id>/fullsize`; `badges`/`badges_v2`, `selected:false` = скрыт), `MessageDeletedEvent` (бывш. `DeleteMessageEvent`), `SubscriptionEvent`, `UserBannedEvent` и пр. Фиды: `chatrooms.<id>.v2` (основной), `chatroom_<id>` (подарки/награды), `channel.<id>` (live/offline), `channel_<id>` (Kicks).
 - Коды закрытия: 3000–3499/4000–4499 — реконнект (хаб), 3500–3999/4500–4999 — терминальные (новый client_id при пересоздании). Лимит Centrifugo: ≤128 подписок на соединение (all-chat). Непонятные события — WARN.
+- Фид `chatroom_<id>` (Task 19): подарки/награды/пины — `GiftedSubscriptionsEvent` (брать `gifted_total`, чанки `chunk_details` игнорировать), `KicksGifted`, `RewardRedeemedEvent`, `PinnedMessageCreated/DeletedEvent` → **System с акцентом** (рендер цветом платформы). События зеркалятся между алиасами фидов — читаются с одного фида; парсинг lenient (форма payload не зафиксирована).
 
 Канонический протокольный справочник: `docs/KICK.md` в `AnisAbdellatif/kicksdk` (MIT OR Apache-2.0) + `docs/research/api-notes.md`.
 
