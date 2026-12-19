@@ -265,7 +265,7 @@ impl Render for UserCardView {
 			ProfileState::NoCredentials => div()
 				.text_color(muted)
 				.child(
-					"Токен Twitch не настроен (Настройки → Twitch API) — показана только локальная история.",
+					"Токен Twitch не настроен (файл povly-stream/twitch.json в каталоге конфига) — показана только локальная история.",
 				)
 				.into_any_element(),
 			ProfileState::Loading => div()

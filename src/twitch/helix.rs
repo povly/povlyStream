@@ -92,7 +92,10 @@ struct CredentialsFile {
 /// Учётные данные Helix: `Client-Id` + OAuth-токен (app или user).
 ///
 /// Токен — секрет: `Debug` и логи показывают маску `<redacted>`;
-/// хранение — файл 0600 ([`HelixCredentials::load`]/[`HelixCredentials::save`]).
+/// файл `<config>/povly-stream/twitch.json` (0600) сейчас пишется
+/// руками — формат JSON `{"client_id": "…", "token": "…"}` — и читается
+/// при старте ([`HelixCredentials::load`]). Запись в UI скрыта
+/// (решение 2026-12-19): writer вернётся вместе с OAuth-авторизацией.
 /// `Clone` — для клиентов-потребителей (EventSub держит свою копию).
 #[derive(Clone)]
 pub struct HelixCredentials {
@@ -101,14 +104,6 @@ pub struct HelixCredentials {
 }
 
 impl HelixCredentials {
-	/// Данные из уже полученных значений (поля не логировать).
-	pub fn new(client_id: impl Into<String>, token: impl Into<String>) -> Self {
-		Self {
-			client_id: client_id.into(),
-			token: token.into(),
-		}
-	}
-
 	pub fn client_id(&self) -> &str {
 		&self.client_id
 	}
@@ -175,60 +170,6 @@ impl HelixCredentials {
 			"[twitch.helix] учётные данные загружены (токен: <redacted>)"
 		);
 		Ok(Self { client_id, token })
-	}
-
-	/// Сохранить учётные данные в файл настроек с правами 0600 (unix;
-	/// на прочих платформах — стандартные права файла). Каталогу — 0700.
-	pub fn save(&self) -> Result<PathBuf, HelixError> {
-		let path = Self::path()?;
-		if let Some(parent) = path.parent() {
-			std::fs::create_dir_all(parent)?;
-			#[cfg(unix)]
-			{
-				// Task 12: широкий каталог с токеном — заметная дыра;
-				// не глотаем ошибку выставления 0700.
-				use std::os::unix::fs::PermissionsExt as _;
-				if let Err(err) =
-					std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))
-				{
-					tracing::warn!(
-						path = %parent.display(),
-						%err,
-						"[twitch.helix] не удалось выставить 0700 на каталог с токеном"
-					);
-				}
-			}
-		}
-
-		let json = serde_json::to_string_pretty(&CredentialsFile {
-			client_id: self.client_id.clone(),
-			token: self.token.clone(),
-		})?;
-
-		#[cfg(unix)]
-		{
-			use std::io::Write as _;
-			use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
-
-			let mut file = std::fs::OpenOptions::new()
-				.write(true)
-				.create(true)
-				.truncate(true)
-				.mode(0o600)
-				.open(&path)?;
-			file.write_all(json.as_bytes())?;
-			// mode() применяется только при создании: существующий файл
-			// с более широкими правами принудительно сужаем.
-			std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-		}
-		#[cfg(not(unix))]
-		std::fs::write(&path, json)?;
-
-		tracing::info!(
-			path = %path.display(),
-			"[twitch.helix] учётные данные сохранены (0600)"
-		);
-		Ok(path)
 	}
 }
 

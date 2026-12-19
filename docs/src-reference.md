@@ -42,7 +42,7 @@ src/
     ├── view_models.rs     — Tab (вкладки), CardHistoryEntry, принадлежность зрителю
     ├── views/chat_panel.rs — рендер списка сообщений
     ├── views/user_card.rs — карточка зрителя (досье)
-    ├── settings.rs        — окно настроек: темы + токен Helix
+    ├── settings.rs        — окно настроек: темы, диагностика
     └── theme.rs           — хелперы ThemeRegistry
 ```
 Фикстуры тестов — `src/<модуль>/tests/fixtures/` (у всех адаптеров и emotes).
@@ -188,7 +188,7 @@ src/
 | `platforms.rs` | `pub use Platform` + `ALL/index/color/placeholder/label` + `LinkState` | UI-методы доменного типа без дублей |
 | `view_models.rs::Tab` | `All / Channel(Platform)` + `matches/label` | фильтр при построении дерева |
 | `view_models.rs::message_belongs_to_viewer` | сообщение принадлежит зрителю: по user id, иначе по логину | чистая функция под тестами |
-| `settings.rs::SettingsView` | темы + поля Helix Client-Id/токен (ленивые `InputState`), сохранение в `HelixGlobal`/`HelixCredentials::save` | токен никогда не логируется |
+| `settings.rs::SettingsView` | темы, диагностика, контакты (секция «Twitch API» скрыта — решение 2026-12-19, ждёт OAuth на платформах) | токен читается только из `twitch.json` при старте |
 | `theme.rs` | `available_themes`/`apply_theme` из `ThemeRegistry` | каталог `themes/` — 21 набор, правки на лету |
 
 ## Куда расти (без ломки описанного)
