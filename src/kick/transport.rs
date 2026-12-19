@@ -1555,7 +1555,7 @@ mod tests {
 	fn multiline_frame_yields_multiple_frames() {
 		// Несколько команд в одном кадре — по строке (KICK.md §6.1).
 		let raw = "{}\n{\"id\":2,\"subscribe\":{}}\n";
-		let mut frames = parse_frames(raw);
+		let frames = parse_frames(raw);
 		assert_eq!(frames.len(), 2);
 		assert_eq!(frames[0].as_ref().expect("ping"), &CentriFrame::Ping);
 		assert!(matches!(
