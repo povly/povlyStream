@@ -27,7 +27,7 @@
 ## VK Видео Live — фид сменился (обновление 2026-12-19)
 
 - Подтверждено живой пробой на онлайн-канале `c1ymba` (id 12275881, МИР ТАНКОВ, ~1.9k зрителей):
-  - Подписка принимается анонимно и на старый фид `public-chat:blogger:12275881`, но **данные идут только на новом фиде `channel-chat:<channelId>`** (110 с: 34 × `message` + 19 × `message_v8`). В HTML страницы встречаются и суффиксные формы `channel-chat:<id>@<rev>` — подписка на plain работает, доставку даёт.
+  - Подписка принимается анонимно и на старый фид `public-chat:blogger:12275881`, но **данные идут на фидах `channel-chat:<id>` (110 с: 34 × `message` + 19 × `message_v8`). В HTML страницы встречаются и суффиксные формы `channel-chat:<id>@<rev>` — подписка на plain работает. **Контрольный эксперимент (парная подписка):** доставку дают ОБА варианта — `public-chat:<числовой id>` (13 пабов/70 с) и `channel-chat:<id>` (12); не доставляет только `public-chat:blogger:<id>` с полным значением `publicWebSocketChannel`. Транспорт `src/vk` (`public-chat:<числовой хвост>`) — корректен.
   - `channel-info:<channelId>` — статусные события: `stream_online_status` (`isOnline`, `title`, `category.title`, `blogUrl`, `sources[]` с viewers, `streamId`, `viewers`), `stream_slot_online_status`, `stream_like_counter` (`counter`), `stream_slot_like_counter` — годится для Online/Offline линка и счётчика зрителей.
   - **Типы сообщений**: `message` — классический (`data.data[]` блоки text/smile/mention/link, `user`+`author` дублируются, `flags`, `parent`, `threadId`, `isPrivate`, `createdAt` unix) и **`message_v8` — новый формат** (`data.chatMessageSend.message`: `id` строкой, `author{id, nick, nickColor, avatarURL, badges[], roles[]}`, `textData[{text{content}}]`, `channel{...}`, `parent{...}`). Текст блока — **JSON-строка `["текст","unstyled",[]]`** (тройное кодирование: кадр → data → content).
   - Протокол: `connect` reply `{version:"0.0.0", expires:true, ttl:2592000, ping:25, pong:true}`; ping `{}` ↔ `{}`; `Origin: https://live.vkvideo.ru`; WS `wss://pubsub.live.vkvideo.ru/connection/websocket?cf_protocol_version=v2` (URL также вшит в конфиг страницы).
@@ -37,6 +37,11 @@
   - Старая схема `vklive-message-client@5.3.2` (public-chat:blogger:…) — подписка ок, данных нет; клиент протух (npm 2025-02).
   - **Следствие для `src/vk`**: переехать на `channel-chat:<channelId>` и поддержать `message_v8`; `stream_online_status` → статус линка.
 - Официальный DevAPI — отклонён (hook-события без чата, forceAuth) — без изменений.
+
+### Дрифт контента VK (найден при сверке 2026-12-19)
+
+- Текст блока — JSON-массив-строка вида [текст, unstyled, []] (тройное кодирование: кадр → data → content); старая фикстура с плоским текстом не соответствовала живым кадрам — добавлен lenient-декод.
+- **message_v8** — отдельные сообщения (не дубль message: другие id/авторы), формат chatMessageSend.message.textData[{text.content}] (блоки тегированы именем обёртки, а не полем type); транспорт дополнен маппингом v8 (commit fix(vk)).
 
 ## Twitch (дополнение 2026-12-19)
 
