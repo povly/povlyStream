@@ -158,6 +158,78 @@ impl Render for SettingsView {
 				})
 		};
 
+		// Диагностика (Task 25): экспорт логов для разработчика —
+		// буфер обмена или файл в `<cache>/povly-stream/logs/`.
+		let copy_logs_button = Button::new("copy-dev-logs")
+			.label("Скопировать логи для разработчика")
+			.on_click(move |_, window, cx| {
+				let text = crate::infrastructure::logging::export_logs();
+				cx.write_to_clipboard(ClipboardItem::new_string(text));
+				tracing::info!("[diagnostics] логи скопированы в буфер обмена");
+				window.push_notification(
+					(NotificationType::Success, "Логи скопированы в буфер обмена"),
+					cx,
+				);
+			});
+		let save_logs_button = Button::new("save-dev-logs")
+			.label("Сохранить логи в файл")
+			.on_click(
+				move |_, window, cx| match crate::infrastructure::logging::save_logs() {
+					Ok(path) => {
+						tracing::info!(
+							path = %path.display(),
+							"[diagnostics] логи сохранены в файл"
+						);
+						window.push_notification(
+							(
+								NotificationType::Success,
+								format!("Логи сохранены: {}", path.display()),
+							),
+							cx,
+						);
+					}
+					Err(err) => {
+						tracing::warn!("[diagnostics] сохранение логов не удалось: {err}");
+						window.push_notification(
+							(
+								NotificationType::Error,
+								format!("Не удалось сохранить логи: {err}"),
+							),
+							cx,
+						);
+					}
+				},
+			);
+
+		// Контакты (Task 26): «Сообщить о проблеме». GitHub issues —
+		// репозиторий релизов (плейсхолдер <owner> уточняет владелец,
+		// docs/releases.md); Telegram/email — плейсхолдеры.
+		let contacts: [(&str, &str); 3] = [
+			(
+				"GitHub Issues — сообщить о проблеме",
+				"https://github.com/<owner>/povly-stream-releases/issues",
+			),
+			("Telegram — канал проекта", "https://t.me/povly_stream"),
+			("Email — povly@example.com", "mailto:povly@example.com"),
+		];
+		let mut contacts_list = div().flex().flex_col().gap_px();
+		for (index, (label, url)) in contacts.iter().enumerate() {
+			let label = (*label).to_owned();
+			let url = (*url).to_owned();
+			contacts_list = contacts_list.child(
+				div()
+					.id(format!("contact-{index}"))
+					.on_click(move |_, _, _| {
+						tracing::debug!(url = %url, "[ui.settings] открытие ссылки контакта");
+						crate::infrastructure::opener::open_in_browser(&url);
+					})
+					.text_color(rgb(0x3B82F6))
+					.underline()
+					.hover(|style| style.bg(rgba(0x3B82F620)))
+					.child(label),
+			);
+		}
+
 		div()
 			.flex()
 			.flex_col()
@@ -201,7 +273,26 @@ impl Render for SettingsView {
 					))
 					.child(Input::new(&client_id_input))
 					.child(Input::new(&token_input))
-					.child(save_credentials),
+					.child(save_credentials)
+					.child(
+						div()
+							.text_color(border)
+							.child("Диагностика — последние 500 строк логов для разработчика"),
+					)
+					.child(
+						div()
+							.flex()
+							.flex_row()
+							.gap_2()
+							.child(copy_logs_button)
+							.child(save_logs_button),
+					)
+					.child(
+						div()
+							.text_color(border)
+							.child("Контакты / Сообщить о проблеме"),
+					)
+					.child(contacts_list),
 			)
 	}
 }
