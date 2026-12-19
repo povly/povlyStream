@@ -1,164 +1,139 @@
-# Архитектура: Structured Modules (по техническим слоям)
+# Архитектура: Structured Modules (фичевые модули)
 
 ## Обзор
 
-Лёгкая модульная архитектура: каждый модуль инкапсулирует фичевую область (UI, Twitch-чат, состояние) со своими моделями, сервисами и адаптерами к внешнему миру. Паттерн даёт ключевые преимущества DDD — богатые модели и инверсию зависимостей — без жёсткой папочной формалистики Explicit Architecture, и оставляет тривиальный путь миграции к ней при росте проекта.
+Лёгкая модульная архитектура: каждый модуль инкапсулирует фичевую область со своими rich-моделями, портами (trait) и оркестрацией. Паттерн даёт ключевые преимущества DDD — богатые модели и инверсию зависимостей — без жёсткой папочной формалистики Explicit Architecture, и оставляет тривиальный путь миграции к ней при росте проекта.
 
-Для **povly-stream** это оптимально: десктоп-приложение на GPUI с сетевой интеграцией twitch-irc распадается на естественные модули (`ui`, `chat`), пока без БД — «репозитории» вырождаются в адаптеры внешних сервисов.
+Для **povly-stream** это подтверждено практикой: мультичат четырёх платформ распадается на платформо-независимое ядро (`chat`, `emotes`), платформенные адаптеры (`twitch`, `kick`, `youtube`, `vk`), состояние (`state`) и UI (`ui`). Ядро не знает ни одного SDK — адаптеры подключаются через порты.
 
 ## Обоснование выбора
 
-- **Тип проекта:** десктоп-приложение для стримов Twitch (GPUI + twitch-irc), ранний каркас
-- **Стек:** Rust 2024, gpui-kit 0.13.0, twitch-irc 6.2.0 (tokio)
-- **Ключевой фактор:** команда ~1 человек, требования ещё формируются → быстрый старт с мягкими, но явными границами модулей; эволюция к Explicit Architecture по мере усложнения домена
+- **Тип проекта:** десктоп-приложение мультичат (gpui-kit + tokio), каркас → ранняя зрелость
+- **Стек:** Rust 2024, gpui-kit 1.0.0 (движок gpui 0.3.0 и gpui_platform_linux 0.3.0 вендорятся с патчами), twitch-irc 6.2.0, reqwest (rustls), tokio-tungstenite 0.28
+- **Ключевой фактор:** команда ~1 человек, домен растёт «платформами» → новые платформы добавляются новым адаптером без касания ядра и UI; эволюция к Explicit Architecture по мере усложнения домена
 
-## Структура папок
+## Структура папок (реальная)
 
 ```text
 src/
-├── main.rs                        # Composition Root: запуск, сборка и передача зависимостей
-├── app/                           # каркас приложения: инициализация GPUI, окна, глобальные экшены
-│   └── mod.rs
-├── ui/                            # ── МОДУЛЬ UI ──
-│   ├── mod.rs                     # публичный API модуля (pub use)
-│   ├── views/                     # «Контроллеры»: GPUI-компоненты, рендер, обработка событий
-│   │   ├── chat_panel.rs
-│   │   └── ...
-│   └── view_models.rs             # модели отображения (DTO для вьюх)
-├── chat/                          # ── МОДУЛЬ TWITCH-ЧАТА (фича) ──
-│   ├── mod.rs                     # публичный API модуля
-│   ├── service.rs                 # «Сервис»: сценарии — подключение, подписка, обработка сообщений
-│   ├── transport.rs               # «Репозиторий»: порт (trait) + адаптер twitch-irc
-│   └── models.rs                  # Rich-модели домена: ChatMessage, Channel, Chatter, Badges
-├── emotes/                          # ── МОДУЛЬ СМАЙЛОВ (BTTV/7TV/FFZ) ──
-│   ├── mod.rs                     # публичный API модуля
-│   ├── models.rs                  # Rich-модели: Emote, EmoteSet, Provider, EmoteScope
-│   ├── provider.rs                # порт EmoteProvider: глобальный + канальный наборы
-│   └── cache.rs                   # двухуровневый кеш: память + диск (TTL, инвалидация)
-├── state/                         # модуль состояния приложения (настройки, сессии)
-│   └── mod.rs
-└── infrastructure/                # ── кросс-модульная инфраструктура ──
-    ├── mod.rs
-    ├── config.rs                  # загрузка конфигурации
-    └── logging.rs                 # логирование (tracing/log)
+├── main.rs                        # Composition Root: объявление модулей, логирование → app::run()
+├── app/                           # каркас приложения: tokio-рантайм, хаб, окно, глобалы GPUI
+├── assets.rs                      # rust-embed: ресурсы и темы вшиты в бинарник
+├── chat/                          # ── ЯДРО ЧАТА (платформо-независимое) ──
+│   ├── models.rs                  # Rich-модели: ChatMessage, ChatEvent, Platform, NativeEmote
+│   ├── transport.rs               # порт ChatTransport (+ TransportError, MockTransport)
+│   └── hub.rs                     # ChatHub: актор-на-транспорт, backoff, TransportFactory
+├── emotes/                        # ── МОДУЛЬ СМАЙЛОВ (BTTV/7TV/FFZ) ──
+│   ├── models.rs                  # Emote, EmoteSet, Provider, EmoteScope, EmoteError
+│   ├── provider.rs                # порт EmoteProvider
+│   ├── bttv.rs / ffz.rs / seventv.rs  # адаптеры провайдеров (HTTP-контракты API)
+│   ├── cache.rs                   # двухуровневый кеш: память + диск (dirs::cache_dir)
+│   ├── tokenize.rs                # словарь и сегментация сообщений (Text/Emote)
+│   └── images.rs                  # загрузка картинок (anyhow)
+├── state/                         # AppState (GPUI Entity): сообщения, статусы связей, словарь смайлов
+├── infrastructure/                # кросс-модульная инфраструктура:
+│   ├── logging.rs                 #   tracing + мост log→tracing (gpui пишет через log)
+│   └── http_client.rs             #   мост gpui→reqwest (единый HTTP-клиент для UI-картинок)
+├── twitch/                        # ── АДАПТЕР TWITCH ── transport.rs (IRC), helix.rs, eventsub.rs
+├── kick/                          # ── АДАПТЕР KICK ── api.rs, realtime.rs (Pusher/Centrifugo), transport.rs
+├── youtube/                       # ── АДАПТЕР YOUTUBE ── bootstrap.rs, models.rs, transport.rs (innertube)
+├── vk/                            # ── АДАПТЕР VK (экспериментально) ── transport.rs (Centrifugo v2)
+└── ui/                            # ── МОДУЛЬ UI ──
+    ├── main.rs                    # корневой view: сайдбар, вкладки, чат, подключения (+ UI-pump)
+    ├── views/                     # chat_panel.rs, user_card.rs — рендер и обработка событий
+    ├── view_models.rs             # вкладки-фильтры (Tab)
+    ├── platforms.rs               # реэкспорт доменного Platform + цвета/подсказки, LinkState
+    ├── settings.rs                # окно настроек (токены, темы)
+    └── theme.rs                   # реестр тем (rust-embed)
 ```
 
-Нейминг файлов — `snake_case.rs`, модуль объявляется в `mod.rs`; новые фичевые модули добавляются по образцу `chat/`.
+Нейминг: `snake_case.rs`, каждая директория-модуль начинается с `mod.rs` с `//!` doc-комментарием; новые фичевые модули — по образцу `chat/`.
 
 ## Правила зависимостей
 
-Направление — строго вниз: `ui → service → transport (порт) → twitch-irc`.
+Направление — строго вниз: `ui → публичные API ядра (chat, emotes) → порты → адаптеры (сетевые SDK)`. Ядро не знает ни адаптеры, ни UI.
 
-- ✅ `ui` зависит от публичного API модуля `chat` (`chat/mod.rs`) и от `infrastructure`
-- ✅ `chat::service` зависит от трейта `chat::transport::ChatTransport` (порт), а не от twitch-irc напрямую
-- ✅ `chat::transport` — единственное место, знающее twitch-irc; `models` — чистые типы без внешних зависимостей
-- ❌ `ui` не импортирует `twitch_irc` и не обращается к транспорту в обход сервиса (перескок слоёв)
-- ❌ `chat` не зависит от `ui`; модели не импортируют сервисы
-- ❌ Модули не обращаются во внутренности друг друга — только через `pub use` в их `mod.rs`
-- ❌ Циклические зависимости модулей (`A → B → A`) — общие типы выносить в `infrastructure` или события
+- ✅ `ui` зависит от публичных API `chat`, `emotes`, `state`, `infrastructure`
+- ✅ `twitch`/`kick`/`youtube`/`vk` реализуют порт `chat::transport::ChatTransport`; SDK/WS-протоколы платформ упоминаются только внутри своего адаптера
+- ✅ адаптеры `emotes` (`bttv`/`seventv`/`ffz`) реализуют порт `EmoteProvider`; кеш и UI работают только с трейтом
+- ✅ хаб получает `TransportFactory` извне (Composition Root) — не знает конкретных адаптеров
+- ✅ `state` потребляет `ChatEvent` (`chat::models`) и `EmoteDictionary` (`emotes::tokenize`); нормализация — `AppState::apply`
+- ⚠️ **Осознанные исключения** в `state`: типы `ui::platforms` (`Platform`/`LinkState`) и `twitch::eventsub::SuspiciousStatus`. Не тиражировать этот приём в новом коде без обсуждения — новые доменные типы жить в ядрах (`chat`/`emotes`)
+- ❌ `ui` не импортирует `twitch_irc`/reqwest/SDK платформ и не дёргает транспорт в обход хаба (перескок слоёв)
+- ❌ `chat`/`emotes` не зависят от `ui` и адаптеров; модели не импортируют оркестрацию
+- ❌ Модули не обращаются во внутренности друг друга — только `pub use` в их `mod.rs`
+- ❌ Циклические зависимости (`A → B → A`) — общие типы выносить в ядро или `infrastructure`
 
 ## Взаимодействие слоёв/модулей
 
-- **UI → сервис:** вызовы публичных методов `chat::service` из обработчиков событий GPUI.
-- **Фон → UI:** фоновые tokio-задачи (транспорт twitch-irc) отправляют события через каналы (`tokio::sync::mpsc` / `futures::StreamExt`); GPUI-экшены/инвал идация обновляют вьюхи на главном потоке.
-- **Composition Root:** `main.rs` создаёт конкретный адаптер (`TwitchIrcTransport`) и передаёт его сервису в конструкторе — единственное место, где известны конкретные типы.
-- **Порты:** внешние зависимости (IRC-клиент, файлы настроек, будущие API) объявляются как `trait` в домене, реализуются адаптерами.
+- **UI → хаб:** команды (подключить/отключить/отправить) через публичный API `ChatHub`.
+- **Сеть — актор на транспорт:** каждая связь «(платформа, канал)» живёт в отдельной tokio-задаче, единолично владеющей `Box<dyn ChatTransport>` (методы порта требуют `&mut self`), и слушает командный канал. События транспорта и синтезированные хабом жизненные события (`Connected`/`Disconnected` — по контракту порта их в трейте нет) идут в общий `mpsc::Sender<ChatEvent>`.
+- **Переподключение:** экспоненциальный backoff внутри задачи связи (продакшн 1 c → 30 c, тестовый 10 мс — инъецируется), перезапуск через фабрику: после обрыва старый клиент непригоден.
+- **Сеть → UI:** UI-pump задача читает поток событий и пишет в состояние через `entity.update` — это назначает перерисовку. `AppState::apply` нормализует `ChatEvent` в `ChatMessageView`: токенизация смайлов выполняется один раз при поступлении, render только отрисовывает готовые сегменты.
+- **Composition Root:** `main.rs` → `app::run()` создаёт конкретные адаптеры/фабрики и передаёт их хабу — единственное место, где известны конкретные типы.
 
 ## Ключевые принципы
 
-1. **Границы модулей.** Каждый модуль имеет публичный API (`mod.rs`); остальное — приватно. Соседние модули используют только публичный API.
-2. **Инверсия зависимостей (лёгкая).** Сервисы получают зависимости через конструктор (трейт-объекты `Arc<dyn ChatTransport>` или дженерики). Трейт-порты готовят почву для будущих подмен и тестируемости.
-3. **Rich-модели.** Бизнес-правила и инварианты (валидация сообщений, разбор бейджей, лимиты) живут в `models.rs`; сервисы только оркестрируют: получить → вызвать метод модели → отдать результат.
-4. **Инфраструктура минимальна.** Кросс-модульные `infrastructure/` (config, logging) остаются маленькими; общие доменные типы не сваливать туда.
-5. **Строгое направление зависимостей.** Без перескоков слоёв и без восходящих импортов; внутренние слои ничего не знают о внешних.
+1. **Границы модулей.** Публичный API — `pub use` в `mod.rs`; остальное приватно. Соседние модули используют только публичный API.
+2. **Инверсия зависимостей через порты.** `ChatTransport` и `EmoteProvider` объявлены ядром; адаптеры реализуют. Любая реализация взаимозаменяема (`MockTransport` — тесты и UI без сети). Хаб получает фабрику транспортов, не зная SDK.
+3. **Rich-модели.** Бизнес-правила и ошибки (`thiserror`: `TransportError`, `HubError`, `EmoteError`) живут в моделях/модулях; хаб и задачи — только оркестрация.
+4. **Render не блокируется.** Сеть и тяжёлый парсинг — в tokio-задачах; состояние — GPUI `Entity`, мутации только через `entity.update`; pre-токенизация сообщений при поступлении.
+5. **Минимальный контракт порта.** Жизненные события синтезирует хаб, MVP-ограничения (`send → Unsupported` до авторизации) фиксируются в типах ошибок, а не раздуванием трейта.
+6. **Инфраструктура минимальна.** `infrastructure/` (логирование, HTTP-мост) маленькая и кросс-модульная; доменные типы туда не сваливать.
 
 ## Примеры кода
 
-### Rich-модель: инварианты внутри модели
+### Порт и адаптер (реальный код `src/chat/transport.rs`)
 
 ```rust
-// src/chat/models.rs
-pub struct ChatMessage {
-    channel: Channel,
-    author: Chatter,
-    text: String,
-}
-
-impl ChatMessage {
-    pub fn new(channel: Channel, author: Chatter, text: &str) -> Result<Self, MessageError> {
-        let text = text.trim();
-        if text.is_empty() {
-            return Err(MessageError::Empty);
-        }
-        if text.len() > MAX_MESSAGE_LEN {
-            return Err(MessageError::TooLong(text.len()));
-        }
-        Ok(Self { channel, author, text: text.to_owned() })
-    }
-
-    /// Бизнес-правило живёт в модели, а не в сервисе или вьюхе.
-    pub fn is_from_moderator(&self) -> bool {
-        self.author.badges.contains(&Badge::Moderator)
-    }
-}
-```
-
-### Порт и адаптер (инверсия зависимостей)
-
-```rust
-// src/chat/transport.rs — ПОРТ (объявляет домен)
-#[async_trait::async_trait]
+/// Порт транспорта чата. Любая реализация взаимозаменяема (в т.ч.
+/// MockTransport в тестах и UI без сети).
+#[async_trait]
 pub trait ChatTransport: Send + Sync {
-    async fn connect(&self, channel: &str) -> anyhow::Result<()>;
-    async fn messages(&mut self) -> anyhow::Result<Option<ChatMessage>>;
+	async fn connect(&mut self, channel: &str) -> Result<(), TransportError>;
+	async fn disconnect(&mut self) -> Result<(), TransportError>;
+	/// До фазы авторизации — Err(TransportError::Unsupported).
+	async fn send(&mut self, text: &str) -> Result<(), TransportError>;
+	/// None — поток завершён; блокирует до события: вызывать из tokio-задачи.
+	async fn next_event(&mut self) -> Option<ChatEvent>;
 }
 
-// src/chat/transport.rs — АДАПТЕР (знает twitch-irc; единственный такой модуль)
-pub struct TwitchIrcTransport { /* twitch_irc::Client ... */ }
-
-#[async_trait::async_trait]
-impl ChatTransport for TwitchIrcTransport {
-    async fn connect(&self, channel: &str) -> anyhow::Result<()> { /* ... */ }
-    async fn messages(&mut self) -> anyhow::Result<Option<ChatMessage>> { /* ... */ }
-}
-
-// src/chat/service.rs — СЕРВИС зависит от порта, а не от twitch-irc
-pub struct ChatService {
-    transport: Arc<dyn ChatTransport>,
-}
-
-impl ChatService {
-    pub fn new(transport: Arc<dyn ChatTransport>) -> Self {
-        Self { transport }
-    }
-}
-
-// src/main.rs — COMPOSITION ROOT: конкретный тип появляется только здесь
-let transport = Arc::new(TwitchIrcTransport::new(config.twitch));
-let chat = ChatService::new(transport);
+// АДАПТЕР: реализация в twitch/transport.rs, kick/transport.rs,
+// youtube/transport.rs, vk/transport.rs; SDK виден только там.
 ```
 
-### Оркестрация в сервисе без бизнес-правил
+### Хаб: фабрика вместо знания адаптеров (`src/chat/hub.rs`)
 
 ```rust
-// src/chat/service.rs
-impl ChatService {
-    /// Только оркестрация: поток сообщений → rich-модель → событие в UI.
-    pub async fn run(&mut self, ui_tx: mpsc::Sender<ChatEvent>) -> anyhow::Result<()> {
-        while let Some(raw) = self.transport.messages().await? {
-            let msg = ChatMessage::parse(raw)?;      // правила — в модели
-            let _ = ui_tx.send(ChatEvent::Message(msg)).await;
-        }
-        Ok(())
-    }
+/// Каждый вызов даёт свежий транспорт для попытки подключения.
+/// Даётся извне — хаб не знает twitch-irc и прочих SDK.
+pub type TransportFactory = Box<dyn Fn() -> Box<dyn ChatTransport> + Send + Sync>;
+
+// Composition Root (app) собирает фабрику конкретного адаптера:
+let factory: TransportFactory = Box::new(|| Box::new(TwitchTransport::new(...)));
+hub.connect(ConnectionKey::new(Platform::Twitch, channel), factory).await?;
+```
+
+### Состояние как GPUI Entity (`src/state/mod.rs`)
+
+```rust
+/// GPUI-глобал с entity состояния — доступ из любой точки приложения,
+/// регистрируется в Composition Root.
+pub struct StateGlobal {
+	pub state: Entity<AppState>,
 }
+impl Global for StateGlobal {}
+
+// UI-pump: сетевой поток пишет в состояние только через entity.update —
+// это назначает перерисовку; AppState::apply нормализует ChatEvent.
 ```
 
 ## Анти-паттерны
 
-- ❌ **Анемичные модели** — `struct` из одних `pub`-полей, вся логика в сервисах/вьюхах. Правила — внутрь моделей.
-- ❌ **Перескок слоёв** — GPUI-вьюха напрямую создаёт `twitch_irc::Client` или дёргает транспорт в обход `ChatService`.
-- ❌ **Восходящие зависимости** — `chat` импортирует `ui`; модели импортируют сервисы.
-- ❌ **Циклы между модулями** — `ui → chat → ui`; общие типы — в `infrastructure` или через события.
-- ❌ **Блокировка UI-потока** — `.await`, `std::thread::sleep`, тяжёлый парсинг в рендере GPUI; сетевая работа — только в tokio-задачах, в UI — через каналы.
-- ❌ **Разброс twitch-irc по кодовой базе** — библиотека упоминается только внутри `chat::transport`.
+- ❌ **Анемичные модели** — struct из одних pub-полей, вся логика в оркестрации. Правила и инварианты — в модели.
+- ❌ **Перескок слоёв** — вьюха создаёт IRC/WS-клиент или дёргает транспорт в обход хаба.
+- ❌ **Восходящие зависимости** — `chat` импортирует `ui`; модели импортируют оркестрацию.
+- ❌ **Циклы между модулями** — общие типы: в ядро (`chat`/`emotes`) или `infrastructure`.
+- ❌ **Блокировка UI-потока** — `.await`, `std::thread::sleep`, тяжёлый парсинг/токенизация в render; сеть — только tokio-задачи, в UI — через pump и `entity.update`.
+- ❌ **Разброс SDK платформ по кодовой базе** — twitch-irc/тунгстен/центрифуга упоминаются только внутри своего адаптера.
+- ❌ **Раздувание порта** — жизненный цикл подключения (переподключение, статусы) не протаскивается в трейт: это зона хаба.

@@ -4,52 +4,69 @@
 
 ## Назначение
 
-**povly-stream** — десктоп-приложение на Rust для работы со стримами Twitch (чат/оверлей/инструменты стримера). Точный охват функций будет уточняться по мере реализации.
+**povly-stream** — десктоп-приложение на Rust для просмотра чатов стримов нескольких платформ (Twitch, Kick, YouTube, VK Видео Live) в одном окне: мультичат с вкладками по платформам, карточки зрителей, родные смайлы (BTTV/7TV/FFZ + платформенные), статусы подключений, темы оформления.
 
 ## Стек
 
 | Компонент | Технология | Версия |
 |-----------|-----------|--------|
 | Язык | Rust (edition 2024) | 0.1.0 |
-| UI-фреймворк | gpui-kit (экосистема GPUI / Zed) | 1.0.0 |
-| Интеграция | twitch-irc (клиент IRC-чата Twitch) | 6.2.0 |
-| Кеш путей | dirs (`cache_dir` для кеша смайлов) | 6 |
-| HTTP gpui-мост | http_client (алиас `gpui_http_client`) + http + bytes | 0.3 / 1 / 1 |
-| Kick realtime | web.kick.com/api/v1/realtime/* → Centrifugo guest-JWT; токен-парсинг без uuid/base64 крейтов | — |
-| WS-клиент | tokio-tungstenite — rustls (EventSub Twitch) + native-tls/OpenSSL (Kick realtime) | 0.28 |
-| Сборка | Cargo | — |
+| UI-фреймворк | gpui-kit (экосистема GPUI/Zed) | 1.0.0 |
+| Движок UI | gpui + gpui_platform_linux — вендорятся с патчами (`vendor/`, диффы в `vendor/patches/`) | 0.3.0 |
+| Чат Twitch | twitch-irc (IRC) + Helix REST + EventSub WS | 6.2.0 |
+| Kick | публичный API канала + Pusher-транспорт (Centrifugo guest-JWT) | — |
+| YouTube | innertube live_chat без токена | — |
+| VK Видео Live | Centrifugo v2, анонимное чтение (экспериментально) | — |
+| HTTP-клиент | reqwest (rustls) + мост gpui→reqwest (`http_client`, alias `gpui_http_client`) | 0.13 / 0.3 |
+| WebSocket | tokio-tungstenite: rustls (EventSub Twitch), native-tls/OpenSSL (Kick realtime) | 0.28 |
+| Сериализация | serde / serde_json | 1.0 |
+| Кеш путей | dirs (`cache_dir` для кеша смайлов) | 7.0 |
+| Ресурсы | rust-embed (`themes/`, `assets/` в бинарнике) | 8.14 |
+| Логирование | tracing + tracing-subscriber + мост log→tracing (tracing-log) | 0.1 / 0.3 / 0.2 |
+| Асинхронность | tokio (rt-multi-thread, macros, sync, time, process) | 1.54 |
+| Ошибки | thiserror (домен) + anyhow (инфраструктура) | 2.0 / 1.0 |
+| Сборка | Cargo; релизы — GitHub Actions на 3 ОС | — |
 
 ## Структура
 
 ```
 povly-stream/
 ├── src/
-│   ├── main.rs           # точка входа: tracing-subscriber → app (Composition Root)
-│   ├── app/              # запуск GPUI-платформы, окно
-│   ├── chat/             # ядро чата: модели (models.rs), порт ChatTransport (transport.rs)
+│   ├── main.rs           # точка входа: логирование → app (Composition Root)
+│   ├── app/              # каркас приложения: tokio-рантайм, хаб, окно (глобалы GPUI)
+│   ├── chat/             # ядро чата (фича): модели, порт ChatTransport, хаб
 │   ├── emotes/           # смайлы BTTV/7TV/FFZ: модели, порт EmoteProvider, кеш (память+диск)
-│   ├── infrastructure/   # logging.rs: tracing + мост log→tracing; http_client.rs: мост gpui→reqwest
-│   └── ui/               # UI-модуль (каркас: сайдбар платформ)
-├── target/               # артефакты сборки Cargo
-├── docs/                 # документация
-├── Cargo.toml            # манифест и зависимости
-└── Cargo.lock
+│   ├── infrastructure/   # кросс-модульная инфраструктура: логирование, HTTP-мост gpui→reqwest
+│   ├── kick/             # адаптер Kick: публичный API канала + Pusher-транспорт чата
+│   ├── state/            # AppState: сообщения + статусы подключений (GPUI Entity)
+│   ├── twitch/           # адаптер Twitch: IRC (twitch-irc), Helix REST, EventSub WS
+│   ├── vk/               # адаптер VK Видео Live (экспериментально): Centrifugo v2, анонимно
+│   ├── youtube/          # адаптер YouTube (innertube без токена): bootstrap, модели, транспорт
+│   └── ui/               # UI (gpui-kit): корневой view, чат-панель, карточка зрителя, настройки
+├── docs/                 # документация (integrations.md, src-reference.md, how-it-works.md, ...)
+├── themes/               # темы UI (rust-embed)
+├── assets/               # ресурсы (rust-embed)
+├── vendor/               # вендорные gpui + gpui_platform_linux с патчами + patches/ (диффы)
+├── .github/              # workflow релизов: сборка на 3 ОС + публикация
+├── Cargo.toml            # манифест: пакет, зависимости, [patch] вендора gpui
+└── opencode.json         # MCP-конфигурация (github, filesystem)
 ```
-
-Каркас: ядро чата (модели, порт) готово к адаптерам платформ; UI — визуальный сайдбар. Репозиторий git: ветка `main`, remote `origin` (GitHub).
 
 ## Замеченные паттерны
 
-- Сборка и запуск через стандартный Cargo (`cargo build`, `cargo run`).
-- GUI-приложение на GPUI: ожидается событийная модель на основе `cx`/пoldownа, как принято в экосистеме GPUI.
-- Сетевая часть — асинхронный IRC-клиент Twitch (twitch-irc построен на tokio).
+- Composition Root в `main.rs`: конкретные адаптеры платформ создаются и связываются только там.
+- Порты (traits) в доменных модулях: `ChatTransport` (`chat`), `EmoteProvider` (`emotes`); адаптеры `twitch`, `kick`, `youtube`, `vk` реализуют порты — UI сетевых API не знает.
+- Состояние — GPUI `Entity` (`state::AppState`), мутации только через `entity.update`; сетевой поток пишет в состояние через UI-pump задачу.
+- Логирование: `tracing` с тегами `[module.tag]` в сообщениях; gpui пишет через `log`, мост `tracing-log` сводит всё в один подписчик.
+- Форматирование: табы (`rustfmt.toml`, `hard_tabs = true`).
+- Сборка/запуск через Cargo (`cargo build`, `cargo run`); `RUST_LOG` управляет уровнем логов (по умолчанию `debug`).
 
 ## Заметки по архитектуре
 
-- Монолитное десктоп-приложение: UI (gpui-kit) + сетевой слой (twitch-irc) в одном процессе.
-- Разделение модулей будет формироваться по мере роста `src/` — целевые границы пока не выражены в коде.
+- Монолитное десктоп-приложение: UI (gpui-kit) + сетевые адаптеры платформ в одном процессе (tokio-рантайм).
+- Паттерн Structured Modules: фичевые модули с публичным API в `mod.rs`; подробности — в `.ai-factory/ARCHITECTURE.md`.
 
 ## Архитектура
 
 Подробные архитектурные правила и структура модулей — в `.ai-factory/ARCHITECTURE.md`.
-Паттерн: Structured Modules (по техническим слоям).
+Паттерн: Structured Modules (фичевые модули).
