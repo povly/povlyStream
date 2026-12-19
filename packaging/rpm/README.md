@@ -34,3 +34,19 @@ sudo zypper ref && sudo zypper in povly-stream
 проверяет sha256, `createrepo_c`, подписывает `repodata/repomd.xml`
 (`--detach-sign --armor`), self-verify, выгружает `rpm/` в gh-pages.
 Зависимости CI-раннера: `sudo apt-get install -y createrepo_c gnupg curl`.
+
+## COPR (опциональный канал)
+
+> COPR требует публичный **рецепт сборки** (SRPM), а не исходники приложения:
+> `Source0` spec'а указывает на публичный артефакт релиза, поэтому канал
+> работает и при закрытом коде. Подача — вручную, один раз.
+
+1. Бесплатный аккаунт Fedora: [accounts.fedoraproject.org](https://accounts.fedoraproject.org/).
+2. Создать проект на [copr.fedorainfracloud.org](https://copr.fedorainfracloud.org/): имя `povly-stream`, chroot `fedora-rawhide-x86_64` (+ `fedora-4x-x86_64` по желанию).
+3. Собрать SRPM локально: `./build_srpm.sh` (docker fedora) → `povly-stream-<ver>-1.src.rpm`.
+4. Загрузить SRPM в проект (Builds → New Build → Upload). Дальше на каждый релиз — повторить шаг 3–4 (автоматизация не входит в MVP).
+
+Пользователь: `dnf copr enable <user>/povly-stream && dnf install povly-stream`.
+
+Проверки: `rpmbuild -bs` в docker (см. `build_srpm.sh`); синтаксис spec —
+заголовки Name/Version/Release/Source0/%files сверены чек-листом.

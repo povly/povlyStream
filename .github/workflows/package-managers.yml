@@ -1,0 +1,172 @@
+name: Package managers
+
+# Обновляет пакетные каналы после успешной публикации релиза:
+# AUR, winget, Homebrew tap, Scoop bucket, APT/RPM-репозитории, Nix flake.
+# Каждый канал — отдельный job со своим guard на секрет: чего-то нет —
+# канал тихо пропускается с ::notice (workflow не падает).
+#
+# Триггер workflow_run: релиз создаётся job publish в Release через PAT в
+# ДРУГОЙ репозиторий, поэтому событие release в этом репо не срабатывает.
+
+on:
+  workflow_run:
+    workflows: ["Release"]
+    types: [completed]
+
+concurrency:
+  group: package-managers-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  meta:
+    name: resolve release tag
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      ok: ${{ steps.tag.outputs.ok }}
+    steps:
+      - name: Resolve tag
+        id: tag
+        run: |
+          set -euo pipefail
+          conclusion="${{ github.event.workflow_run.conclusion }}"
+          if [ "$conclusion" != "success" ]; then
+            echo "::notice::Release завершился с '$conclusion' — пропускаем каналы"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          tag="${{ github.event.workflow_run.head_branch }}"
+          if ! echo "$tag" | grep -qE '^v[0-9]+(\.[0-9]+){1,3}$'; then
+            echo "::notice::запуск Release не на теге ('$tag') — пропускаем каналы"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+          echo "::notice::Release $tag опубликован — обновляем пакетные каналы"
+
+  aur:
+    name: AUR (povly-stream-bin)
+    needs: meta
+    if: needs.meta.outputs.ok == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish to AUR
+        env:
+          REPO: ${{ vars.POVLY_RELEASES_REPO }}
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: packaging/aur/publish.sh --tag "${{ needs.meta.outputs.tag }}"
+
+  winget:
+    name: winget (releaser)
+    needs: meta
+    if: needs.meta.outputs.ok == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Guards (token / first PR merged)
+        id: guard
+        env:
+          HAS_TOKEN: ${{ secrets.WINGET_TOKEN != '' }}
+          GH_TOKEN: ${{ secrets.POVLY_RELEASES_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "$HAS_TOKEN" != "true" ]; then
+            echo "::notice::winget-releaser skipped (no WINGET_TOKEN)"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! gh api "repos/microsoft/winget-pkgs/contents/manifests/p/PovlyStream/PovlyStream" --jq 'length' >/dev/null 2>&1; then
+            echo "::notice::winget-releaser skipped (первый PR в winget-pkgs ещё не принят)"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "::notice::winget-releaser: пакет присутствует в winget-pkgs, открываем PR новой версии"
+      - name: Publish to WinGet
+        uses: vedantmgoyal9/winget-releaser@v2
+        if: steps.guard.outputs.skip != 'true'
+        with:
+          identifier: PovlyStream.PovlyStream
+          max-versions-to-keep: 5
+          token: ${{ secrets.WINGET_TOKEN }}
+          fork-user: povly
+
+  tap:
+    name: Homebrew tap
+    needs: meta
+    if: needs.meta.outputs.ok == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Update cask
+        env:
+          REPO: ${{ vars.POVLY_RELEASES_REPO }}
+          TAP_TOKEN: ${{ secrets.TAP_TOKEN }}
+        run: packaging/homebrew/publish.sh --tag "${{ needs.meta.outputs.tag }}"
+
+  bucket:
+    name: Scoop bucket
+    needs: meta
+    if: needs.meta.outputs.ok == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Update manifest
+        env:
+          REPO: ${{ vars.POVLY_RELEASES_REPO }}
+          BUCKET_TOKEN: ${{ secrets.BUCKET_TOKEN }}
+        run: packaging/scoop/publish.sh --tag "${{ needs.meta.outputs.tag }}"
+
+  apt:
+    name: APT repository
+    needs: meta
+    if: needs.meta.outputs.ok == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install reprepro
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y reprepro
+      - name: Publish deb
+        env:
+          REPO: ${{ vars.POVLY_RELEASES_REPO }}
+          POVLY_RELEASES_TOKEN: ${{ secrets.POVLY_RELEASES_TOKEN }}
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: packaging/apt/publish.sh --tag "${{ needs.meta.outputs.tag }}"
+
+  rpm:
+    name: RPM repository
+    needs: meta
+    if: needs.meta.outputs.ok == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install createrepo_c
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y createrepo_c
+      - name: Publish rpm
+        env:
+          REPO: ${{ vars.POVLY_RELEASES_REPO }}
+          POVLY_RELEASES_TOKEN: ${{ secrets.POVLY_RELEASES_TOKEN }}
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: packaging/rpm/publish.sh --tag "${{ needs.meta.outputs.tag }}"
+
+  nix:
+    name: Nix flake
+    needs: meta
+    if: needs.meta.outputs.ok == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Update flake
+        env:
+          REPO: ${{ vars.POVLY_RELEASES_REPO }}
+          POVLY_RELEASES_TOKEN: ${{ secrets.POVLY_RELEASES_TOKEN }}
+        run: packaging/nix/update_flake.sh --tag "${{ needs.meta.outputs.tag }}"
