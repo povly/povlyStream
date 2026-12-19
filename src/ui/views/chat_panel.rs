@@ -170,7 +170,36 @@ fn message_row(
 	for (index, segment) in message.segments.iter().enumerate() {
 		match segment {
 			MessageSegment::Text(text) => {
-				body = body.child(div().child(text.clone()));
+				// Кликабельные ссылки (запрос 2026-12-19): http(s)/www →
+				// системный браузер; обычный текст — как раньше.
+				let parts = split_links(text);
+				for (part_index, part) in parts.into_iter().enumerate() {
+					match part {
+						TextPart::Plain(chunk) => {
+							body = body.child(div().child(chunk));
+						}
+						TextPart::Link(url) => {
+							let open_url = if url.starts_with("www.") {
+								format!("https://{url}")
+							} else {
+								url.clone()
+							};
+							body = body.child(
+								div()
+									.id(format!("link-{}-{index}-{part_index}", message.id))
+									.on_click(move |_, _, _| {
+										tracing::info!(
+											url = %open_url,
+											"[ui.links] клик по ссылке — открытие в браузере"
+										);
+										crate::infrastructure::opener::open_in_browser(&open_url);
+									})
+									.text_color(rgb(0x3B82F6))
+									.child(url),
+							);
+						}
+					}
+				}
 			}
 			MessageSegment::Emote(emote) => {
 				body = body.child(emote_element(
@@ -185,6 +214,59 @@ fn message_row(
 		}
 	}
 	div().flex().flex_col().gap_px().child(head).child(body)
+}
+
+/// Часть текста: обычная строка или ссылка (клик → браузер).
+#[derive(Debug, PartialEq, Eq)]
+enum TextPart {
+	Plain(String),
+	Link(String),
+}
+
+/// Начало URL-токена (http://, https://, www.) в строке.
+fn find_url_start(text: &str) -> Option<usize> {
+	text.char_indices().find_map(|(i, _)| {
+		let rest = &text[i..];
+		// www. — только в начале слова («awww.» не ссылка).
+		let at_word_start = i == 0 || !text[..i].ends_with(char::is_alphanumeric);
+		let is_url = rest.starts_with("http://")
+			|| rest.starts_with("https://")
+			|| (at_word_start && rest.starts_with("www."));
+		if is_url { Some(i) } else { None }
+	})
+}
+
+/// Разбить текст на Plain/Link (запрос 2026-12-19): токен начинается
+/// с http(s):// или www. и идёт до ближайшего пробела; хвостовая
+/// пунктуация (.,!?;) не часть ссылки.
+fn split_links(text: &str) -> Vec<TextPart> {
+	let mut parts = Vec::new();
+	let mut rest = text;
+	while let Some(start) = find_url_start(rest) {
+		if start > 0 {
+			parts.push(TextPart::Plain(rest[..start].to_owned()));
+		}
+		let tail = &rest[start..];
+		let end = tail
+			.char_indices()
+			.find(|(_, c)| c.is_whitespace())
+			.map(|(i, _)| i)
+			.unwrap_or(tail.len());
+		let mut url = tail[..end].to_owned();
+		while url.ends_with(|c: char| matches!(c, ',' | '.' | '!' | '?' | ')' | ';')) {
+			url.pop();
+		}
+		if url.ends_with("://") || url == "www." {
+			parts.push(TextPart::Plain(tail[..end].to_owned()));
+		} else {
+			parts.push(TextPart::Link(url));
+		}
+		rest = &tail[end..];
+	}
+	if !rest.is_empty() {
+		parts.push(TextPart::Plain(rest.to_owned()));
+	}
+	parts
 }
 
 /// Элемент смайла (Task 15.8): картинка из дискового кеша по пути

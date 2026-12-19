@@ -1038,14 +1038,30 @@ fn dispatch_event(
 				None
 			}
 		},
-		// Task 14: live-статус канала (фид channel.<id>).
+		// Task 14: live-статус канала (фид channel.<id>). Зрители —
+		// lenient: форма payload не зафиксирована, ищем типовые поля.
 		"App\\Events\\StreamerIsLive" => {
-			tracing::info!(slug = %slug, "[kick.transport] стрим начался");
+			let viewers = ["viewers", "viewer_count", "viewersCount"]
+				.iter()
+				.find_map(|key| data.get(key).and_then(|v| v.as_u64()))
+				.or_else(|| {
+					[
+						"/channel/livestream/viewers",
+						"/channel/livestream/viewer_count",
+					]
+					.iter()
+					.find_map(|ptr| data.pointer(ptr).and_then(|v| v.as_u64()))
+				});
+			tracing::info!(
+				slug = %slug,
+				viewers = ?viewers,
+				"[kick.transport] стрим начался"
+			);
 			Some(ChatEvent::PlatformStatus {
 				platform: Platform::Kick,
 				channel: slug.to_owned(),
 				live: true,
-				viewers: None,
+				viewers,
 			})
 		}
 		"App\\Events\\StopStreamBroadcast" => {
@@ -1199,6 +1215,22 @@ mod tests {
 			panic!("ожидали PlatformStatus");
 		};
 		assert!(!live);
+
+		// Task 14: зрители — lenient из вложенного livestream (форма
+		// payload Kick не зафиксирована).
+		let on_with_viewers = dispatch_event(
+			"xqc",
+			668,
+			"App\\Events\\StreamerIsLive",
+			&serde_json::json!({
+				"channel": { "livestream": { "viewer_count": 1500 } }
+			}),
+		)
+		.expect("live-событие с зрителями маппится");
+		let ChatEvent::PlatformStatus { viewers, .. } = on_with_viewers else {
+			panic!("ожидали PlatformStatus");
+		};
+		assert_eq!(viewers, Some(1500));
 	}
 
 	#[test]
