@@ -23,7 +23,6 @@ use tokio::sync::mpsc::Receiver;
 use crate::app::{EmoteGlobal, HubGlobal, TokioGlobal};
 use crate::chat::hub::{ConnectionKey, TransportFactory};
 use crate::chat::models::ChatEvent;
-use crate::chat::transport::MockTransport;
 use crate::emotes::tokenize::EmoteDictionary;
 use crate::state::{AppState, StateGlobal};
 use crate::twitch::transport::TwitchIrcTransport;
@@ -621,7 +620,7 @@ fn tab_button(view: Entity<BaseRender>, tab: Tab, active: Tab) -> Div {
 
 /// Фабрика транспорта по платформе: Twitch — реальный IRC-транспорт;
 /// остальные — мок с демо-скриптом, чтобы UI был живым до их фаз плана.
-fn transport_factory(platform: Platform, channel: &str) -> TransportFactory {
+fn transport_factory(platform: Platform, _channel: &str) -> TransportFactory {
 	match platform {
 		Platform::Twitch => Box::new(|| Box::new(TwitchIrcTransport::new())),
 		Platform::YouTube => {
@@ -634,32 +633,9 @@ fn transport_factory(platform: Platform, channel: &str) -> TransportFactory {
 			tracing::debug!("[app.ui] фабрика: реальный Pusher-транспорт Kick");
 			Box::new(|| Box::new(crate::kick::transport::KickChatTransport::new()))
 		}
-		other => {
-			let channel = channel.to_owned();
-			Box::new(move || {
-				Box::new(MockTransport::new(vec![
-					ChatEvent::System {
-						platform: other,
-						channel: channel.clone(),
-						text: format!("{}: демо-режим (транспорт появится в следующих фазах плана)", other.label()),
-					},
-					ChatEvent::Message(
-						crate::chat::models::ChatMessage::new(
-							other,
-							channel.clone(),
-							crate::chat::models::Author {
-								id: "demo".to_owned(),
-								login: "demo".to_owned(),
-								display: "DemoBot".to_owned(),
-								badges: Vec::new(),
-								color: None,
-							},
-							"демо-сообщение мок-транспорта",
-						)
-						.expect("демо-сообщение валидно"),
-					),
-				]))
-			})
+		Platform::VkLive => {
+			tracing::debug!("[app.ui] фабрика: экспериментальный Centrifugo-транспорт VK");
+			Box::new(|| Box::new(crate::vk::transport::VkChatTransport::default()))
 		}
 	}
 }

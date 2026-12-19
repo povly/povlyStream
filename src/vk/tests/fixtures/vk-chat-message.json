@@ -1,0 +1,22 @@
+{
+  "author": {
+    "id": 10120474,
+    "displayName": "bratishkinOFF",
+    "nick": "bratishkinOFF",
+    "name": "bratishkinOFF"
+  },
+  "createdAt": 1766000000000,
+  "data": [
+    { "type": "text", "content": "Привет ", "modificator": "unstyled" },
+    { "type": "smile", "id": "smile1", "name": "kek", "smallUrl": "https://static.vkplay.ru/smile/s.png" },
+    { "type": "text", "content": " " },
+    { "type": "mention", "id": 42, "nick": "povly", "displayName": "pov" },
+    { "type": "text", "content": " " },
+    { "type": "link", "content": "сайт", "url": "https://example.com", "explicit": false }
+  ],
+  "id": 777,
+  "styles": [],
+  "user": { "id": 10120474 },
+  "isPrivate": false,
+  "flags": { "isFirstMessage": false, "isParentDeleted": false }
+}

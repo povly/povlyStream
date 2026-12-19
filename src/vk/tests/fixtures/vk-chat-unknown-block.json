@@ -1,0 +1,8 @@
+{
+  "author": { "id": 5, "displayName": "user5", "nick": "user5", "name": "user5" },
+  "data": [
+    { "type": "text", "content": "текст с " },
+    { "type": "sticker", "foo": 1 }
+  ],
+  "isPrivate": false
+}

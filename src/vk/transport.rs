@@ -1,0 +1,551 @@
+//! `VkChatTransport` — ЭКСПЕРИМЕНТАЛЬНЫЙ адаптер порта `ChatTransport`
+//! на Centrifugo-WS VK Видео Live (Task 25; протокол —
+//! `docs/research/vk-live-chat-api.md`).
+//!
+//! Подключение: `GET /v1/blog/<channel>` → `publicWebSocketChannel` →
+//! `GET /v1/ws/connect` (анонимный токен) → `wss://pubsub.live.vkvideo.ru/...`
+//! → `connect{token}` → `subscribe "public-chat:<id>"` (без токена).
+//! События: `push.pub.data.type == "message"` → `ChatEvent::Message`;
+//! служебные типы — DEBUG; неизвестные — WARN «смена контракта».
+//!
+//! Ping/pong Centrifugo — пустые кадры `{}` в обе стороны.
+//!
+//! Реконнект с backoff — на стороне хаба: обрыв WS → `next_event →
+//! None` → хаб пересоздаёт транспорт (контракт порта).
+//!
+//! Логирование (требования Task 25): `[vk.connect]` INFO статус; DEBUG
+//! события (тип); ERROR обрывы; WARN смена контракта.
+
+use std::time::Duration;
+
+use async_trait::async_trait;
+use futures::{SinkExt, StreamExt};
+use serde::Deserialize;
+use tokio_tungstenite::{connect_async, tungstenite::Message as WsMessage};
+
+use crate::chat::models::{Author, ChatEvent, ChatMessage, Platform};
+use crate::chat::transport::{ChatTransport, TransportError};
+
+/// REST-база публичного API VK Видео Live.
+const API_BASE: &str = "https://api.live.vkvideo.ru/v1";
+/// WS-эндпоинт чата (Centrifugo, протокол v2).
+const WS_URL: &str = "wss://pubsub.live.vkvideo.ru/connection/websocket?cf_protocol_version=v2";
+/// VK сверяет Origin с доменом веб-клиента.
+const ORIGIN: &str = "https://live.vkvideo.ru";
+/// Браузерный UA — без него REST отвечает 403 на части хостов (эмпирика Kick).
+const BROWSER_UA: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+/// Половинка WS для отправки (connect/subscribe/pong) после `split()`.
+type WsSink = futures::stream::SplitSink<
+	tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+	WsMessage,
+>;
+
+/// Половинка WS для чтения.
+type WsStream = futures::stream::SplitStream<
+	tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+>;
+
+/// Подключённое состояние.
+struct Connected {
+	/// Slug канала (= channel_id сообщений, как ввёл пользователь).
+	slug: String,
+	sink: WsSink,
+	stream: WsStream,
+}
+
+/// Транспорт VK Видео Live (экспериментальный).
+pub struct VkChatTransport {
+	http: reqwest::Client,
+	connected: Option<Connected>,
+}
+
+impl VkChatTransport {
+	/// Клиент с браузерным UA и таймаутом на REST-запросы.
+	pub fn new() -> Result<Self, TransportError> {
+		let http = reqwest::Client::builder()
+			.user_agent(BROWSER_UA)
+			.timeout(Duration::from_secs(15))
+			.build()
+			.map_err(|err| {
+				tracing::error!(%err, "[vk.transport] не удалось собрать reqwest::Client");
+				TransportError::Connection(format!("client: {err}"))
+			})?;
+		tracing::debug!("[vk.transport] транспорт создан");
+		Ok(Self {
+			http,
+			connected: None,
+		})
+	}
+
+	/// Клиент снаружи (переиспользование общего из Composition Root).
+	/// Контракт Task 25 (по образцу youtube/kick); фабрика использует `new()`.
+	#[allow(dead_code)]
+	pub fn with_client(http: reqwest::Client) -> Self {
+		tracing::debug!("[vk.transport] транспорт создан (общий HTTP-клиент)");
+		Self {
+			http,
+			connected: None,
+		}
+	}
+
+	/// Нормализация ввода: `povly` | `https://live.vkplay.ru/povly/` |
+	/// `https://live.vkvideo.ru/povly` | `https://vkplay.live/povly` → `povly`.
+	fn normalize_input(raw: &str) -> String {
+		let trimmed = raw.trim();
+		let after_host = match trimmed.find("://") {
+			Some(scheme_end) => trimmed[scheme_end + 3..].split_once('/').map(|(_, path)| path),
+			None => None,
+		};
+		let slug = after_host.unwrap_or(trimmed);
+		slug.split('/').next().unwrap_or(slug).trim().to_owned()
+	}
+
+	/// `publicWebSocketChannel` из блога канала — хвост после `:`.
+	async fn blog_ws_channel(&self, slug: &str) -> Result<String, TransportError> {
+		let url = format!("{API_BASE}/blog/{slug}");
+		let response = self
+			.http
+			.get(&url)
+			.header("Origin", ORIGIN)
+			.header("Referer", format!("{ORIGIN}/{slug}/"))
+			.send()
+			.await
+			.map_err(|err| {
+				tracing::error!(%err, "[vk.connect] блог канала не получен");
+				TransportError::Connection(format!("blog: {err}"))
+			})?;
+		let status = response.status();
+		if !status.is_success() {
+			tracing::error!(status = %status, "[vk.connect] блог канала: HTTP-ошибка (нет канала?)");
+			return Err(TransportError::Connection(format!("blog: HTTP {status}")));
+		}
+		let value: serde_json::Value = response.json().await.map_err(|err| {
+			tracing::error!(%err, "[vk.connect] блог канала: не JSON");
+			TransportError::Connection(format!("blog: {err}"))
+		})?;
+		let raw = value
+			.get("publicWebSocketChannel")
+			.and_then(|v| v.as_str())
+			.ok_or_else(|| {
+				tracing::warn!("[vk.connect] publicWebSocketChannel отсутствует — смена контракта?");
+				TransportError::Connection("blog: нет publicWebSocketChannel".to_owned())
+			})?;
+		let id = raw.split(':').next_back().unwrap_or_default().to_owned();
+		if id.is_empty() {
+			return Err(TransportError::Connection(
+				"blog: пустой publicWebSocketChannel".to_owned(),
+			));
+		}
+		Ok(id)
+	}
+
+	/// Анонимный токен connect-кадра из `/ws/connect`.
+	async fn ws_connect_token(&self) -> Result<String, TransportError> {
+		let url = format!("{API_BASE}/ws/connect");
+		let response = self
+			.http
+			.get(&url)
+			.header("Origin", ORIGIN)
+			.send()
+			.await
+			.map_err(|err| {
+				tracing::error!(%err, "[vk.connect] ws-токен не получен");
+				TransportError::Connection(format!("ws/connect: {err}"))
+			})?;
+		let status = response.status();
+		if !status.is_success() {
+			tracing::error!(status = %status, "[vk.connect] ws-токен: HTTP-ошибка");
+			return Err(TransportError::Connection(format!("ws/connect: HTTP {status}")));
+		}
+		let value: serde_json::Value = response.json().await.map_err(|err| {
+			tracing::error!(%err, "[vk.connect] ws-токен: не JSON");
+			TransportError::Connection(format!("ws/connect: {err}"))
+		})?;
+		let token = value
+			.get("token")
+			.and_then(|v| v.as_str())
+			.unwrap_or_default()
+			.to_owned();
+		if token.is_empty() {
+			tracing::warn!("[vk.connect] пустой ws-токен — смена контракта?");
+		}
+		Ok(token)
+	}
+
+	/// Открыть WS с Origin-заголовком и выполнить handshake Centrifugo:
+	/// connect (id 1) → subscribe `public-chat:<id>` (id 2).
+	async fn open_and_subscribe(
+		token: String,
+		ws_channel: &str,
+	) -> Result<(WsSink, WsStream), TransportError> {
+		let request = tokio_tungstenite::tungstenite::http::Request::builder()
+			.method("GET")
+			.uri(WS_URL)
+			.header("Origin", ORIGIN)
+			.header("User-Agent", BROWSER_UA)
+			.body(())
+			.map_err(|err| TransportError::Connection(format!("ws request: {err}")))?;
+		let (ws, _) = connect_async(request).await.map_err(|err| {
+			tracing::error!("[vk.connect] WS не открылся: {err}");
+			TransportError::Connection(format!("ws: {err}"))
+		})?;
+		let (mut sink, mut stream) = ws.split();
+
+		let connect_frame = serde_json::json!({
+			"connect": {"token": token, "name": "js"},
+			"id": 1,
+		});
+		sink.send(WsMessage::text(connect_frame.to_string()))
+			.await
+			.map_err(|err| {
+				tracing::error!("[vk.connect] connect-кадр не отправился: {err}");
+				TransportError::Connection(format!("ws connect: {err}"))
+			})?;
+
+		// Ждём ответ connect (id 1), попутно отвечая на ping {} → {}.
+		wait_method_reply(&mut sink, &mut stream, 1).await?;
+
+		let subscribe = serde_json::json!({
+			"subscribe": {"channel": format!("public-chat:{ws_channel}")},
+			"id": 2,
+		});
+		sink.send(WsMessage::text(subscribe.to_string()))
+			.await
+			.map_err(|err| {
+				tracing::error!("[vk.connect] subscribe не отправился: {err}");
+				TransportError::Connection(format!("ws subscribe: {err}"))
+			})?;
+		wait_method_reply(&mut sink, &mut stream, 2).await?;
+
+		tracing::info!(ws_channel = %ws_channel, "[vk.connect] подписка public-chat отправлена");
+		Ok((sink, stream))
+	}
+}
+
+/// Читает кадры до ответа метода с данным `id`; `{}` — pong.
+/// Ответ с `error` — смена контракта/отказ: Connection-ошибка.
+async fn wait_method_reply(
+	sink: &mut WsSink,
+	stream: &mut WsStream,
+	id: u64,
+) -> Result<(), TransportError> {
+	loop {
+		let Some(frame) = stream.next().await else {
+			tracing::error!("[vk.connect] поток WS закрыт до ответа метода {id}");
+			return Err(TransportError::Connection(format!(
+				"ws: поток закрыт до ответа {id}"
+			)));
+		};
+		let WsMessage::Text(text) = frame.map_err(|err| {
+			tracing::error!("[vk.connect] обрыв WS при ожидании ответа {id}: {err}");
+			TransportError::Connection(format!("ws: {err}"))
+		})? else {
+			continue;
+		};
+		if text.trim() == "{}" {
+			// Centrifugo ping — отвечаем пустым кадром.
+			let _ = sink.send(WsMessage::text("{}".to_owned())).await;
+			continue;
+		}
+		let value: serde_json::Value = serde_json::from_str(&text)
+			.map_err(|err| TransportError::Connection(format!("ws json: {err}")))?;
+		if value.get("id").and_then(|v| v.as_u64()) == Some(id) {
+			if value.get("error").is_some() {
+				tracing::warn!(
+					id,
+					reply = %text,
+					"[vk.connect] метод отклонён сервером — смена контракта?"
+				);
+				return Err(TransportError::Connection(format!(
+					"ws: метод {id} отклонён"
+				)));
+			}
+			return Ok(());
+		}
+		tracing::debug!(frame = %text, "[vk.connect] кадр до нужного ответа — пропущен");
+	}
+}
+
+/// Блоки сообщения VK.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+enum VkBlock {
+	Text { #[serde(default)] content: String },
+	Smile { #[serde(default)] name: String },
+	Mention {
+		#[serde(default)]
+		nick: Option<String>,
+		#[serde(default)]
+		display_name: Option<String>,
+		#[serde(default)]
+		name: Option<String>,
+	},
+	Link {
+		#[serde(default)]
+		content: String,
+		#[serde(default)]
+		url: String,
+	},
+	#[serde(other)]
+	Other,
+}
+
+/// `data` события `message`.
+#[derive(Debug, Deserialize, Default)]
+struct VkMessageData {
+	#[serde(default)]
+	author: VkUser,
+	#[serde(default)]
+	data: Vec<VkBlock>,
+	#[serde(rename = "isPrivate", default)]
+	is_private: bool,
+}
+
+/// Автор сообщения VK.
+#[derive(Debug, Deserialize, Default)]
+struct VkUser {
+	#[serde(default)]
+	id: u64,
+	#[serde(default, rename = "displayName")]
+	display_name: String,
+	#[serde(default)]
+	nick: String,
+	#[serde(default)]
+	name: String,
+}
+
+impl VkUser {
+	fn author(&self) -> Author {
+		Author {
+			id: self.id.to_string(),
+			login: if self.nick.is_empty() { self.name.clone() } else { self.nick.clone() },
+			display: if self.display_name.is_empty() { self.nick.clone() } else { self.display_name.clone() },
+			badges: Vec::new(),
+			color: None,
+		}
+	}
+}
+
+/// MVP-рендер блоков в плоский текст: smile → `:name:`, mention → `@ник`.
+fn render_blocks(blocks: &[VkBlock]) -> String {
+	let mut text = String::new();
+	for block in blocks {
+		match block {
+			VkBlock::Text { content } => text.push_str(content),
+			VkBlock::Smile { name } => {
+				text.push(':');
+				text.push_str(name);
+				text.push(':');
+			}
+			VkBlock::Mention { nick, display_name, name } => {
+				text.push('@');
+				let who = nick
+					.as_deref()
+					.or(display_name.as_deref())
+					.or(name.as_deref())
+					.unwrap_or_default();
+				text.push_str(who);
+			}
+			VkBlock::Link { content, url } => {
+				if content.is_empty() {
+					text.push_str(url);
+				} else {
+					text.push_str(content);
+				}
+			}
+			VkBlock::Other => {
+				tracing::debug!("[vk.transport] неизвестный блок сообщения — пропущен");
+			}
+		}
+	}
+	text
+}
+
+/// Разбор кадра события `message` → `ChatEvent::Message`.
+fn map_message(data: &VkMessageData, slug: &str) -> Result<ChatEvent, String> {
+	if data.is_private {
+		return Err("приватное сообщение — пропущено".to_owned());
+	}
+	let text = render_blocks(&data.data);
+	let message = ChatMessage::new(Platform::VkLive, slug, data.author.author(), &text)
+		.map_err(|err| format!("модель отбраковала сообщение: {err}"))?;
+	Ok(ChatEvent::Message(message))
+}
+
+#[async_trait]
+impl ChatTransport for VkChatTransport {
+	async fn connect(&mut self, channel: &str) -> Result<(), TransportError> {
+		if self.connected.is_some() {
+			return Err(TransportError::AlreadyConnected(channel.to_owned()));
+		}
+		tracing::info!(channel = %channel, "[vk.connect] запрос подключения (экспериментально)");
+
+		let slug = Self::normalize_input(channel);
+		if slug.is_empty() {
+			return Err(TransportError::Connection(
+				"пустой канал после нормализации".to_owned(),
+			));
+		}
+		let ws_channel = self.blog_ws_channel(&slug).await?;
+		let token = self.ws_connect_token().await?;
+		let (sink, stream) = Self::open_and_subscribe(token, &ws_channel).await?;
+
+		self.connected = Some(Connected {
+			slug: slug.clone(),
+			sink,
+			stream,
+		});
+		tracing::info!(slug = %slug, "[vk.connect] подключено (чтение анонимно)");
+		Ok(())
+	}
+
+	async fn disconnect(&mut self) -> Result<(), TransportError> {
+		if let Some(state) = self.connected.take() {
+			tracing::info!(slug = %state.slug, "[vk.connect] отключение");
+			// Каналы split() закроют WS при дропе состояния.
+		}
+		Ok(())
+	}
+
+	async fn send(&mut self, text: &str) -> Result<(), TransportError> {
+		tracing::debug!(len = text.len(), "[vk.transport] send вызван");
+		// Future: отправка требует пользовательский токен VK — вне MVP.
+		tracing::error!("[vk.transport] отправка не поддерживается до фазы авторизации");
+		Err(TransportError::Unsupported)
+	}
+
+	async fn next_event(&mut self) -> Option<ChatEvent> {
+		loop {
+			let state = self.connected.as_mut()?;
+
+			let frame = match state.stream.next().await {
+				Some(frame) => frame,
+				None => {
+					tracing::warn!("[vk.transport] поток WS закрыт");
+					self.connected = None;
+					return None;
+				}
+			};
+			let message = match frame {
+				Ok(message) => message,
+				Err(err) => {
+					tracing::error!("[vk.transport] обрыв WS: {err}");
+					self.connected = None;
+					return None;
+				}
+			};
+			let WsMessage::Text(text) = message else {
+				continue;
+			};
+			if text.trim() == "{}" {
+				// Ping Centrifugo — отвечаем пустым кадром.
+				if let Err(err) = state.sink.send(WsMessage::text("{}".to_owned())).await {
+					tracing::error!("[vk.transport] pong не отправился: {err}");
+					self.connected = None;
+					return None;
+				}
+				continue;
+			}
+			let value: serde_json::Value = match serde_json::from_str(&text) {
+				Ok(value) => value,
+				Err(err) => {
+					tracing::debug!(%err, "[vk.transport] кадр не JSON — пропущен");
+					continue;
+				}
+			};
+
+			// Ответ метода (id) после handshake — служебное.
+			if value.get("id").is_some() {
+				if value.get("error").is_some() {
+					tracing::warn!(frame = %text, "[vk.transport] ошибка метода — смена контракта?");
+				} else {
+					tracing::debug!("[vk.transport] ответ метода — пропущен");
+				}
+				continue;
+			}
+
+			// Кадр события: push.pub.data.
+			let Some(event) = value.pointer("/push/pub/data") else {
+				tracing::debug!(frame = %text, "[vk.transport] кадр без push.pub.data — пропущен");
+				continue;
+			};
+			let Some(event_type) = event.get("type").and_then(|v| v.as_str()) else {
+				tracing::debug!(frame = %text, "[vk.transport] событие без type — пропущено");
+				continue;
+			};
+			match event_type {
+				"message" => match serde_json::from_value::<VkMessageData>(event.clone()) {
+					Ok(data) => match map_message(&data, &state.slug) {
+						Ok(chat_event) => {
+							tracing::debug!("[vk.transport] сообщение чата");
+							return Some(chat_event);
+						}
+						Err(reason) => tracing::debug!(%reason, "[vk.transport] сообщение отбраковано"),
+					},
+					Err(err) => tracing::warn!(%err, "[vk.transport] сообщение не разобрано — смена контракта?"),
+				},
+				"stream_start" | "stream_end" | "stream_online_status" | "cp_reward_demand"
+				| "stream_like_counter" | "actions_journal_new_event" => {
+					tracing::debug!(event = event_type, "[vk.transport] событие вне MVP VK — пропущено");
+				}
+				other => {
+					tracing::warn!(event = other, "[vk.transport] неизвестное событие — смена контракта?");
+				}
+			}
+		}
+	}
+}
+
+impl Default for VkChatTransport {
+	/// Default = `new()` с expect: сборка reqwest-клиента практически
+	/// не может упасть (TLS-инициализация) — паттерн youtube/kick.
+	fn default() -> Self {
+		Self::new().expect("reqwest::Client собран")
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	const CHAT_MESSAGE: &str = include_str!("tests/fixtures/vk-chat-message.json");
+	const PRIVATE: &str = include_str!("tests/fixtures/vk-chat-private.json");
+	const UNKNOWN_BLOCK: &str = include_str!("tests/fixtures/vk-chat-unknown-block.json");
+
+	fn data_of(raw: &str) -> VkMessageData {
+		serde_json::from_str(raw).expect("фикстура валидна")
+	}
+
+	#[test]
+	fn vk_message_maps_blocks_and_author() {
+		let data = data_of(CHAT_MESSAGE);
+		let event = map_message(&data, "bratishkinoff").expect("сообщение маппится");
+		let ChatEvent::Message(message) = event else {
+			panic!("ожидали Message");
+		};
+		assert_eq!(message.channel(), "bratishkinoff");
+		assert_eq!(message.text(), "Привет :kek: @povly сайт");
+		let author = message.author();
+		assert_eq!(author.id, "10120474");
+		assert_eq!(author.display, "bratishkinOFF");
+		assert_eq!(author.login, "bratishkinOFF");
+	}
+
+	#[test]
+	fn vk_private_message_is_rejected() {
+		let data = data_of(PRIVATE);
+		assert!(map_message(&data, "bratishkinoff").is_err());
+	}
+
+	#[test]
+	fn vk_unknown_block_is_skipped() {
+		let data = data_of(UNKNOWN_BLOCK);
+		let event = map_message(&data, "vk").expect("сообщение маппится");
+		let ChatEvent::Message(message) = event else {
+			panic!("ожидали Message");
+		};
+		// ChatMessage::new тримит текст — хвостовой пробел блока отбрасывается.
+		assert_eq!(message.text(), "текст с");
+	}
+}

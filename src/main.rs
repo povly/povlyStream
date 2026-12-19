@@ -9,6 +9,7 @@ mod kick;
 mod state;
 mod twitch;
 mod ui;
+mod vk;
 mod youtube;
 
 fn main() {
