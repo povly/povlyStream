@@ -96,13 +96,19 @@ fn server_message_to_event(msg: ServerMessage) -> Option<ChatEvent> {
 			let author = author_from_twitch(&m.sender, m.badges, m.name_color);
 			let native = map_native_emotes(&m.message_text, &m.emotes);
 			let channel_id = m.channel_id.clone();
-			match ChatMessage::new(Platform::Twitch, m.channel_login, author, m.message_text)
-				.map(|message| {
-					message
+			// Task 17: id сообщения — ключ CLEARMSG-удалений.
+			let message_id = Some(m.message_id.clone());
+			match ChatMessage::new(Platform::Twitch, m.channel_login, author, m.message_text).map(
+				|mut message| {
+					message = message
 						.with_channel_id(channel_id)
-						.with_native_emotes(native)
-				})
-			{
+						.with_native_emotes(native);
+					if let Some(id) = message_id {
+						message = message.with_id(id);
+					}
+					message
+				},
+			) {
 				Ok(message) => Some(ChatEvent::Message(message)),
 				Err(err) => {
 					tracing::warn!("[twitch.transport] сообщение отбраковано моделью: {err}");
@@ -134,8 +140,36 @@ fn server_message_to_event(msg: ServerMessage) -> Option<ChatEvent> {
 		ref generic @ ServerMessage::Generic(_) => {
 			let command = generic.source().command.to_string();
 			match command.as_str() {
+				// Task 17: модератор удалил сообщение — target-msg-id =
+				// id исходного Privmsg (сообщение исчезает из истории).
+				"CLEARMSG" => {
+					let message_id = generic
+						.source()
+						.tags
+						.0
+						.get("target-msg-id")
+						.cloned()
+						.unwrap_or_default();
+					let channel = generic
+						.source()
+						.params
+						.first()
+						.map(|p| p.trim_start_matches('#').to_owned())
+						.unwrap_or_default();
+					tracing::debug!(
+						message_id = %message_id,
+						"[twitch.transport] CLEARMSG — сообщение удалено"
+					);
+					Some(ChatEvent::MessageDeleted {
+						platform: Platform::Twitch,
+						channel,
+						message_id,
+					})
+				}
 				"CAP" | "001" | "002" | "003" | "004" | "353" | "366" | "372" | "375" | "376" => {
-					tracing::debug!("[twitch.transport] служебное IRC-сообщение {command} — пропущено");
+					tracing::debug!(
+						"[twitch.transport] служебное IRC-сообщение {command} — пропущено"
+					);
 					None
 				}
 				_ => {
@@ -188,7 +222,9 @@ impl ChatTransport for TwitchIrcTransport {
 			));
 		}
 
-		tracing::info!("[twitch.connect] подключение к #{channel} (вход: анонимный, чтение без токена)");
+		tracing::info!(
+			"[twitch.connect] подключение к #{channel} (вход: анонимный, чтение без токена)"
+		);
 
 		// Паттерн из доков крейта 6.2 (Getting started): конфиг по умолчанию
 		// подключается анонимно; join ошибку даёт только на кривом имени канала.
@@ -196,12 +232,10 @@ impl ChatTransport for TwitchIrcTransport {
 		let (incoming, client) =
 			TwitchIRCClient::<SecureTCPTransport, StaticLoginCredentials>::new(config);
 
-		client
-			.join(channel.clone())
-			.map_err(|err| {
-				tracing::error!("[twitch.connect] join #{channel} не удался: {err}");
-				TransportError::Connection(err.to_string())
-			})?;
+		client.join(channel.clone()).map_err(|err| {
+			tracing::error!("[twitch.connect] join #{channel} не удался: {err}");
+			TransportError::Connection(err.to_string())
+		})?;
 
 		self.channel = Some(channel);
 		self.client = Some(client);
@@ -290,7 +324,8 @@ mod tests {
 
 	#[test]
 	fn privmsg_maps_author_badges_and_color() {
-		let event = server_message_to_event(parse_raw(PRIVMSG_MODERATOR)).expect("Privmsg маппится");
+		let event =
+			server_message_to_event(parse_raw(PRIVMSG_MODERATOR)).expect("Privmsg маппится");
 
 		let ChatEvent::Message(message) = event else {
 			panic!("ожидали ChatEvent::Message");
@@ -301,8 +336,16 @@ mod tests {
 		assert_eq!(message.text(), "привет чат :)");
 		assert_eq!(message.author().login, "povmod");
 		assert_eq!(message.author().display, "PovMod");
-		assert!(message.author().is_moderator(), "badge moderator/1 → Moderator");
-		assert!(message.author().badges.contains(&Badge::Other("turbo".to_owned())));
+		assert!(
+			message.author().is_moderator(),
+			"badge moderator/1 → Moderator"
+		);
+		assert!(
+			message
+				.author()
+				.badges
+				.contains(&Badge::Other("turbo".to_owned()))
+		);
 		assert_eq!(message.author().color.as_deref(), Some("#1E90FF"));
 	}
 
@@ -324,7 +367,11 @@ mod tests {
 		let event = server_message_to_event(parse_raw(raw)).expect("Notice маппится");
 
 		match event {
-			ChatEvent::System { platform, channel, text } => {
+			ChatEvent::System {
+				platform,
+				channel,
+				text,
+			} => {
 				assert_eq!(platform, Platform::Twitch);
 				assert_eq!(channel, "povly");
 				assert_eq!(text, "Login authentication failed");
@@ -362,7 +409,10 @@ mod tests {
 		);
 		assert!(server_message_to_event(parse_raw(roomstate)).is_none());
 		assert!(server_message_to_event(parse_raw("PING :tmi.twitch.tv")).is_none());
-		assert!(server_message_to_event(parse_raw(":povly!povly@povly.tmi.twitch.tv JOIN #povly")).is_none());
+		assert!(
+			server_message_to_event(parse_raw(":povly!povly@povly.tmi.twitch.tv JOIN #povly"))
+				.is_none()
+		);
 	}
 
 	#[test]

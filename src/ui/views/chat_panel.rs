@@ -157,15 +157,28 @@ fn message_row(
 		.child(author_line)
 		.child(div().text_color(colors.border).child(message.time.clone()));
 
-	// Тело: готовые сегменты Text/Emote из состояния (токенизация —
-	// при поступлении сообщения; здесь только отрисовка).
+	// Тело: общая отрисовка сегментов (чат + карточка зрителя).
+	let body = message_body(message, colors.foreground, colors.border, cx, images);
+	div().flex().flex_col().gap_px().child(head).child(body)
+}
+
+/// Тело сообщения: сегменты Text (с кликабельными ссылками «как в
+/// браузере») + Emote (картинки/скелетоны). Общая для чата и истории
+/// карточки зрителя (запрос 2026-12-19 — смайлы и ссылки в карточке).
+pub(crate) fn message_body(
+	message: &crate::state::ChatMessageView,
+	foreground: Hsla,
+	skeleton: Hsla,
+	cx: &mut App,
+	images: &Arc<ImageCache>,
+) -> Div {
 	let mut body = div()
 		.flex()
 		.flex_row()
 		.flex_wrap()
 		.items_center()
 		.gap_px()
-		.text_color(colors.foreground);
+		.text_color(foreground);
 
 	for (index, segment) in message.segments.iter().enumerate() {
 		match segment {
@@ -184,6 +197,8 @@ fn message_row(
 							} else {
 								url.clone()
 							};
+							// Стиль «как в браузере»: синяя, подчёркнутая,
+							// при ховере — лёгкая подсветка.
 							body = body.child(
 								div()
 									.id(format!("link-{}-{index}-{part_index}", message.id))
@@ -195,6 +210,8 @@ fn message_row(
 										crate::infrastructure::opener::open_in_browser(&open_url);
 									})
 									.text_color(rgb(0x3B82F6))
+									.underline()
+									.hover(|style| style.bg(gpui::rgba(0x3B82F620)))
 									.child(url),
 							);
 						}
@@ -203,17 +220,12 @@ fn message_row(
 			}
 			MessageSegment::Emote(emote) => {
 				body = body.child(emote_element(
-					emote,
-					index,
-					message.id,
-					colors.border,
-					cx,
-					images,
+					emote, index, message.id, skeleton, cx, images,
 				));
 			}
 		}
 	}
-	div().flex().flex_col().gap_px().child(head).child(body)
+	body
 }
 
 /// Часть текста: обычная строка или ссылка (клик → браузер).

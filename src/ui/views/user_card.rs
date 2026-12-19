@@ -16,8 +16,8 @@
 //! Запрос профиля выполняется в tokio-рантайме (`TokioGlobal`), update
 //! entity — из gpui-задачи (`cx.spawn`), как в pump-паттерне ui/main.rs.
 
-use gpui_kit::component::{label::Label, TitleBar};
 use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::{TitleBar, label::Label};
 use gpui_kit::*;
 
 use crate::app::{HelixGlobal, TokioGlobal};
@@ -65,9 +65,7 @@ impl UserCardView {
 		if platform == Platform::Twitch {
 			match cx.global::<HelixGlobal>().credentials() {
 				None => {
-					tracing::debug!(
-						"[ui.user_card] токен не настроен — без профиля (деградация)"
-					);
+					tracing::debug!("[ui.user_card] токен не настроен — без профиля (деградация)");
 				}
 				Some(credentials) => {
 					profile = ProfileState::Loading;
@@ -80,9 +78,7 @@ impl UserCardView {
 						let client = HelixClient::with_client(http, (*credentials).clone());
 						let query_login = fetch_login.clone();
 						let outcome = handle
-							.spawn(async move {
-								client.users(&[query_login.as_str()], &[]).await
-							})
+							.spawn(async move { client.users(&[query_login.as_str()], &[]).await })
 							.await;
 
 						let result = match outcome {
@@ -151,11 +147,7 @@ impl UserCardView {
 
 	/// Блок статуса suspicious (Task 18): показывается, только если
 	/// Twitch что-то знает — метки, баны в связанных каналах, restricted.
-	fn suspicious_block(
-		&self,
-		cx: &App,
-		border: Hsla,
-	) -> Option<AnyElement> {
+	fn suspicious_block(&self, cx: &App, border: Hsla) -> Option<AnyElement> {
 		let status = self
 			.user_id
 			.as_deref()
@@ -215,13 +207,18 @@ fn other_debug(state: &ProfileState) -> &'static str {
 impl Render for UserCardView {
 	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let theme_colors = &cx.theme().colors;
-		let (background, foreground, border) =
-			(theme_colors.background, theme_colors.foreground, theme_colors.border);
+		let (background, foreground, border) = (
+			theme_colors.background,
+			theme_colors.foreground,
+			theme_colors.border,
+		);
 
 		// История сообщений сессии: свежие сверху, до 20 строк. Снимок
 		// собирается в render — данные уже готовы (никаких вычислений
 		// кроме фильтра/клона строк, Task 15.4 запрещает тяжёлое — тут его нет).
-		let history: Vec<CardHistoryEntry> = {
+		// Task (запрос 2026-12-19): история со смайлами и ссылками —
+		// полные сообщения, рендер через общий message_body чата.
+		let history: Vec<crate::state::ChatMessageView> = {
 			let state = self.state.read(cx);
 			state
 				.messages
@@ -229,12 +226,10 @@ impl Render for UserCardView {
 				.rev()
 				.filter(|m| !m.system && self.matches_message(m))
 				.take(20)
-				.map(|m| CardHistoryEntry {
-					time: m.time.clone(),
-					text: m.text.clone(),
-				})
+				.cloned()
 				.collect()
 		};
+		let images = cx.global::<crate::app::EmoteGlobal>().images.clone();
 
 		let title = if self.display.is_empty() {
 			self.login.clone()
@@ -246,7 +241,9 @@ impl Render for UserCardView {
 		let profile_section: AnyElement = match &self.profile {
 			ProfileState::NoCredentials => div()
 				.text_color(border)
-				.child("Токен Twitch не настроен (Настройки → Twitch API) — показана только локальная история.")
+				.child(
+					"Токен Twitch не настроен (Настройки → Twitch API) — показана только локальная история.",
+				)
 				.into_any_element(),
 			ProfileState::Loading => div()
 				.text_color(border)
@@ -259,19 +256,13 @@ impl Render for UserCardView {
 			ProfileState::Loaded(user) => {
 				let mut rows = div().flex().flex_col().gap_px();
 				rows = rows.child(div().child(user.display.clone()));
-				rows = rows
-					.child(div().text_color(border).child(format!("@{}", user.login)));
-				rows = rows
-					.child(div().text_color(border).child(format!("id: {}", user.id)));
-				rows = rows.child(
-					div()
-						.text_color(border)
-						.child(format!(
-							"Аккаунт создан: {} ({})",
-							user.created_date(),
-							user.created_at
-						)),
-				);
+				rows = rows.child(div().text_color(border).child(format!("@{}", user.login)));
+				rows = rows.child(div().text_color(border).child(format!("id: {}", user.id)));
+				rows = rows.child(div().text_color(border).child(format!(
+					"Аккаунт создан: {} ({})",
+					user.created_date(),
+					user.created_at
+				)));
 				if !user.description.is_empty() {
 					rows = rows.child(div().child(user.description.clone()));
 				}
@@ -320,17 +311,21 @@ impl Render for UserCardView {
 			.gap_px();
 		if history.is_empty() {
 			history_list = history_list.child(
-				div().text_color(border).child("Сообщений в этой сессии пока нет."),
+				div()
+					.text_color(border)
+					.child("Сообщений в этой сессии пока нет."),
 			);
 		} else {
-			for entry in history {
+			for message in history {
 				history_list = history_list.child(
 					div()
 						.flex()
 						.flex_row()
 						.gap_1()
-						.child(div().text_color(border).child(entry.time))
-						.child(div().text_color(foreground).child(entry.text)),
+						.child(div().text_color(border).child(message.time.clone()))
+						.child(crate::ui::views::chat_panel::message_body(
+							&message, foreground, border, cx, &images,
+						)),
 				);
 			}
 		}

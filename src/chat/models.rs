@@ -165,6 +165,9 @@ pub struct ChatMessage {
 	/// Родные смайлы платформы (позиции в тексте); пусто, если адаптер
 	/// не передал аннотации.
 	emotes: Vec<NativeEmote>,
+	/// Платформенный id сообщения (Twitch msg-id, Kick uuid) — ключ
+	/// реальных удалений (Task 17). `None` — платформа не отдала.
+	id: Option<String>,
 }
 
 impl ChatMessage {
@@ -200,6 +203,7 @@ impl ChatMessage {
 			author,
 			text: trimmed,
 			emotes: Vec::new(),
+			id: None,
 		};
 
 		tracing::debug!(
@@ -245,6 +249,17 @@ impl ChatMessage {
 		&self.emotes
 	}
 
+	/// Платформенный id сообщения (Task 17): Twitch `msg-id`, Kick uuid.
+	pub fn id(&self) -> Option<&str> {
+		self.id.as_deref()
+	}
+
+	/// Платформенный id сообщения (builder, Task 17 — удаления).
+	pub fn with_id(mut self, id: impl Into<String>) -> Self {
+		self.id = Some(id.into());
+		self
+	}
+
 	/// Позиционные аннотации родных смайлов (builder). Twitch-транспорт
 	/// переносит сюда разобранный тег `emotes` (Task 15.1).
 	pub fn with_native_emotes(mut self, emotes: Vec<NativeEmote>) -> Self {
@@ -274,6 +289,14 @@ pub enum ChatEvent {
 	Disconnected {
 		platform: Platform,
 		channel: String,
+	},
+	/// Модератор/платформа удалил сообщение (Task 17): Twitch `CLEARMSG`
+	/// (target-msg-id), Kick `MessageDeletedEvent`. Состояние убирает
+	/// сообщение из истории по (platform, message_id).
+	MessageDeleted {
+		platform: Platform,
+		channel: String,
+		message_id: String,
 	},
 	/// Статус стрима платформы (Task 14): live вкл/выкл + зрители, если
 	/// платформа отдаёт. Источники: Kick `channel.<id>` (StreamerIsLive/

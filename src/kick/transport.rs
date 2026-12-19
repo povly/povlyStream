@@ -149,6 +149,9 @@ pub(crate) enum CentriReply {
 /// `data` `ChatMessageEvent`.
 #[derive(Debug, Clone, Deserialize, Default)]
 pub(crate) struct ChatMessageData {
+	/// ID сообщения (uuid) — ключ MessageDeleted (Task 17).
+	#[serde(default)]
+	pub id: Option<String>,
 	#[serde(default)]
 	pub content: String,
 	#[serde(default)]
@@ -492,25 +495,33 @@ pub(crate) fn map_message(
 		})
 		.collect();
 
-	let message = ChatMessage::new(Platform::Kick, slug, author, content)
+	let mut message = ChatMessage::new(Platform::Kick, slug, author, content)
 		.map_err(|err| KickError::Parse(format!("модель: {err}")))?
 		.with_channel_id(chatroom_id.to_string())
 		.with_native_emotes(native);
+	// Task 17: uuid сообщения — ключ MessageDeleted.
+	if let Some(id) = payload.id {
+		message = message.with_id(id);
+	}
 
 	Ok(ChatEvent::Message(message))
 }
-/// Разбор удаления → системное событие.
+/// Разбор удаления → реальное удаление из истории (Task 17).
 pub(crate) fn map_delete(data: &serde_json::Value, slug: &str) -> Result<ChatEvent, KickError> {
 	let payload: DeleteMessageData = serde_json::from_value(data.clone())
 		.map_err(|err| KickError::Parse(format!("MessageDeletedEvent: {err}")))?;
-	let id = payload
+	let message_id = payload
 		.message
 		.map(|message| message.id)
 		.unwrap_or_default();
-	Ok(ChatEvent::System {
+	tracing::debug!(
+		message_id = %message_id,
+		"[kick.transport] сообщение удалено модератором"
+	);
+	Ok(ChatEvent::MessageDeleted {
 		platform: Platform::Kick,
 		channel: slug.to_owned(),
-		text: format!("удалено сообщение ({id})"),
+		message_id,
 	})
 }
 
@@ -1380,10 +1391,21 @@ mod tests {
 	}
 
 	#[test]
-	fn delete_maps_to_system_with_id() {
-		let data = serde_json::json!({"message": {"id": "msg-1"}});
-		let event = map_delete(&data, "xqc").expect("событие");
-		assert!(system_text(&event).contains("удалено сообщение"));
+	fn delete_maps_to_message_deleted() {
+		// Task 17: MessageDeleted — реальное удаление по uuid, не серый текст.
+		let data = serde_json::json!({ "message": { "id": "uuid-777" } });
+		let event = map_delete(&data, "draculancs").expect("событие");
+		let ChatEvent::MessageDeleted {
+			platform,
+			channel,
+			message_id,
+		} = event
+		else {
+			panic!("ожидали MessageDeleted, получено: {event:?}");
+		};
+		assert_eq!(platform, Platform::Kick);
+		assert_eq!(channel, "draculancs");
+		assert_eq!(message_id, "uuid-777");
 	}
 
 	#[test]

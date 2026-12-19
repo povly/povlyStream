@@ -51,6 +51,8 @@ pub struct ChatMessageView {
 	pub time: String,
 	/// Системное сообщение (подписка, суперчат, notice) — серым.
 	pub system: bool,
+	/// Платформенный id сообщения (Task 17) — ключ MessageDeleted.
+	pub message_id: Option<String>,
 }
 
 impl ChatMessageView {
@@ -185,6 +187,7 @@ impl AppState {
 			segments,
 			time: ChatMessageView::now_hhmm(),
 			system,
+			message_id: None,
 		});
 
 		// Батчевый prune с головы при превышении лимита (Task 15.6).
@@ -276,6 +279,13 @@ impl AppState {
 					false,
 					m.emotes().to_vec(),
 				);
+				// Task 17: платформенный id — ключ реального удаления
+				// (Twitch CLEARMSG, Kick MessageDeleted).
+				if let Some(id) = m.id()
+					&& let Some(last) = self.messages.last_mut()
+				{
+					last.message_id = Some(id.to_owned());
+				}
 			}
 			ChatEvent::System { platform, text, .. } => {
 				self.push_view(
@@ -296,6 +306,30 @@ impl AppState {
 			ChatEvent::Disconnected { platform, channel } => {
 				tracing::info!("[app.state] связь офлайн: {}#{}", platform.label(), channel);
 				self.links[platform.index()] = LinkState::Offline;
+			}
+			ChatEvent::MessageDeleted {
+				platform,
+				message_id,
+				..
+			} => {
+				// Task 17: реальное удаление — сообщение исчезает из истории
+				// по (платформа, платформенный id).
+				tracing::info!(
+					platform = platform.label(),
+					message_id = %message_id,
+					"[app.state] удаление сообщения"
+				);
+				let before = self.messages.len();
+				self.messages.retain(|m| {
+					!(m.platform == *platform && m.message_id.as_deref() == Some(message_id))
+				});
+				if self.messages.len() != before {
+					self.rebuild_snapshot();
+					tracing::debug!(
+						removed = before - self.messages.len(),
+						"[app.state] удалено: {message_id}"
+					);
+				}
 			}
 			ChatEvent::PlatformStatus {
 				platform,
@@ -361,6 +395,53 @@ impl AppState {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::chat::models::{Author, ChatMessage};
+
+	#[test]
+	fn message_deleted_removes_from_history() {
+		// Task 17: MessageDeleted убирает сообщение по платформенному id,
+		// не трогая чужие платформы и сообщения без id.
+		let mut app_state = AppState::new();
+		let author = Author {
+			id: "1".to_owned(),
+			login: "viewer".to_owned(),
+			display: String::new(),
+			badges: Vec::new(),
+			color: None,
+		};
+		app_state.apply(&ChatEvent::Message(
+			ChatMessage::new(Platform::Kick, "xqc", author.clone(), "удаляй меня")
+				.unwrap()
+				.with_id("uuid-1"),
+		));
+		app_state.apply(&ChatEvent::Message(
+			ChatMessage::new(Platform::Twitch, "povly", author, "не трогай меня").unwrap(),
+		));
+		assert_eq!(
+			app_state
+				.messages
+				.last()
+				.and_then(|m| m.message_id.as_deref()),
+			None,
+			"Twitch без id — message_id пуст"
+		);
+		let before = app_state.snapshot.len();
+
+		app_state.apply(&ChatEvent::MessageDeleted {
+			platform: Platform::Kick,
+			channel: "xqc".to_owned(),
+			message_id: "uuid-1".to_owned(),
+		});
+
+		assert!(app_state.snapshot.len() < before, "сообщение исчезло");
+		assert!(
+			app_state
+				.messages
+				.iter()
+				.all(|m| m.message_id.as_deref() != Some("uuid-1")),
+			"удалённое не остаётся в истории"
+		);
+	}
 
 	#[test]
 	fn platform_status_updates_live_and_keeps_links() {

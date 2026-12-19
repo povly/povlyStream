@@ -69,6 +69,7 @@ mod tests {
 			segments: Vec::new(),
 			time: "10:00".to_owned(),
 			system: false,
+			message_id: None,
 		}
 	}
 
@@ -76,16 +77,36 @@ mod tests {
 	fn viewer_matched_by_user_id_first() {
 		// id точнее логина: совпал id — сообщение принадлежит зрителю,
 		// даже если логин в карточке другой.
-		assert!(message_belongs_to_viewer(&row("viewer", Some("42")), Some("42"), "другой"));
-		assert!(!message_belongs_to_viewer(&row("viewer", Some("42")), Some("99"), "viewer"));
+		assert!(message_belongs_to_viewer(
+			&row("viewer", Some("42")),
+			Some("42"),
+			"другой"
+		));
+		assert!(!message_belongs_to_viewer(
+			&row("viewer", Some("42")),
+			Some("99"),
+			"viewer"
+		));
 	}
 
 	#[test]
 	fn viewer_matched_by_login_when_id_missing() {
-		assert!(message_belongs_to_viewer(&row("Viewer42", None), None, "viewer42"));
+		assert!(message_belongs_to_viewer(
+			&row("Viewer42", None),
+			None,
+			"viewer42"
+		));
 		// У зрителя id есть, у раннего сообщения ещё нет — fallback по логину.
-		assert!(message_belongs_to_viewer(&row("Viewer42", None), Some("42"), "viewer42"));
-		assert!(!message_belongs_to_viewer(&row("другой", None), None, "viewer42"));
+		assert!(message_belongs_to_viewer(
+			&row("Viewer42", None),
+			Some("42"),
+			"viewer42"
+		));
+		assert!(!message_belongs_to_viewer(
+			&row("другой", None),
+			None,
+			"viewer42"
+		));
 		assert!(!message_belongs_to_viewer(&row("", None), None, ""));
 	}
 }
