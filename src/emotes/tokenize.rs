@@ -15,9 +15,6 @@ use std::collections::HashMap;
 use crate::chat::models::NativeEmote;
 use crate::emotes::models::{Emote, EmoteSet, Provider};
 
-/// CDN эмодзи Kick: картинка по id (анонимный доступ).
-const KICK_CDN_TEMPLATE: &str = "https://files.kick.com/emotes";
-
 /// CDN родных смайлов Twitch (анонимный доступ; масштабы 1.0–3.0).
 const TWITCH_CDN_TEMPLATE: &str = "https://static-cdn.jtvnw.net/emoticons/v2";
 
@@ -232,6 +229,7 @@ pub fn segment_with_native(
 /// Сегмент родного смайла платформы:
 /// - URL в аннотации → картинка напрямую (YouTube runs, Kick emotes);
 /// - без URL → шаблон CDN Twitch по id (масштабы 1.0–3.0).
+///
 /// Битый код — WARN и None (требования логирования Task 15.1).
 fn native_emote_segment(native: &NativeEmote, code: &str) -> Option<MessageSegment> {
 	let built = if let Some(url) = &native.url {

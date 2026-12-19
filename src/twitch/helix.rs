@@ -275,7 +275,10 @@ impl TwitchUser {
 	}
 }
 
-/// Бан/таймаут: элемент `data` ответа `GET /helix/moderation/banned`.
+/// Бан/таймаут: элемент `data` ответа `GET /helix/moderation/banned`
+/// (нужен user-токен модератора: подключение банов в карточке зрителя —
+/// фаза авторизации; типизированный API остаётся в клиенте).
+#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct BannedUser {
 	/// Забаненный пользователь.
@@ -297,6 +300,7 @@ pub struct BannedUser {
 
 impl BannedUser {
 	/// Постоянный бан (срока окончания нет).
+	#[allow(dead_code)]
 	pub fn is_permanent(&self) -> bool {
 		self.expires_at.is_empty()
 	}
@@ -309,7 +313,9 @@ struct UsersResponse {
 	data: Vec<TwitchUser>,
 }
 
-/// Ответ `GET /helix/moderation/banned`.
+/// Ответ `GET /helix/moderation/banned` (фаза авторизации — см.
+/// `BannedUser`).
+#[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 struct BannedResponse {
 	data: Vec<BannedUser>,
@@ -379,8 +385,10 @@ impl fmt::Debug for HelixClient {
 }
 
 impl HelixClient {
-	/// Клиент с UA приложения и таймаутом на запрос
-	/// (паттерн провайдеров смайлов, `emotes/bttv.rs`).
+	/// Клиент с UA приложения и таймаутом на запрос (паттерн
+	/// провайдеров смайлов, `emotes/bttv.rs`). Прод использует
+	/// `with_client` с общим HTTP-клиентом из Composition Root.
+	#[allow(dead_code)]
 	pub fn new(credentials: HelixCredentials) -> Result<Self, HelixError> {
 		let http = reqwest::Client::builder()
 			.user_agent(concat!("povly-stream/", env!("CARGO_PKG_VERSION")))
@@ -547,7 +555,9 @@ impl HelixClient {
 	/// Нужен user-токен со scope `moderator:read:banned_users` —
 	/// пользователь должен быть модератором канала `broadcaster_id`.
 	/// `user_ids` пуст → первая страница всех банов канала; иначе —
-	/// фильтр по указанным (до [`MAX_BATCH`]).
+	/// фильтр по указанным (до [`MAX_BATCH`]). Вызывается с фазы
+	/// авторизации (см. [`BannedUser`]).
+	#[allow(dead_code)]
 	pub async fn banned_users(
 		&self,
 		broadcaster_id: &str,

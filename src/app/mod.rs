@@ -353,7 +353,7 @@ fn spawn_helix_controller(cx: &mut App) {
 			}
 
 			// 2. Тяжёлая секция — раз в 10 тиков (~20с).
-			if tick % 10 != 0 {
+			if !tick.is_multiple_of(10) {
 				continue;
 			}
 

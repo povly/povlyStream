@@ -432,6 +432,36 @@ mod tests {
 	}
 
 	#[test]
+	fn usernotice_without_msg_params_tolerated() {
+		// Task 23 (пробел парсера): UserNotice типа raid — twitch-irc
+		// требует свой msg-param-viewerCount (типизированный разбор),
+		// но НАШ маппинг читает только system-msg: параметры события
+		// (viewerCount и прочие msg-param-*) в текст не попадают.
+		// Позитив — usernotice_maps_system_message_to_text (msg-id=sub).
+		let raw = concat!(
+			"@badge-info=;badges=;color=;display-name=X;emotes=;id=x2;msg-id=x2-msg;",
+			"login=x;mod=0;msg-id=raid;msg-param-displayName=RaidBoss;",
+			"msg-param-viewerCount=42;msg-param-profileImageURL=https://cdn/x.png;",
+			"room-id=111;subscriber=0;",
+			"system-msg=X\\sis\\sraiding;tmi-sent-ts=1700000004000;",
+			"turbo=0;user-id=100;user-type= ",
+			":jtv!jtv@jtv.tmi.twitch.tv USERNOTICE #povly"
+		);
+		let event = server_message_to_event(parse_raw(raw)).expect("UserNotice маппится");
+		match event {
+			ChatEvent::System { text, accent, .. } => {
+				assert_eq!(text, "X is raiding", "текст только из system-msg");
+				assert!(!accent);
+				assert!(
+					!text.contains("42") && !text.contains("RaidBoss"),
+					"msg-param-* игнорируются маппингом: {text}"
+				);
+			}
+			_ => panic!("ожидали System"),
+		}
+	}
+
+	#[test]
 	fn service_messages_are_skipped() {
 		// RoomState/Ping/Join — не содержательные для чата: None.
 		// ROOMSTATE требует room-id, JOIN — полный префикс с ником

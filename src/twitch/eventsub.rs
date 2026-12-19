@@ -170,6 +170,9 @@ struct NotificationPayload {
 struct SubscriptionInfo {
 	#[serde(rename = "type")]
 	kind: String,
+	/// Версия подписки — часть контракта EventSub (логи диагностики —
+	/// фаза авторизации).
+	#[allow(dead_code)]
 	#[serde(default)]
 	version: String,
 }

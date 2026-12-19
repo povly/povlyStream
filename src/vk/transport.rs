@@ -415,7 +415,9 @@ enum VkBlock {
 /// `data` события `message`.
 #[derive(Debug, Deserialize, Default)]
 struct VkMessageData {
-	/// ID сообщения (дедуп v1+v8, репорт 2026-12-19).
+	/// ID сообщения (дедуп v1+v8, репорт 2026-12-19): парсится, дедуп
+	/// идёт по текстовому ключу v8/v1 — поле контракта.
+	#[allow(dead_code)]
 	#[serde(default)]
 	id: Option<u64>,
 	#[serde(default)]
@@ -464,14 +466,12 @@ impl VkUser {
 /// 2026-12-19). Разворачиваем массив в текст; кривая строка — как есть.
 fn decode_content(content: &str) -> String {
 	let trimmed = content.trim();
-	if trimmed.starts_with('[') {
-		if let Ok(serde_json::Value::Array(parts)) =
+	if trimmed.starts_with('[')
+		&& let Ok(serde_json::Value::Array(parts)) =
 			serde_json::from_str::<serde_json::Value>(trimmed)
-		{
-			if let Some(serde_json::Value::String(text)) = parts.first() {
-				return text.clone();
-			}
-		}
+		&& let Some(serde_json::Value::String(text)) = parts.first()
+	{
+		return text.clone();
 	}
 	content.to_owned()
 }
@@ -562,7 +562,8 @@ struct VkChatMessageSendBody {
 
 #[derive(Debug, Deserialize, Default)]
 struct VkMessageV8 {
-	/// ID сообщения (дедуп v1+v8).
+	/// ID сообщения (дедуп v1+v8): парсится, дедуп идёт по связке форм.
+	#[allow(dead_code)]
 	#[serde(default)]
 	id: Option<String>,
 	#[serde(default)]
@@ -962,6 +963,61 @@ mod tests {
 		assert_eq!(author.id, "0");
 		assert_eq!(author.display, "Viewer1");
 		assert_eq!(message.platform(), Platform::VkLive);
+	}
+
+	#[test]
+	fn vk_message_v8_tolerates_nick_color_badges_roles() {
+		// Task 23 (пробел парсера): VK присылает nickColor/badges/roles —
+		// позитив: их наличие не ломает разбор (поля пока не читаются);
+		// негатив: их отсутствие даёт дефолтного автора без паники.
+		let rich = serde_json::json!({
+			"type": "message_v8",
+			"data": {
+				"chatMessageSend": {
+					"message": {
+						"id": "v8-1",
+						"author": {
+							"id": 7,
+							"nick": "viewer7",
+							"nickColor": 16744448,
+							"badges": [{"type": "moderator"}],
+							"roles": ["moderator"]
+						},
+						"textData": [{"text": {"content": "привет"}}]
+					}
+				}
+			}
+		});
+		let data: VkMessageV8Data = serde_json::from_value(rich).expect("поля VK разбираются");
+		let event = map_message_v8(&data, "c1ymba").expect("v8 маппится");
+		let ChatEvent::Message(message) = event else {
+			panic!("ожидали Message");
+		};
+		assert_eq!(message.author().login, "viewer7");
+		assert_eq!(message.author().display, "viewer7");
+		assert_eq!(message.author().color, None, "nickColor пока не читается");
+		assert!(
+			message.author().badges.is_empty(),
+			"badges/roles пока не читаются"
+		);
+
+		// Негатив: автора нет вовсе — дефолтный Author, без паники.
+		let bare = serde_json::json!({
+			"type": "message_v8",
+			"data": {
+				"chatMessageSend": {
+					"message": {
+						"textData": [{"text": {"content": "без автора"}}]
+					}
+				}
+			}
+		});
+		let data: VkMessageV8Data = serde_json::from_value(bare).expect("минимальный payload");
+		let event = map_message_v8(&data, "c1ymba").expect("v8 без автора маппится");
+		let ChatEvent::Message(message) = event else {
+			panic!("ожидали Message");
+		};
+		assert_eq!(message.author().display, "", "нет автора → пустой display");
 	}
 
 	#[test]

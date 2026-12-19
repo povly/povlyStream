@@ -72,6 +72,9 @@ struct Connected {
 	chatroom_id: u64,
 	/// ID канала broadcaster — если live-фид `channel.<id>` подписан
 	/// (Task 14); `None` — канала в ответе API не было / фид отклонён.
+	/// Хранится для переподписки фидов (фаза авторизации); live-подписка
+	/// уже сделана в connect.
+	#[allow(dead_code)]
 	channel_id: Option<u64>,
 	sink: WsSink,
 	stream: WsStream,
@@ -105,6 +108,8 @@ impl KickChatTransport {
 		}
 	}
 
+	/// Транспорт с общим KickApi (тесты; прод — `new()`).
+	#[allow(dead_code)]
 	pub fn with_api(api: KickApi) -> Self {
 		tracing::debug!("[kick.transport] транспорт создан (общий KickApi)");
 		Self {
@@ -1786,6 +1791,34 @@ mod tests {
 		assert!(
 			text.contains("объект") && text.contains("простая"),
 			"текст: {text}"
+		);
+	}
+
+	#[test]
+	fn badges_v2_unknown_type_maps_other_and_hidden_skipped() {
+		// Task 23 (пробел парсера): позитив — неизвестный badge_type
+		// маппится в Other (не теряется); негатив — скрытый бейдж
+		// (selected:false, KICK.md §6.2) исключается из набора.
+		let data = serde_json::json!({
+			"content": "привет",
+			"sender": {
+				"id": 2,
+				"username": "viewer2",
+				"identity": {
+					"color": null,
+					"badges_v2": [
+						{"name": "sub_gifter", "badge_type": "sub_gifter", "selected": true},
+						{"name": "founder", "badge_type": "founder", "selected": false}
+					]
+				}
+			}
+		});
+		let event = map_message(&data, "kick", 1).expect("событие");
+		let (_, _, author) = unwrap_message(&event);
+		assert_eq!(
+			author.badges,
+			vec![Badge::of_kind(BadgeKind::Other("sub_gifter".to_owned()))],
+			"unknown → Other, скрытый — пропущен"
 		);
 	}
 

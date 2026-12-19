@@ -214,7 +214,9 @@ impl Emote {
 		self.urls.values().next_back().map(String::as_str)
 	}
 
-	/// Доступные масштабы по возрастанию.
+	/// Доступные масштабы по возрастанию (токенизатор берёт best_url;
+	/// масштабы пригодятся превью — фаза авторизации).
+	#[allow(dead_code)]
 	pub fn scales(&self) -> impl Iterator<Item = u8> + '_ {
 		self.urls.keys().copied()
 	}
@@ -251,11 +253,13 @@ impl EmoteSet {
 		self.emotes.len()
 	}
 
+	#[allow(dead_code)]
 	pub fn is_empty(&self) -> bool {
 		self.emotes.is_empty()
 	}
 
 	/// Поиск по коду (регистр значим — так у всех трёх провайдеров).
+	#[allow(dead_code)]
 	pub fn find(&self, code: &str) -> Option<&Emote> {
 		self.emotes.iter().find(|emote| emote.code() == code)
 	}

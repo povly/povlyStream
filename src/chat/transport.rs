@@ -54,7 +54,10 @@ pub trait ChatTransport: Send + Sync {
 	async fn next_event(&mut self) -> Option<ChatEvent>;
 }
 
-/// Мок-транспорт с загружаемым скриптом событий — для тестов и UI без сети.
+/// Мок-транспорт с загружаемым скриптом событий — для тестов и UI без
+/// сети (в проде не конструируется — Composition Root ставит реальные
+/// адаптеры; используется тестами модуля).
+#[allow(dead_code)]
 #[derive(Debug)]
 pub struct MockTransport {
 	connected: bool,
@@ -62,6 +65,7 @@ pub struct MockTransport {
 	script: VecDeque<ChatEvent>,
 }
 
+#[allow(dead_code)]
 impl MockTransport {
 	/// Новый мок со скриптом событий (отдаются `next_event` по порядку).
 	pub fn new(script: Vec<ChatEvent>) -> Self {

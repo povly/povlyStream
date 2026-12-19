@@ -41,8 +41,6 @@ pub struct BaseRender {
 	tab: Tab,
 	/// Режим «только чат»: сайдбар и вкладки скрыты.
 	chat_only: bool,
-	/// Хендл окна — для уведомлений из pump-задачи (AsyncApp → update_window).
-	window_handle: AnyWindowHandle,
 	/// Поле ввода сообщения (ленивое: нужен `window`).
 	message_input: Option<Entity<InputState>>,
 	/// Поля «канал» каждой платформы (ленивые).
@@ -319,7 +317,6 @@ impl BaseRender {
 			state: cx.global::<StateGlobal>().state.clone(),
 			tab: Tab::All,
 			chat_only: false,
-			window_handle,
 			message_input: None,
 			channel_inputs: Default::default(),
 			chat_scroller,

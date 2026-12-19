@@ -45,7 +45,8 @@ impl Backoff {
 		}
 	}
 
-	/// Тестовый: 10 мс — не тормозит юнит-тесты.
+	/// Тестовый: 10 мс — не тормозит юнит-тесты (инъекция в тестах).
+	#[allow(dead_code)]
 	pub const fn test() -> Self {
 		Self {
 			initial_ms: 10,
@@ -169,7 +170,10 @@ impl ChatHub {
 		Ok(())
 	}
 
-	/// Отключить связь. Ждёт подтверждения задачи связи.
+	/// Отключить связь. Ждёт подтверждения задачи связи. UI идёт через
+	/// `disconnect_request` (Task 4); полный await-disconnect — API
+	/// фазы авторизации (бот-отправка), поэтому в проде пока не зовётся.
+	#[allow(dead_code)]
 	pub async fn disconnect(&mut self, key: &ConnectionKey) -> Result<(), HubError> {
 		let reply = self.disconnect_request(key)?;
 		match reply.await {
@@ -223,6 +227,7 @@ impl ChatHub {
 	/// Есть ли живая связь (платформа, канал). Мёртвые задачи (крах
 	/// мимо ловушек Task 1) считаются неподключёнными, записи чистятся
 	/// лениво.
+	#[allow(dead_code)]
 	pub fn is_connected(&mut self, key: &ConnectionKey) -> bool {
 		self.prune_dead(key);
 		self.connections.contains_key(key)
@@ -235,7 +240,9 @@ impl ChatHub {
 	}
 
 	/// Ленивая чистка мёртвой связи: супервизор завершился — задача
-	/// связи тоже; запись из карты удаляем (Task 1).
+	/// связи тоже; запись из карты удаляем (Task 1). Вызывается из
+	/// `is_connected` (не используется в проде до фазы авторизации).
+	#[allow(dead_code)]
 	fn prune_dead(&mut self, key: &ConnectionKey) {
 		if self
 			.connections

@@ -101,11 +101,15 @@ where
 	}))
 }
 
-/// Профиль канала: аватар, статус стрима, счётчики.
+/// Профиль канала: аватар, статус стрима, счётчики. Поля аватара/ника
+/// парсятся из API (Task 15): карточка пока берёт титул/фолловеров/live.
 #[derive(Debug, Clone, Default)]
 pub struct KickChannelProfile {
+	#[allow(dead_code)]
 	pub chatroom_id: u64,
+	#[allow(dead_code)]
 	pub username: Option<String>,
+	#[allow(dead_code)]
 	pub profile_pic: Option<String>,
 	pub followers_count: Option<u64>,
 	pub is_live: bool,

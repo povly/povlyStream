@@ -20,6 +20,7 @@ pub enum MessageError {
 	#[error("слишком длинное сообщение: {0} символов (лимит {MAX_MESSAGE_LEN})")]
 	TooLong(usize),
 	#[error("неизвестная платформа: {0}")]
+	#[allow(dead_code)]
 	UnknownPlatform(String),
 	#[error("битая позиция смайла: {start}..{end}")]
 	BadRange { start: usize, end: usize },
@@ -46,7 +47,9 @@ impl Platform {
 		}
 	}
 
-	/// Разбор платформы из текстового идентификатора (конфиг, CLI, адаптеры).
+	/// Разбор платформы из текстового идентификатора (конфиг, CLI,
+	/// адаптеры) — включается с фазой конфигурации/авторизации.
+	#[allow(dead_code)]
 	pub fn from_label(label: &str) -> Result<Self, MessageError> {
 		let normalized = label.trim().to_ascii_lowercase();
 		match normalized.as_str() {
@@ -235,7 +238,9 @@ impl Author {
 		}
 	}
 
-	/// Бизнес-правило на модели: автор — модератор канала.
+	/// Бизнес-правило на модели: автор — модератор канала (тесты и
+	/// рендер бейджей текстом — фаза авторизации).
+	#[allow(dead_code)]
 	pub fn is_moderator(&self) -> bool {
 		self.badges.iter().any(|b| b.kind == BadgeKind::Moderator)
 	}
@@ -439,6 +444,9 @@ pub enum ChatEvent {
 	/// сообщение из истории по (platform, message_id).
 	MessageDeleted {
 		platform: Platform,
+		/// Канал удаления — часть контракта события (тесты фиксируют);
+		/// состояние пока удаляет только по (platform, message_id).
+		#[allow(dead_code)]
 		channel: String,
 		message_id: String,
 	},
@@ -447,6 +455,9 @@ pub enum ChatEvent {
 	/// StopStreamBroadcast), VK `channel-info:<id>` (stream_online_status).
 	PlatformStatus {
 		platform: Platform,
+		/// Канал статуса — часть контракта события (тесты фиксируют);
+		/// состояние пишет live-измерение по индексу платформы.
+		#[allow(dead_code)]
 		channel: String,
 		live: bool,
 		viewers: Option<u64>,

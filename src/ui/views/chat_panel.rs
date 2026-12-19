@@ -294,7 +294,7 @@ fn split_links(text: &str) -> Vec<TextPart> {
 			.map(|(i, _)| i)
 			.unwrap_or(tail.len());
 		let mut url = tail[..end].to_owned();
-		while url.ends_with(|c: char| matches!(c, ',' | '.' | '!' | '?' | ')' | ';')) {
+		while url.ends_with([',', '.', '!', '?', ')', ';']) {
 			url.pop();
 		}
 		if url.ends_with("://") || url == "www." {
@@ -414,7 +414,7 @@ fn start_image_download(cx: &mut App, images: &Arc<ImageCache>, url: &str, path:
 		};
 
 		if outcome {
-			let _ = cx.update(|app| {
+			cx.update(|app| {
 				let state = app.global::<StateGlobal>().state.clone();
 				state.update(app, |_, s_cx| s_cx.notify());
 			});

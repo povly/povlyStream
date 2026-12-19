@@ -49,7 +49,9 @@ pub struct BttvProvider {
 }
 
 impl BttvProvider {
-	/// Клиент с UA приложения и таймаутом на запрос.
+	/// Клиент с UA приложения и таймаутом на запрос (прод использует
+	/// `with_client` из Composition Root; конструктор — паттерн порта).
+	#[allow(dead_code)]
 	pub fn new() -> Result<Self, EmoteError> {
 		let http = reqwest::Client::builder()
 			.user_agent(concat!("povly-stream/", env!("CARGO_PKG_VERSION")))

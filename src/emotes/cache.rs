@@ -85,14 +85,16 @@ impl EmoteCache {
 	}
 
 	/// Переопределить TTL (например, `Duration::ZERO` — всё сразу
-	/// считается устаревшим).
+	/// считается устаревшим). Инъекция для тестов.
+	#[allow(dead_code)]
 	pub fn with_ttl(mut self, ttl: Duration) -> Self {
 		self.ttl = ttl;
 		self
 	}
 
 	/// Переопределить корень дискового кеша (тесты, нестандартные
-	/// расположения).
+	/// расположения). Инъекция для тестов.
+	#[allow(dead_code)]
 	pub fn with_root(mut self, root: PathBuf) -> Self {
 		self.disk_root = Some(root);
 		self
@@ -105,10 +107,13 @@ impl EmoteCache {
 		self
 	}
 
+	/// Гетеры конфигурации (диагностика/тесты инъекций).
+	#[allow(dead_code)]
 	pub fn ttl(&self) -> Duration {
 		self.ttl
 	}
 
+	#[allow(dead_code)]
 	pub fn root(&self) -> Option<&Path> {
 		self.disk_root.as_deref()
 	}
@@ -205,7 +210,9 @@ impl EmoteCache {
 		}
 	}
 
-	/// Точечная инвалидация: убрать набор из памяти и с диска.
+	/// Точечная инвалидация: убрать набор из памяти и с диска
+	/// (обновление наборов — фаза авторизации/бот-фич).
+	#[allow(dead_code)]
 	pub fn invalidate(&self, provider: Provider, scope: &EmoteScope) {
 		let key = CacheKey {
 			provider,
@@ -234,7 +241,9 @@ impl EmoteCache {
 		}
 	}
 
-	/// Инвалидация всех наборов провайдера (память + его каталог на диске).
+	/// Инвалидация всех наборов провайдера (память + его каталог на
+	/// диске; обновление наборов — фаза авторизации/бот-фич).
+	#[allow(dead_code)]
 	pub fn invalidate_provider(&self, provider: Provider) {
 		let mut removed = 0usize;
 		self.lock_memory().retain(|key, _| {
@@ -269,7 +278,9 @@ impl EmoteCache {
 		}
 	}
 
-	/// Полная очистка кеша (память + весь дисковый каталог).
+	/// Полная очистка кеша (память + весь дисковый каталог;
+	/// «сбросить кеш смайлов» в настройках — будущие фазы).
+	#[allow(dead_code)]
 	pub fn clear(&self) {
 		let mut memory = self.lock_memory();
 		let count = memory.len();
