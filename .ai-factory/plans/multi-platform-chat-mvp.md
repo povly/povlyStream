@@ -35,6 +35,9 @@ Authority: запрос пользователя от 2026-12-11 (сохранё
 | Поддерживаемые комбинации платформа × тип сообщений (MVP): Twitch {обычное, системное, смайлы BTTV/7TV/FFZ, родные смайлы Twitch — позиции из тега `emotes`, CDN static-cdn.jtvnw.net (добавлено решением пользователя 2026-12-12, Task 15.1)}; YouTube {обычное, суперчат/стикеры/мембершип → системные}; Kick {обычное, удаление/подписка → системные}; VK {обычное} | Запрос пользователя + ARCHITECTURE.md | Тесты маппинга сообщений каждой платформы |
 | `base_branch: master` в `.ai-factory/config.yaml` устарел (фактическая ветка `main`). План ссылается на `main`; правка конфига — вне владения этого плана (владелец — `/aif`) | `git branch`, 2026-12-11 | — |
 | Раскладка модулей: `chat/` — платформо-независимое ядро (модели + порт + хаб); `twitch/`, `youtube/`, `kick/`, `vk/` — адаптеры порта `ChatTransport`; `emotes/` — поставщики смайлов | ARCHITECTURE.md (Structured Modules, порт/адаптер) | `cargo build && cargo clippy`; grep-проверки границ модулей |
+| **Досье без банов** (решение пользователя 2026-12-17): карточка = профиль `helix/users` + локальная история сессии; баны в своих каналах (Helix moderation/banned), EventSub и eblo.id исключены из MVP | Запрос пользователя («без бана, делай карточку профиля») + перепроверка ToS eblo.id §11 (ред. 03.12.2026) и отсутствия публичных API общих банов | — |
+| **Досье, финал — вариант «всё»** (решение пользователя 2026-12-17, уточнение «как в Chatterino, но легально»): профиль + история сессии + флаг Twitch `banned_in_shared_channel` (EventSub, без числа) + своя база плохих слов из просматриваемых каналов (растёт с нуля). Отклонено пользователем: счётчик банов «в ваших каналах» («в моем канале никак не связан»). Глобальная база Chatterino+ недоступна (ToS §11 + подпись подлинности клиента) — подтверждено дважды (2026-12-08, 2026-12-17) | Запрос пользователя | — |
+| **Накопление плохих слов отменено** (решение пользователя 2026-12-18: «нет апишки, сервисов»): Task 19.1 закрыта — без внешнего источника локальная база не даёт ценности | Запрос пользователя | — |
 
 ## Tasks
 
@@ -139,36 +142,50 @@ Authority: запрос пользователя от 2026-12-11 (сохранё
 
 ### Фаза 4: Досье зрителя (Twitch Helix + EventSub)
 
-- [ ] Task 17: Helix-клиент `twitch/helix.rs`: app/user OAuth-токен из настроек (файл 0600; токен не логировать), `GET helix/users` (профиль, дата создания), `GET helix/moderation/banned` по каналам где пользователь модератор; типизированные ошибки + rate-limit (429).
+- [x] Task 17: Helix-клиент `twitch/helix.rs`: app/user OAuth-токен из настроек (файл 0600; токен не логировать), `GET helix/users` (профиль, дата создания), `GET helix/moderation/banned` по каналам где пользователь модератор; типизированные ошибки + rate-limit (429).
   LOGGING REQUIREMENTS: `[twitch.helix]` DEBUG запросы (endpoint + числа, БЕЗ токена/заголовков); WARN 429 rate-limit; ERROR HTTP-ошибки.
   Files: src/twitch/helix.rs
-- [ ] Task 18: EventSub WebSocket (`twitch/eventsub.rs`): `wss://eventsub-websockets.twitch.tv/ws` → `session_id` → подписка `channel.suspicious_user.update` / `channel.suspicious_user.message` (scope `moderator:read:suspicious_users`). Даёт официальный статус monitored/restricted и `banned_in_shared_channel` — легальную замену «общих банов» Chatterino+. Подключение через `tokio-tungstenite` (добавить крейт).
+  Примечание (2026-12-17, решение пользователя «без банов»): метод `banned_users` остаётся в коде неиспользуемым — задел на Backlog (`banned_in_shared_channel`); карточка его не вызывает.
+- [x] Task 18 (восстановлена 2026-12-17, решение пользователя — вариант «всё»; ранее отменялась тем же числом): EventSub WebSocket `twitch/eventsub.rs`: `wss://eventsub.wss.twitch.tv/ws` (актуальный URL, docs/integrations.md §2.3) → `session_welcome` → подписка `channel.suspicious_user.message` / `channel.suspicious_user.update` (scope `moderator:read:suspicious_users`; POST `/helix/eventsub/subscriptions` c `transport.session_id`, токен — из `HelixCredentials`). Даёт официальный статус monitored/restricted и ФЛАГ `banned_in_shared_channel` («забанен в связанных каналах»; без числа — Twitch число не раскрывает). Крейт `tokio-tungstenite` (rustls) — добавить. Статусы → `AppState` (по user id/login) → карточка (Task 19) и подсветка в чате. Подписки — для каналов, где владелец токена стример/модератор; 403 → WARN и пропуск (канал не наш).
+  История решения: eblo.id/Chatterino+ — ToS §11 (ред. 03.12.2026) запрещает сторонние клиенты, сервер требует подпись подлинности; публичного API «общих банов» нет ни у кого. `banned_in_shared_channel` — максимум официального от Twitch (без списка/числа каналов).
   LOGGING REQUIREMENTS: `[twitch.eventsub]` INFO статус WS/подписок; DEBUG события (тип, пользователь — без чувствительных данных); ERROR обрывы/реконнект.
-  Files: src/twitch/eventsub.rs, Cargo.toml
-- [ ] Task 19: Карточка зрителя: клик по нику в чате → панель-досье (профиль, дата создания, статус бана/таймаута в ваших каналах, monitored/restricted из EventSub, последние сообщения текущей сессии — локально).
+  Files: src/twitch/eventsub.rs, Cargo.toml, src/state/mod.rs
+- [x] Task 19 (расширена 2026-12-17: + статус suspicious): Карточка зрителя: клик по нику в чате → панель профиля: аватар, display/login/id, дата создания аккаунта (`TwitchUser::created_date`), описание — через `helix/users` (`twitch/helix.rs`, Task 17) + последние сообщения текущей сессии (локально, из истории чата) + статус suspicious из EventSub (Task 18), если получен. Без настроенного токена — деградация: только локальная история. Окно настроек: поля Client-Id и OAuth-токен, сохранение через `HelixCredentials::save()` (файл 0600; токен не логировать), загрузка через `load()`.
   LOGGING REQUIREMENTS: INFO открытие карточки (логин); DEBUG источники данных; ERROR — сбои запросов.
-  Files: src/ui/views/user_card.rs, src/ui/view_models.rs
-- [ ] Task 20: Тесты досье: мок-ответы Helix (профиль, пустой/непустой список банов), фикстуры EventSub-событий, обработка 401/429; карточка на мок-данных.
+  Files: src/ui/views/user_card.rs, src/ui/view_models.rs, src/ui/settings.rs, src/app/mod.rs
+- [x] Task 19.1: ОТМЕНЕНА (решение пользователя 2026-12-18: «своё накопление убрать — нет апишки, сервисов»). Без внешнего источника данных локальное накопление истории плохих слов ценности не даёт — идея закрыта до появления сервиса (см. Backlog).
+- [x] Task 20 (скорректирована 2026-12-18 — без слов-матчера): Тесты досье: разбор фикстурных ответов `helix/users` (валидный профиль, лишние поля API, пустые необязательные поля), нормализация токена (префикс `oauth:`), типизированные ошибки 401/429 (тексты `HelixError`); фикстуры EventSub (`session_welcome`, `notification` suspicious_user.message с `shared_ban_channel_ids`/`types`, `notification` update, `ping`, `reconnect`/`revocation`/`keepalive`/неизвестный тип, битый JSON); карточка на мок-данных (принадлежность сообщения зрителю: по user id, fallback по логину).
   LOGGING REQUIREMENTS: как Tasks 17–19.
-  Files: src/twitch/helix.rs (#[cfg(test)]), src/twitch/eventsub.rs (#[cfg(test)]), src/twitch/tests/fixtures/*.json
+  Files: src/twitch/helix.rs (#[cfg(test)]), src/twitch/eventsub.rs (#[cfg(test)]), src/ui/view_models.rs (#[cfg(test)]), src/twitch/tests/fixtures/*.json
 
 ### Фаза 5: YouTube (innertube, без токена)
 
-- [ ] Task 21: Bootstrap-модуль `youtube/bootstrap.rs`: `GET youtube.com/watch?v=<id>` (+ `/{handle}/live` редирект на активный стрим), UA как у браузера, cookie `CONSENT=YES+` для EU; извлечь `ytInitialData` и `ytcfg` (`INNERTUBE_API_KEY`, `INNERTUBE_CONTEXT`); начальный continuation из `conversationBar.liveChatRenderer`. JSON из HTML доставать аккуратным сканом `{...}` (не жадный regex). Тесты на сохранённых копиях HTML (без сети).
+- [x] Task 21: Bootstrap-модуль `youtube/bootstrap.rs` (выполнена вместе с Task 1 детального плана `youtube-innertube-chat-transport.md`: модели + нормализатор входа — его Task 1): `GET youtube.com/watch?v=<id>` (+ `/{handle}/live` редирект на активный стрим), UA как у браузера, cookie `CONSENT=YES+` для EU; извлечь `ytInitialData` и `ytcfg` (`INNERTUBE_API_KEY`, `INNERTUBE_CONTEXT`); начальный continuation из `conversationBar.liveChatRenderer`. JSON из HTML доставать аккуратным сканом `{...}` (не жадный regex). Тесты на сохранённых копиях HTML (без сети).
   LOGGING REQUIREMENTS: `[youtube.bootstrap]` INFO найден continuation (videoId); DEBUG ключевые поля ytcfg (без ключей API в значении — только факт наличия); WARN не найден live_chat; ERROR ошибки сети/парсинга.
   Files: src/youtube/mod.rs, src/youtube/bootstrap.rs, src/youtube/tests/fixtures/*.html
-- [ ] Task 22: `YouTubeChatTransport` реализует `ChatTransport`: polling `POST youtubei/v1/live_chat/get_live_chat` (`prettyPrint=false`), sleep **ровно `timeoutMs`** из ответа; пустой `continuations` → конец стрима (Disconnected); невалидный continuation → повторный bootstrap; `addChatItemAction.liveChatTextMessageRenderer` → `ChatMessage` (автор + `message.runs[]`); суперчат/стикеры/мембершип (`liveChatPaidMessageRenderer` и др.) → системные сообщения. Тесты на фикстурных JSON.
+- [x] Task 22: `YouTubeChatTransport` реализует `ChatTransport`: polling `POST youtubei/v1/live_chat/get_live_chat` (`prettyPrint=false`), sleep **ровно `timeoutMs`** из ответа; пустой `continuations` → конец стрима (Disconnected); невалидный continuation → повторный bootstrap; `addChatItemAction.liveChatTextMessageRenderer` → `ChatMessage` (автор + `message.runs[]`); суперчат/стикеры/мембершип (`liveChatPaidMessageRenderer` и др.) → системные сообщения. Тесты на фикстурных JSON.
   LOGGING REQUIREMENTS: `[youtube.chat]` INFO подключение; DEBUG batch-размер и интервал polling; WARN неизвестные renderer-типы; ERROR API-ошибки.
   Files: src/youtube/transport.rs, src/youtube/transport.rs (#[cfg(test)]), src/youtube/tests/fixtures/*.json
 
 ### Фаза 6: Kick
 
-- [ ] Task 23: Kick-модуль: `GET kick.com/api/v2/channels/<slug>` → `chatroom.id` (реалистичный браузерный UA — API за Cloudflare); чат через Pusher-WS `wss://ws-us2.pusher.com/app/32cbd69e4b950bf97679?...` → `pusher:subscribe` `chatrooms.<id>.v2` → события `App\Events\ChatMessageEvent` / `DeleteMessageEvent` / `SubscriptionEvent` (JSON в поле `data`). Реконнект с backoff. Модуль под feature-флагом (API неофициальный). При реализации сверить: официальный публичный API Kick (`dev.kick.com`, `api.kick.com`) — не покрывает анонимное чтение чата, поэтому остаёмся на Pusher; зафиксировать дату сверки в докам модуля.
+- [x] Task 23: Kick-модуль (выполнено без cargo feature-флага — отступление: неофициальность задокументирована в доках модуля + дата сверки 2026-12-18).
+  Отступление от буквы задачи (2026-12-18, живой запуск): WAF Kick блокирует reqwest целиком (403 «Request blocked by security policy») при любом TLS-стеке (rustls/native-tls) и любых заголовках — системный curl проходит; REST-слой переведён на curl-подпроцесс (эмпирика: минимальный запрос = 200, частичный «браузерный» набор = 403). Плюс добавлены нативные эмодзи сообщений Kick (позиции + files.kick.com) и YouTube (emoji-runs с картинками) — решение пользователя «смайлики именно в сообщениях» на всех платформах.
+  Отступление от буквы задачи (2026-12-18, живой запуск): WAF Kick блокирует reqwest целиком (403 «Request blocked by security policy») при любом TLS-стеке (rustls/native-tls) и любых заголовках — системный curl проходит; REST-слой переведён на curl-подпроцесс (эмпирика заголовков: минимальный запрос = 200, частичный «браузерный» = 403). Плюс добавлены нативные эмодзи сообщений Kick (позиции + files.kick.com) и YouTube (emoji-runs с картинками) — решение пользователя «смайлики именно в сообщениях» на всех платформах.
+  **БЛОКИРОВКА ЧАТА (2026-12-18, вечер):** Kick перевёл чат на собственный Centrifugo-сервис `wss://websockets.kick.com/viewer/v1/connect` + авторизация `POST /v1/realtime/auth/connection {client_id}` — **оба endpoint-а блокируют не-браузерные клиенты по TLS-отпечатку** (curl → 403 на всё хоста). Старый Pusher-ключ `32cbd69e4b950bf97679` отозван на ВСЕХ кластерах (проверено 28 endpoint-ов пробником `pusher_cluster_probe`). Каналы/события не изменились (`chatrooms.<id>.v2`, `App\Events\ChatMessageEvent` — подтверждено бандлами) — transport.rs готов, стартует сразу, как доступ откроется (смена WAF, обход сообществом или фаза авторизации). До тех пор Kick в статусе «REST работает, WS заблокирован Kick-ом».: `GET kick.com/api/v2/channels/<slug>` → `chatroom.id` (реалистичный браузерный UA — API за Cloudflare); чат через Pusher-WS `wss://ws-us2.pusher.com/app/32cbd69e4b950bf97679?...` → `pusher:subscribe` `chatrooms.<id>.v2` → события `App\Events\ChatMessageEvent` / `DeleteMessageEvent` / `SubscriptionEvent` (JSON в поле `data`). Реконнект с backoff. Модуль под feature-флагом (API неофициальный). При реализации сверить: официальный публичный API Kick (`dev.kick.com`, `api.kick.com`) — не покрывает анонимное чтение чата, поэтому остаёмся на Pusher; зафиксировать дату сверки в докам модуля.
   LOGGING REQUIREMENTS: `[kick.connect]` INFO статус WS + chatroom id; DEBUG входящие события (тип); WARN смена контракта/неизвестные события; ERROR обрывы.
   Files: src/kick/mod.rs, src/kick/api.rs, src/kick/transport.rs
-- [ ] Task 24: Тесты Kick: парсинг фикстурных WS-событий (обычное сообщение, подписка, удаление), реконнект-логика на мок-сокете.
+- [x] Task 24: Тесты Kick: парсинг фикстурных WS-событий (обычное сообщение, подписка, удаление), реконнект-логика на мок-сокете.
   LOGGING REQUIREMENTS: как Task 23.
   Files: src/kick/transport.rs (#[cfg(test)]), src/kick/tests/fixtures/*.json
+- [ ] Task 24.1 (новая, 2026-12-18 — исследование по запросу пользователя): Комплексное исследование API и реализаций чата в ЧУЖИХ приложениях (всё, что работает без токена):
+  - **Twitch**: весь спектр без-токеных возможностей — анонимный IRC (✓ реализован), неофициальный GraphQL API сайта (gql.twitch.tv, публичный web client-id): статусы стримов, профили, badges — что даёт и что стабильно;
+  - **YouTube**: innertube-спектр — чат ✓, эмодзи-runs ✓; что ещё доступно (id канала в bootstrap, детали суперчатов/ранги) — для будущих задач;
+  - **Kick**: как ЧУЖИЕ приложения читают чат ПОСЛЕ миграции на Centrifugo (`wss://websockets.kick.com/viewer/v1/connect`) — Chatterino7, kick.com.py, Social Stream Ninja, свежие обёртки: рабочий обход WAF? новые эндпоинты? актуальный ключ/провайдер чата;
+  - **VK Видео Live**: официальный DevAPI (dev.live.vkvideo.ru — покрывает ли чтение чата анонимно?) + как реализовано в чужих мультичатах/OBS-плагинах (например, Social Stream Ninja).
+  Результат: заметки в `docs/research/api-notes.md` (платформа → что доступно → что внедряем) + фиксация выводов в этом плане.
+  LOGGING REQUIREMENTS: не применимо (исследование).
+  Files: docs/research/api-notes.md
 
 ### Фаза 7: VK Видео Live (экспериментально)
 
@@ -180,6 +197,11 @@ Authority: запрос пользователя от 2026-12-11 (сохранё
   Files: src/vk/transport.rs (#[cfg(test)])
 
 ### Фаза 8: Документация (обязательный чекпоинт /aif-docs)
+
+## Backlog (после MVP)
+
+- Плохие слова (накопление истории или фильтр чата) — вернуть, только если появится легальный источник данных; локальное накопление отклонено пользователем 2026-12-18 («нет апишки, сервисов»).
+- Счётчик «забанен в N ваших каналах» через Helix `moderation/banned` (метод готов в `twitch/helix.rs`, Task 17) — отклонён пользователем 2026-12-17 («в моем канале никак не связан»), вернуть по запросу.
 
 - [ ] Task 27: Документация: (1) README.md — что это, сборка/запуск, `RUST_LOG`, настройка токенов платформ (только переменные окружения/файлы 0600, без реальных токенов); (2) **свести доки с кодом**: `docs/ui.md` и `docs/src-reference.md` переписать под фактически реализованные модули (сейчас они описывают несуществующий UI — см. Requirements Reconciliation); `docs/how-it-works.md` обновить (переход на tracing-subscriber, новые модули); (3) `docs/integrations.md` — актуализировать статусы: YouTube innertube как основной путь, Kick — официальный API появился (дата сверки), VK — официальный DevAPI (результат исследования Task 25), eblo.id — нельзя по ToS; (4) проверить `docs/gpui-kit.md` на актуальность после реализации.
   LOGGING REQUIREMENTS: не применимо (документация).
