@@ -195,7 +195,7 @@ pub(crate) fn parse_html(
 /// парная `}` — с учётом строк (`"…"`), экранирования (`\" `, `\\`) и
 /// вложенности. Жадный regex здесь неверен: внутри объекта и до него
 /// полно скобок (требование Task 21).
-fn scan_balanced_object<'a>(html: &'a str, from: usize) -> Option<&'a str> {
+fn scan_balanced_object(html: &str, from: usize) -> Option<&str> {
 	let after = &html[from..];
 	let brace_index = after.find('{')?;
 	let start = from + brace_index;

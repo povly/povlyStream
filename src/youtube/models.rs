@@ -281,10 +281,10 @@ impl EmojiRun {
 
 	/// Текст-заместитель: первый shortcut с двоеточиями, иначе id.
 	pub fn placeholder(&self) -> String {
-		if let Some(first) = self.shortcuts.first() {
-			if !first.is_empty() {
-				return format!(":{first}:");
-			}
+		if let Some(first) = self.shortcuts.first()
+			&& !first.is_empty()
+		{
+			return format!(":{first}:");
 		}
 		self.emoji_id.clone()
 	}
@@ -305,8 +305,6 @@ pub struct EmojiThumbnail {
 /// Обычное сообщение (`liveChatTextMessageRenderer`).
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct TextMessageRenderer {
-	#[serde(default)]
-	pub id: String,
 	#[serde(default)]
 	pub message: Runs,
 	#[serde(rename = "authorName", default)]
@@ -350,8 +348,6 @@ impl PaidStickerRenderer {
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct PaidMessageRenderer {
 	#[serde(default)]
-	pub id: String,
-	#[serde(default)]
 	pub message: Option<Runs>,
 	#[serde(rename = "authorName", default)]
 	pub author_name: Option<SimpleText>,
@@ -363,8 +359,6 @@ pub struct PaidMessageRenderer {
 /// Суперстикер (`liveChatPaidStickerRenderer`).
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct PaidStickerRenderer {
-	#[serde(default)]
-	pub id: String,
 	#[serde(rename = "authorName", default)]
 	pub author_name: Option<SimpleText>,
 	#[serde(rename = "purchaseAmountText", default)]
@@ -375,8 +369,6 @@ pub struct PaidStickerRenderer {
 /// `headerSubtext` (форма simpleText или runs — берём обе).
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct MembershipRenderer {
-	#[serde(default)]
-	pub id: String,
 	#[serde(rename = "authorName", default)]
 	pub author_name: Option<SimpleText>,
 	#[serde(rename = "headerSubtext", default)]

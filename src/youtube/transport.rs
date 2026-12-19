@@ -75,6 +75,9 @@ impl YouTubeChatTransport {
 	}
 
 	/// Подменить HTTP-клиент (переиспользование общего из Composition Root).
+	/// Контракт Task 3 плана: конструктор обязан существовать наряду с
+	/// `new()`; Composition Root использует `default()` — потому allow.
+	#[allow(dead_code)]
 	pub fn with_client(http: reqwest::Client) -> Self {
 		tracing::debug!("[youtube.transport] транспорт создан (общий HTTP-клиент)");
 		Self {
@@ -362,9 +365,7 @@ impl ChatTransport for YouTubeChatTransport {
 	async fn next_event(&mut self) -> Option<ChatEvent> {
 		loop {
 			// Нет состояния — поток завершён: хаб перезапустит транспорт.
-			let Some(state) = self.connected.as_mut() else {
-				return None;
-			};
+			let state = self.connected.as_mut()?;
 
 			// Пейсинг: пауза до дедлайна — РОВНО timeoutMs из ответа.
 			// Disconnect из хаба при этом задержится не более чем на
