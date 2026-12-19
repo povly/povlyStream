@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=povly-stream
+Name=PovlyStream
 GenericName=Стрим-чаты
 Comment=Чаты Twitch, YouTube, Kick и VK Video в одном окне
 Exec=povly-stream

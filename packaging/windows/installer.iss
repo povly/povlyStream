@@ -11,7 +11,7 @@
 [Setup]
 SourceDir=..\..
 AppId={{197973A4-60A2-4221-A88D-636D2FAD3D22}}
-AppName=povly-stream
+AppName=PovlyStream
 AppVersion={#AppVersion}
 AppPublisher=Anatoly Porshnyov
 DefaultDirName={localappdata}\Programs\povly-stream
@@ -37,8 +37,8 @@ Source: "povly-stream-windows-amd64\povly-stream.exe"; DestDir: "{app}"; Flags: 
 Source: "povly-stream-windows-amd64\themes\*.json"; DestDir: "{app}\themes"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\povly-stream"; Filename: "{app}\povly-stream.exe"
-Name: "{autodesktop}\povly-stream"; Filename: "{app}\povly-stream.exe"; Tasks: desktopicon
+Name: "{autoprograms}\PovlyStream"; Filename: "{app}\povly-stream.exe"
+Name: "{autodesktop}\PovlyStream"; Filename: "{app}\povly-stream.exe"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\povly-stream.exe"; Description: "Запустить povly-stream"; Flags: nowait postinstall skipifsilent

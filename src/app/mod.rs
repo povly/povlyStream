@@ -261,6 +261,11 @@ pub fn run() {
 			// ~30 fps для неактивного окна — иначе гифки замирают при
 			// переключении на другое приложение.
 			let mut window_options = TitleBar::window_options();
+			// Заголовок окна ОС (таскбар/alt-tab): window_options() ставит
+			// title=None, приложение зовём PovlyStream.
+			if let Some(titlebar) = window_options.titlebar.as_mut() {
+				titlebar.title = Some("PovlyStream".into());
+			}
 			window_options.inactive_frame_interval = None;
 			open_window(window_options, cx, |window, cx| {
 				cx.new(|cx| BaseRender::new(event_rx, window.window_handle(), cx))

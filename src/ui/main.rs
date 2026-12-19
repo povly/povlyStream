@@ -365,17 +365,11 @@ impl Render for BaseRender {
 		};
 
 		// 4. Сайдбар: карточки платформ (точка статуса + поле канала + кнопка).
-		let mut sidebar = div()
-			.flex()
-			.flex_col()
-			.gap_2()
-			.p_2()
-			.child(Label::new("Мультичат"))
-			.child(
-				div()
-					.text_color(panel.foreground)
-					.child(self.online_counter(cx)),
-			);
+		let mut sidebar = div().flex().flex_col().gap_2().p_2().child(
+			div()
+				.text_color(panel.foreground)
+				.child(self.online_counter(cx)),
+		);
 
 		for (idx, platform) in Platform::ALL.iter().enumerate() {
 			let link = self.state.read(cx).links[idx];
@@ -596,7 +590,10 @@ impl Render for BaseRender {
 		// + кнопка настроек. Контролы окна (закрыть/растянуть) рисует gpui-kit.
 		let view_toggle = view.clone();
 		let title_bar = TitleBar::new()
-			.child(Label::new("povly-stream"))
+			// Логотип + имя приложения. Иконка вшита rust-embed'ом
+			// (assets/ целиком), путь — от корня каталога assets.
+			.child(img("icon/povly-stream-128.png").size(px(16.)))
+			.child(Label::new("PovlyStream"))
 			.child(div().flex_1())
 			.child(
 				Button::new("toggle-chat-only")

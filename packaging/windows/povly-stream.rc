@@ -16,12 +16,12 @@ BEGIN
     BLOCK "040904B0"
     BEGIN
       VALUE "CompanyName", "povly-stream"
-      VALUE "FileDescription", "povly-stream - stream chat viewer"
+      VALUE "FileDescription", "PovlyStream - stream chat viewer"
       VALUE "FileVersion", "0.1.0"
       VALUE "InternalName", "povly-stream"
       VALUE "LegalCopyright", "Anatoly Porshnyov"
       VALUE "OriginalFilename", "povly-stream.exe"
-      VALUE "ProductName", "povly-stream"
+      VALUE "ProductName", "PovlyStream"
       VALUE "ProductVersion", "0.1.0"
     END
   END
