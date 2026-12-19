@@ -1,0 +1,33 @@
+{
+    "type": "message_v8",
+    "data": {
+        "chatMessageSend": {
+            "message": {
+                "id": "748753820",
+                "author": {
+                    "id": 0,
+                    "nick": "Viewer1",
+                    "nickColor": 8,
+                    "avatarURL": "https://images.live.vkvideo.ru/user/0/avatar",
+                    "registeredAt": 0,
+                    "socialLinks": [],
+                    "flags": { "isTwitchUser": false },
+                    "badges": [],
+                    "roles": []
+                },
+                "createdAt": 1797675856,
+                "textData": [
+                    {
+                        "text": {
+                            "type": "text",
+                            "content": "[\"много лет\",\"unstyled\",[]]",
+                            "modificator": "",
+                            "donation": false
+                        }
+                    }
+                ],
+                "parent": null
+            }
+        }
+    }
+}

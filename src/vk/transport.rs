@@ -94,7 +94,9 @@ impl VkChatTransport {
 	fn normalize_input(raw: &str) -> String {
 		let trimmed = raw.trim();
 		let after_host = match trimmed.find("://") {
-			Some(scheme_end) => trimmed[scheme_end + 3..].split_once('/').map(|(_, path)| path),
+			Some(scheme_end) => trimmed[scheme_end + 3..]
+				.split_once('/')
+				.map(|(_, path)| path),
 			None => None,
 		};
 		let slug = after_host.unwrap_or(trimmed);
@@ -128,7 +130,9 @@ impl VkChatTransport {
 			.get("publicWebSocketChannel")
 			.and_then(|v| v.as_str())
 			.ok_or_else(|| {
-				tracing::warn!("[vk.connect] publicWebSocketChannel отсутствует — смена контракта?");
+				tracing::warn!(
+					"[vk.connect] publicWebSocketChannel отсутствует — смена контракта?"
+				);
 				TransportError::Connection("blog: нет publicWebSocketChannel".to_owned())
 			})?;
 		let id = raw.split(':').next_back().unwrap_or_default().to_owned();
@@ -156,7 +160,9 @@ impl VkChatTransport {
 		let status = response.status();
 		if !status.is_success() {
 			tracing::error!(status = %status, "[vk.connect] ws-токен: HTTP-ошибка");
-			return Err(TransportError::Connection(format!("ws/connect: HTTP {status}")));
+			return Err(TransportError::Connection(format!(
+				"ws/connect: HTTP {status}"
+			)));
 		}
 		let value: serde_json::Value = response.json().await.map_err(|err| {
 			tracing::error!(%err, "[vk.connect] ws-токен: не JSON");
@@ -240,7 +246,8 @@ async fn wait_method_reply(
 		let WsMessage::Text(text) = frame.map_err(|err| {
 			tracing::error!("[vk.connect] обрыв WS при ожидании ответа {id}: {err}");
 			TransportError::Connection(format!("ws: {err}"))
-		})? else {
+		})?
+		else {
 			continue;
 		};
 		if text.trim() == "{}" {
@@ -271,8 +278,14 @@ async fn wait_method_reply(
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 enum VkBlock {
-	Text { #[serde(default)] content: String },
-	Smile { #[serde(default)] name: String },
+	Text {
+		#[serde(default)]
+		content: String,
+	},
+	Smile {
+		#[serde(default)]
+		name: String,
+	},
 	Mention {
 		#[serde(default)]
 		nick: Option<String>,
@@ -319,12 +332,37 @@ impl VkUser {
 	fn author(&self) -> Author {
 		Author {
 			id: self.id.to_string(),
-			login: if self.nick.is_empty() { self.name.clone() } else { self.nick.clone() },
-			display: if self.display_name.is_empty() { self.nick.clone() } else { self.display_name.clone() },
+			login: if self.nick.is_empty() {
+				self.name.clone()
+			} else {
+				self.nick.clone()
+			},
+			display: if self.display_name.is_empty() {
+				self.nick.clone()
+			} else {
+				self.display_name.clone()
+			},
 			badges: Vec::new(),
 			color: None,
 		}
 	}
+}
+
+/// Контент блока VK приходит строкой двух форм: плоский текст (старые
+/// события) и JSON-массив-строка `["текст","unstyled",[]]` (наблюдение
+/// 2026-12-19). Разворачиваем массив в текст; кривая строка — как есть.
+fn decode_content(content: &str) -> String {
+	let trimmed = content.trim();
+	if trimmed.starts_with('[') {
+		if let Ok(serde_json::Value::Array(parts)) =
+			serde_json::from_str::<serde_json::Value>(trimmed)
+		{
+			if let Some(serde_json::Value::String(text)) = parts.first() {
+				return text.clone();
+			}
+		}
+	}
+	content.to_owned()
 }
 
 /// MVP-рендер блоков в плоский текст: smile → `:name:`, mention → `@ник`.
@@ -332,13 +370,17 @@ fn render_blocks(blocks: &[VkBlock]) -> String {
 	let mut text = String::new();
 	for block in blocks {
 		match block {
-			VkBlock::Text { content } => text.push_str(content),
+			VkBlock::Text { content } => text.push_str(&decode_content(content)),
 			VkBlock::Smile { name } => {
 				text.push(':');
 				text.push_str(name);
 				text.push(':');
 			}
-			VkBlock::Mention { nick, display_name, name } => {
+			VkBlock::Mention {
+				nick,
+				display_name,
+				name,
+			} => {
 				text.push('@');
 				let who = nick
 					.as_deref()
@@ -351,7 +393,7 @@ fn render_blocks(blocks: &[VkBlock]) -> String {
 				if content.is_empty() {
 					text.push_str(url);
 				} else {
-					text.push_str(content);
+					text.push_str(&decode_content(content));
 				}
 			}
 			VkBlock::Other => {
@@ -373,6 +415,108 @@ fn map_message(data: &VkMessageData, slug: &str) -> Result<ChatEvent, String> {
 	Ok(ChatEvent::Message(message))
 }
 
+/// Событие `message_v8` (новый формат, наблюдение 2026-12-19):
+/// payload лежит под полем `data`.
+#[derive(Debug, Deserialize, Default)]
+struct VkMessageV8Data {
+	#[serde(default)]
+	data: Option<VkChatMessageSendEnvelope>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct VkChatMessageSendEnvelope {
+	#[serde(default)]
+	chat_message_send: Option<VkChatMessageSendBody>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct VkChatMessageSendBody {
+	#[serde(default)]
+	message: Option<VkMessageV8>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct VkMessageV8 {
+	#[serde(default)]
+	author: Option<VkMessageV8Author>,
+	#[serde(default, rename = "textData")]
+	text_data: Vec<VkBlockV8>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct VkMessageV8Author {
+	#[serde(default)]
+	id: Option<u64>,
+	#[serde(default)]
+	nick: Option<String>,
+	#[serde(default)]
+	display_name: Option<String>,
+}
+
+/// Блок `message_v8`: тип блока — имя ключа-обёртки (`text`, `smile`,
+/// `link`...), payload внутри. MVP — только текст; прочее пропускаем.
+#[derive(Debug, Deserialize, Default)]
+struct VkBlockV8 {
+	#[serde(default)]
+	text: Option<VkBlockV8Text>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct VkBlockV8Text {
+	#[serde(default)]
+	content: String,
+}
+
+impl VkMessageV8Author {
+	fn author(&self) -> Author {
+		let display = self
+			.display_name
+			.clone()
+			.or_else(|| self.nick.clone())
+			.unwrap_or_default();
+		let login = self.nick.clone().unwrap_or_else(|| display.clone());
+		Author {
+			id: self.id.map(|v| v.to_string()).unwrap_or_default(),
+			login,
+			display,
+			badges: Vec::new(),
+			color: None,
+		}
+	}
+}
+
+/// Разбор кадра события `message_v8` → `ChatEvent::Message`.
+fn map_message_v8(data: &VkMessageV8Data, slug: &str) -> Result<ChatEvent, String> {
+	let message = data
+		.data
+		.as_ref()
+		.and_then(|envelope| envelope.chat_message_send.as_ref())
+		.and_then(|body| body.message.as_ref())
+		.ok_or_else(|| "message_v8 без chatMessageSend.message".to_owned())?;
+	let mut text = String::new();
+	for block in &message.text_data {
+		if let Some(payload) = &block.text {
+			text.push_str(&decode_content(&payload.content));
+		} else {
+			tracing::debug!("[vk.transport] message_v8: блок пропущен");
+		}
+	}
+	let author = message
+		.author
+		.as_ref()
+		.map(|a| a.author())
+		.unwrap_or_else(|| Author {
+			id: String::new(),
+			login: "vk".to_owned(),
+			display: String::new(),
+			badges: Vec::new(),
+			color: None,
+		});
+	let chat_message = ChatMessage::new(Platform::VkLive, slug, author, &text)
+		.map_err(|err| format!("модель отбраковала v8-сообщение: {err}"))?;
+	Ok(ChatEvent::Message(chat_message))
+}
 #[async_trait]
 impl ChatTransport for VkChatTransport {
 	async fn connect(&mut self, channel: &str) -> Result<(), TransportError> {
@@ -481,16 +625,44 @@ impl ChatTransport for VkChatTransport {
 							tracing::debug!("[vk.transport] сообщение чата");
 							return Some(chat_event);
 						}
-						Err(reason) => tracing::debug!(%reason, "[vk.transport] сообщение отбраковано"),
+						Err(reason) => {
+							tracing::debug!(%reason, "[vk.transport] сообщение отбраковано")
+						}
 					},
-					Err(err) => tracing::warn!(%err, "[vk.transport] сообщение не разобрано — смена контракта?"),
+					Err(err) => {
+						tracing::warn!(%err, "[vk.transport] сообщение не разобрано — смена контракта?")
+					}
 				},
-				"stream_start" | "stream_end" | "stream_online_status" | "cp_reward_demand"
-				| "stream_like_counter" | "actions_journal_new_event" => {
-					tracing::debug!(event = event_type, "[vk.transport] событие вне MVP VK — пропущено");
+				"message_v8" => match serde_json::from_value::<VkMessageV8Data>(event.clone()) {
+					Ok(data) => match map_message_v8(&data, &state.slug) {
+						Ok(chat_event) => {
+							tracing::debug!("[vk.transport] сообщение чата (v8)");
+							return Some(chat_event);
+						}
+						Err(reason) => {
+							tracing::debug!(%reason, "[vk.transport] v8-сообщение отбраковано")
+						}
+					},
+					Err(err) => {
+						tracing::warn!(%err, "[vk.transport] v8-сообщение не разобрано — смена контракта?")
+					}
+				},
+				"stream_start"
+				| "stream_end"
+				| "stream_online_status"
+				| "cp_reward_demand"
+				| "stream_like_counter"
+				| "actions_journal_new_event" => {
+					tracing::debug!(
+						event = event_type,
+						"[vk.transport] событие вне MVP VK — пропущено"
+					);
 				}
 				other => {
-					tracing::warn!(event = other, "[vk.transport] неизвестное событие — смена контракта?");
+					tracing::warn!(
+						event = other,
+						"[vk.transport] неизвестное событие — смена контракта?"
+					);
 				}
 			}
 		}
@@ -530,6 +702,22 @@ mod tests {
 		assert_eq!(author.id, "10120474");
 		assert_eq!(author.display, "bratishkinOFF");
 		assert_eq!(author.login, "bratishkinOFF");
+	}
+
+	#[test]
+	fn vk_message_v8_maps_text_data() {
+		let raw = include_str!("tests/fixtures/vk-chat-message-v8.json");
+		let data: VkMessageV8Data = serde_json::from_str(raw).expect("фикстура валидна");
+		let event = map_message_v8(&data, "c1ymba").expect("v8-сообщение маппится");
+		let ChatEvent::Message(message) = event else {
+			panic!("ожидали Message");
+		};
+		// content — JSON-массив-строка: разворачивается в плоский текст.
+		assert_eq!(message.text(), "много лет");
+		let author = message.author();
+		assert_eq!(author.id, "0");
+		assert_eq!(author.display, "Viewer1");
+		assert_eq!(message.platform(), Platform::VkLive);
 	}
 
 	#[test]
