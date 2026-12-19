@@ -25,7 +25,7 @@ use crate::app::{EmoteGlobal, HubGlobal, TokioGlobal};
 use crate::chat::hub::{ConnectionKey, HubError, TransportFactory};
 use crate::chat::models::ChatEvent;
 use crate::emotes::tokenize::EmoteDictionary;
-use crate::state::{AppState, StateGlobal};
+use crate::state::{AppState, StateGlobal, StreamStatus};
 use crate::twitch::transport::TwitchIrcTransport;
 use crate::ui::platforms::{LinkState, Platform};
 use crate::ui::view_models::Tab;
@@ -48,6 +48,9 @@ pub struct BaseRender {
 	/// Состояние чатового скроллера (виртуализация + скроллбар + follow-tail,
 	/// Task 15.4).
 	chat_scroller: Entity<MessageScrollerState>,
+	/// Профиль Kick-канала для шапки вкладки (Task 15): титул, фолловеры,
+	/// live. Грузится фоново при подключении Kick; `None` — нет данных.
+	kick_profile: Option<crate::kick::api::KickChannelProfile>,
 	/// Сколько prune'ов истории скроллер уже знает (Task 15.6).
 	synced_pruned: usize,
 }
@@ -235,6 +238,7 @@ impl BaseRender {
 			message_input: None,
 			channel_inputs: Default::default(),
 			chat_scroller,
+			kick_profile: None,
 			synced_pruned: 0,
 		}
 	}
@@ -336,8 +340,33 @@ impl Render for BaseRender {
 			.into_iter()
 			.chain(Platform::ALL.iter().map(|p| Tab::Channel(*p)));
 		for tab in all_tabs {
-			tabs = tabs.child(tab_button(view.clone(), tab, self.tab));
+			// Task 14: live-статус стрима платформы — для бейджа вкладки.
+			let live = match &tab {
+				Tab::Channel(p) => self.state.read(cx).live[p.index()],
+				Tab::All => None,
+			};
+			tabs = tabs.child(tab_button(view.clone(), tab, self.tab, live));
 		}
+
+		// Task 15: профиль Kick-канала — строка-шапка под вкладками
+		// (титул, фолловеры, live), только на активной Kick-вкладке.
+		let kick_header = if self.tab == Tab::Channel(Platform::Kick) {
+			self.kick_profile.as_ref().map(|profile| {
+				let title = profile.title.clone().unwrap_or_default();
+				let followers = profile
+					.followers_count
+					.map(|n| format!(" · 👥 {n}"))
+					.unwrap_or_default();
+				let live_tag = if profile.is_live { " · 🔴 live" } else { "" };
+				div()
+					.px_2()
+					.text_size(px(12.))
+					.text_color(rgb(0x808080))
+					.child(format!("{title}{followers}{live_tag}"))
+			})
+		} else {
+			None
+		};
 
 		// 6. Список сообщений: MessageScroller — виртуализация (Task 15.3)
 		// + видимая полоса прокрутки (Task 15.4). Синхронизация количества
@@ -457,7 +486,13 @@ impl Render for BaseRender {
 			.flex_col()
 			.flex_1()
 			.min_h_0()
-			.child(if self.chat_only { div() } else { tabs })
+			.child(
+				div()
+					.flex()
+					.flex_col()
+					.child(if self.chat_only { div() } else { tabs })
+					.children(kick_header),
+			)
 			.child(list)
 			.child(composer);
 
@@ -528,6 +563,10 @@ fn connect_button(
 			.on_click(move |_, window, cx| {
 				let key = ConnectionKey::new(platform, input.read(cx).value().trim());
 				view.update(cx, |root, rcx| {
+					if platform == Platform::Kick {
+						// Task 15: профиль обновится при следующем подключении.
+						root.kick_profile = None;
+					}
 					root.state.update(rcx, |s, s_cx| {
 						// Честное состояние: именно «отключаемся», а не «подключение».
 						s.links[idx] = LinkState::Disconnecting;
@@ -715,6 +754,47 @@ fn connect_button(
 				// требует его контекст); lock берётся в задаче на мгновение,
 				// сети нет. Ответ — в gpui-задаче: UI-поток не блокируется.
 				let handle = cx.global::<TokioGlobal>().0.handle().clone();
+				// Task 15: профиль Kick-канала — фоновый fetch в шапку вкладки
+				// (титул, фолловеры, live). Не влияет на подключение.
+				if platform == Platform::Kick {
+					let view = view.clone();
+					let slug = channel.clone();
+					let profile_handle = handle.clone();
+					cx.spawn(async move |cx| {
+						let profile = profile_handle
+							.spawn(async move {
+								crate::kick::api::KickApi::new()
+									.channel_profile(&slug)
+									.await
+							})
+							.await;
+						let profile = match profile {
+							Ok(Ok(profile)) => {
+								tracing::debug!(
+									title = ?profile.title,
+									"[ui.kick] профиль канала получен"
+								);
+								Some(profile)
+							}
+							Ok(Err(err)) => {
+								tracing::warn!("[ui.kick] профиль канала не получен: {err}");
+								None
+							}
+							Err(err) => {
+								tracing::warn!("[ui.kick] задача профиля упала: {err}");
+								None
+							}
+						};
+						cx.update(|app| {
+							view.update(app, |root, rcx| {
+								root.kick_profile = profile;
+								rcx.notify();
+							});
+						});
+						tracing::debug!("[ui.kick] профиль применён к вью");
+					})
+					.detach();
+				}
 				let hub = cx.global::<HubGlobal>().hub.clone();
 				let task = handle.spawn(async move { hub.lock().unwrap().connect(key, factory) });
 				let view = view.clone();
@@ -751,13 +831,21 @@ fn connect_button(
 }
 
 /// Кнопка вкладки с активным подчёркиванием.
-fn tab_button(view: Entity<BaseRender>, tab: Tab, active: Tab) -> Div {
+fn tab_button(view: Entity<BaseRender>, tab: Tab, active: Tab, live: Option<StreamStatus>) -> Div {
 	// Вкладка канала — с иконкой платформы (Task 15.9); «Все» — без.
+	// Task 14: live-стрим — счётчик зрителей в подписи вкладки.
+	let label = match live {
+		Some(StreamStatus {
+			live: true,
+			viewers: Some(n),
+		}) => format!("{} · 👁 {n}", tab.label()),
+		_ => tab.label(),
+	};
 	let button = match tab {
-		Tab::All => Button::new(format!("tab-{}", tab.label())).label(tab.label()),
+		Tab::All => Button::new(format!("tab-{}", tab.label())).label(label),
 		Tab::Channel(p) => Button::new(format!("tab-{}", tab.label()))
 			.icon(Icon::default().path(p.icon_path()))
-			.label(tab.label()),
+			.label(label),
 	};
 	// Активная вкладка — сама кнопка в активном стиле (Task 15.9):
 	// не подчёркивание, а состояние кнопки.

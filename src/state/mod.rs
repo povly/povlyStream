@@ -67,12 +67,23 @@ impl ChatMessageView {
 	}
 }
 
+/// Статус стрима платформы (Task 14) — отдельно от состояния
+/// подключения: чат онлайн, а стрим может быть офлайн.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StreamStatus {
+	pub live: bool,
+	pub viewers: Option<u64>,
+}
+
 /// Общее состояние приложения.
 #[derive(Debug)]
 pub struct AppState {
 	pub messages: Vec<ChatMessageView>,
 	/// Статусы подключений по `Platform::ALL`.
 	pub links: [LinkState; Platform::ALL.len()],
+	/// Статусы стримов по `Platform::ALL` (Task 14); `None` — платформа
+	/// не сообщала (например, YouTube иннертубом live-статус не отдаёт).
+	pub live: [Option<StreamStatus>; Platform::ALL.len()],
 	/// Словарь смайлов для токенизации при рендере. Пустой до завершения
 	/// фоновой загрузки глобальных наборов (`emotes::bootstrap_dictionary`).
 	pub emote_dictionary: EmoteDictionary,
@@ -104,6 +115,7 @@ impl AppState {
 		Self {
 			messages: Vec::new(),
 			links: [LinkState::Offline; Platform::ALL.len()],
+			live: [None; Platform::ALL.len()],
 			emote_dictionary: EmoteDictionary::empty(),
 			snapshot: Rc::new(Vec::new()),
 			next_message_id: 0,
@@ -237,7 +249,9 @@ impl AppState {
 
 				// Twitch user id канала — впервые? Ставим канал в очередь
 				// канальных наборов смайлов (Task 15.7).
-				if m.platform() == Platform::Twitch && let Some(channel_id) = m.channel_id() {
+				if m.platform() == Platform::Twitch
+					&& let Some(channel_id) = m.channel_id()
+				{
 					let login = m.channel();
 					if let std::collections::hash_map::Entry::Vacant(entry) =
 						self.twitch_channel_ids.entry(login.to_owned())
@@ -283,6 +297,25 @@ impl AppState {
 				tracing::info!("[app.state] связь офлайн: {}#{}", platform.label(), channel);
 				self.links[platform.index()] = LinkState::Offline;
 			}
+			ChatEvent::PlatformStatus {
+				platform,
+				live,
+				viewers,
+				..
+			} => {
+				// Task 14: live-статус стрима — в отдельное измерение
+				// состояния (не путать с LinkState подключения).
+				tracing::info!(
+					platform = platform.label(),
+					live,
+					viewers = ?viewers,
+					"[app.state] статус стрима"
+				);
+				self.live[platform.index()] = Some(StreamStatus {
+					live: *live,
+					viewers: *viewers,
+				});
+			}
 		}
 	}
 
@@ -290,10 +323,25 @@ impl AppState {
 	/// (сценарий из docs/ui.md; заменяется событиями хаба).
 	pub fn with_demo(mut self) -> Self {
 		for (platform, author, color, text) in [
-			(Platform::Twitch, "povly", Some("#0000FF"), "запускаем стрим, всем привет"),
+			(
+				Platform::Twitch,
+				"povly",
+				Some("#0000FF"),
+				"запускаем стрим, всем привет",
+			),
 			(Platform::YouTube, "Иван", None, "первый!"),
-			(Platform::Kick, "streamfan", Some("#53FC18"), "привет из кика"),
-			(Platform::Twitch, "МодераторНика", Some("#1E90FF"), "напоминаю про правила чата"),
+			(
+				Platform::Kick,
+				"streamfan",
+				Some("#53FC18"),
+				"привет из кика",
+			),
+			(
+				Platform::Twitch,
+				"МодераторНика",
+				Some("#1E90FF"),
+				"напоминаю про правила чата",
+			),
 		] {
 			self.push_view(
 				platform,
@@ -307,5 +355,51 @@ impl AppState {
 			);
 		}
 		self
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn platform_status_updates_live_and_keeps_links() {
+		// Task 14/16: PlatformStatus пишет live-измерение, не трогая
+		// состояние подключения (чат онлайн — стрим офлайн).
+		let mut app_state = AppState::new();
+		app_state.apply(&ChatEvent::Connected {
+			platform: Platform::Kick,
+			channel: "xqc".to_owned(),
+		});
+		app_state.apply(&ChatEvent::PlatformStatus {
+			platform: Platform::Kick,
+			channel: "xqc".to_owned(),
+			live: true,
+			viewers: Some(1234),
+		});
+
+		let status = app_state.live[Platform::Kick.index()].expect("статус записан");
+		assert!(status.live);
+		assert_eq!(status.viewers, Some(1234));
+		assert_eq!(
+			app_state.links[Platform::Kick.index()],
+			LinkState::Online,
+			"подключение не затронуто"
+		);
+
+		app_state.apply(&ChatEvent::PlatformStatus {
+			platform: Platform::Kick,
+			channel: "xqc".to_owned(),
+			live: false,
+			viewers: None,
+		});
+		let status = app_state.live[Platform::Kick.index()].expect("статус записан");
+		assert!(!status.live);
+		assert_eq!(status.viewers, None);
+		assert_eq!(
+			app_state.links[Platform::Kick.index()],
+			LinkState::Online,
+			"офлайн-стрим не рвёт подключение"
+		);
 	}
 }

@@ -87,7 +87,11 @@ pub struct Author {
 impl Author {
 	/// Имя для отображения в чате: display, иначе login.
 	pub fn display_name(&self) -> &str {
-		if self.display.is_empty() { &self.login } else { &self.display }
+		if self.display.is_empty() {
+			&self.login
+		} else {
+			&self.display
+		}
 	}
 
 	/// Бизнес-правило на модели: автор — модератор канала.
@@ -183,7 +187,9 @@ impl ChatMessage {
 
 		let len = trimmed.chars().count();
 		if len > MAX_MESSAGE_LEN {
-			tracing::warn!("[chat.models] сообщение отбраковано: {len} символов > {MAX_MESSAGE_LEN}");
+			tracing::warn!(
+				"[chat.models] сообщение отбраковано: {len} символов > {MAX_MESSAGE_LEN}"
+			);
 			return Err(MessageError::TooLong(len));
 		}
 
@@ -269,6 +275,15 @@ pub enum ChatEvent {
 		platform: Platform,
 		channel: String,
 	},
+	/// Статус стрима платформы (Task 14): live вкл/выкл + зрители, если
+	/// платформа отдаёт. Источники: Kick `channel.<id>` (StreamerIsLive/
+	/// StopStreamBroadcast), VK `channel-info:<id>` (stream_online_status).
+	PlatformStatus {
+		platform: Platform,
+		channel: String,
+		live: bool,
+		viewers: Option<u64>,
+	},
 }
 
 #[cfg(test)]
@@ -308,7 +323,12 @@ mod tests {
 
 	#[test]
 	fn message_length_boundary() {
-		let ok = ChatMessage::new(Platform::Twitch, "povly", author(), "а".repeat(MAX_MESSAGE_LEN));
+		let ok = ChatMessage::new(
+			Platform::Twitch,
+			"povly",
+			author(),
+			"а".repeat(MAX_MESSAGE_LEN),
+		);
 		assert!(ok.is_ok(), "ровно {MAX_MESSAGE_LEN} символов — валидно");
 
 		let err = ChatMessage::new(
@@ -327,7 +347,10 @@ mod tests {
 		// считаться по символам, иначе валидные кириллические сообщения
 		// отбраковывались бы ошибочно.
 		let ok = ChatMessage::new(Platform::VkLive, "vkchannel", author(), "ж".repeat(500));
-		assert!(ok.is_ok(), "500 кириллических символов (1000 байт) — валидно");
+		assert!(
+			ok.is_ok(),
+			"500 кириллических символов (1000 байт) — валидно"
+		);
 
 		let err =
 			ChatMessage::new(Platform::VkLive, "vkchannel", author(), "ж".repeat(501)).unwrap_err();
@@ -337,7 +360,10 @@ mod tests {
 	#[test]
 	fn platform_from_label_is_case_and_trim_tolerant() {
 		assert_eq!(Platform::from_label("twitch").unwrap(), Platform::Twitch);
-		assert_eq!(Platform::from_label("  YouTube ").unwrap(), Platform::YouTube);
+		assert_eq!(
+			Platform::from_label("  YouTube ").unwrap(),
+			Platform::YouTube
+		);
 		assert_eq!(Platform::from_label("yt").unwrap(), Platform::YouTube);
 		assert_eq!(Platform::from_label("Kick").unwrap(), Platform::Kick);
 		assert_eq!(Platform::from_label("vk").unwrap(), Platform::VkLive);

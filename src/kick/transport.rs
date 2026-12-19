@@ -68,6 +68,9 @@ type WsStream = futures::stream::SplitStream<
 struct Connected {
 	slug: String,
 	chatroom_id: u64,
+	/// ID канала broadcaster — если live-фид `channel.<id>` подписан
+	/// (Task 14); `None` — канала в ответе API не было / фид отклонён.
+	channel_id: Option<u64>,
 	sink: WsSink,
 	stream: WsStream,
 	/// Идентификатор клиента — тот же, на который выпущен guest-JWT.
@@ -563,7 +566,8 @@ impl ChatTransport for KickChatTransport {
 		tracing::info!(channel = %channel, "[kick.connect] запрос подключения");
 
 		let slug = channel.trim().to_lowercase();
-		let chatroom_id = self.api.chatroom_id(&slug).await.map_err(|err| {
+		// Task 14: сразу берём и id канала — фид live-статуса channel.<id>.
+		let (channel_id, chatroom_id) = self.api.channel_ids(&slug).await.map_err(|err| {
 			tracing::error!("[kick.connect] chatroom_id не получен: {err}");
 			TransportError::Connection(err.to_string())
 		})?;
@@ -749,6 +753,76 @@ impl ChatTransport for KickChatTransport {
 			"[kick.connect] подписка chatrooms подтверждена"
 		);
 
+		// Task 14: фид live-статуса `channel.<id>` — StreamerIsLive /
+		// StopStreamBroadcast. Отказ фида не валидит чат: статус просто
+		// не приходит (viewers/live вкладки останутся пустыми).
+		let mut live_feed_subscribed = false;
+		if let Some(channel_id) = channel_id {
+			let subscribe_live = next_cmd_id + 1;
+			let subscribe = serde_json::json!({
+				"id": subscribe_live,
+				"subscribe": { "channel": format!("channel.{channel_id}") }
+			});
+			sink.send(WsMessage::text(subscribe.to_string()))
+				.await
+				.map_err(|err| {
+					tracing::error!("[kick.connect] subscribe channel не отправился: {err}");
+					TransportError::Connection(format!("centrifugo subscribe: {err}"))
+				})?;
+			// Ждём ack (id 3); события буферизуем, ping отвечаем.
+			loop {
+				let frame = tokio::time::timeout(HANDSHAKE_FRAME_TIMEOUT, stream.next())
+					.await
+					.map_err(|_| {
+						tracing::error!("[kick.connect] таймаут ack live-фида");
+						TransportError::Connection("centrifugo: таймаут subscribe".to_owned())
+					})?;
+				let Some(frame) = frame else {
+					return Err(TransportError::Connection(
+						"centrifugo: поток закрыт до ack live-фида".to_owned(),
+					));
+				};
+				let WsMessage::Text(text) = frame
+					.map_err(|err| TransportError::Connection(format!("centrifugo: {err}")))?
+				else {
+					continue;
+				};
+
+				let mut settled = false;
+				let mut acked = false;
+				for parsed in parse_frames(&text) {
+					match parsed.map_err(|err| TransportError::Connection(err.to_string()))? {
+						CentriFrame::Ping => {
+							let _ = sink.send(WsMessage::text("{}")).await;
+						}
+						CentriFrame::Reply {
+							id,
+							kind: CentriReply::SubscribeAck,
+						} if id == subscribe_live => {
+							acked = true;
+							settled = true;
+							tracing::info!(channel_id, "[kick.connect] live-фид подтверждён");
+						}
+						CentriFrame::Reply {
+							id,
+							kind: CentriReply::Error { code, message },
+						} if id == subscribe_live => {
+							tracing::warn!(code, %message, "[kick.connect] live-фид отклонён — чат живёт");
+							settled = true;
+						}
+						CentriFrame::Pub { event, data, .. } => {
+							pending.push_back((event, data));
+						}
+						CentriFrame::Reply { .. } => {}
+					}
+				}
+				if settled {
+					live_feed_subscribed = acked;
+					break;
+				}
+			}
+		}
+
 		// Рефреш за REFRESH_MARGIN_SECS до exp (KICK.md: refresh работает).
 		let refresh_in = token
 			.seconds_until_expiry()
@@ -757,13 +831,22 @@ impl ChatTransport for KickChatTransport {
 		self.connected = Some(Connected {
 			slug: slug.clone(),
 			chatroom_id,
+			channel_id: if live_feed_subscribed {
+				channel_id
+			} else {
+				None
+			},
 			sink,
 			stream,
 			client_id,
 			realtime: self.realtime.clone(),
 			refresh_at: Instant::now() + Duration::from_secs(refresh_in),
 			last_activity: Instant::now(),
-			next_cmd_id: next_cmd_id + 1,
+			next_cmd_id: if live_feed_subscribed {
+				next_cmd_id + 2
+			} else {
+				next_cmd_id + 1
+			},
 			pending,
 		});
 		Ok(())
@@ -815,7 +898,8 @@ async fn pump(state: &mut Connected) -> Pump {
 	loop {
 		// Буфер хендшейка: сначала раздаём отложенные публикации.
 		if let Some((event, data)) = state.pending.pop_front() {
-			if let Some(chat_event) = dispatch_event(state, &event, &data) {
+			if let Some(chat_event) = dispatch_event(&state.slug, state.chatroom_id, &event, &data)
+			{
 				return Pump::Event(Box::new(chat_event));
 			}
 			continue;
@@ -871,7 +955,9 @@ async fn pump(state: &mut Connected) -> Pump {
 							}
 						}
 						Ok(CentriFrame::Pub { event, data, .. }) => {
-							if let Some(chat_event) = dispatch_event(state, &event, &data) {
+							if let Some(chat_event) =
+								dispatch_event(&state.slug, state.chatroom_id, &event, &data)
+							{
 								return Pump::Event(Box::new(chat_event));
 							}
 						}
@@ -910,24 +996,27 @@ async fn pump(state: &mut Connected) -> Pump {
 
 /// Маппинг события чата → доменное; известные-but-не-мапим — DEBUG,
 /// неизвестные — WARN (контракт деградирует тихо).
-fn dispatch_event(state: &Connected, event: &str, data: &serde_json::Value) -> Option<ChatEvent> {
+fn dispatch_event(
+	slug: &str,
+	chatroom_id: u64,
+	event: &str,
+	data: &serde_json::Value,
+) -> Option<ChatEvent> {
 	match event {
-		"App\\Events\\ChatMessageEvent" => {
-			match map_message(data, &state.slug, state.chatroom_id) {
-				Ok(chat_event) => {
-					tracing::debug!("[kick.transport] сообщение чата");
-					Some(chat_event)
-				}
-				Err(err) => {
-					tracing::warn!("[kick.transport] сообщение отбраковано: {err}");
-					None
-				}
+		"App\\Events\\ChatMessageEvent" => match map_message(data, slug, chatroom_id) {
+			Ok(chat_event) => {
+				tracing::debug!("[kick.transport] сообщение чата");
+				Some(chat_event)
 			}
-		}
+			Err(err) => {
+				tracing::warn!("[kick.transport] сообщение отбраковано: {err}");
+				None
+			}
+		},
 		// Pusher-эпоха называла DeleteMessageEvent; Centrifugo —
 		// MessageDeletedEvent (поддерживаем оба имени).
 		"App\\Events\\MessageDeletedEvent" | "App\\Events\\DeleteMessageEvent" => {
-			match map_delete(data, &state.slug) {
+			match map_delete(data, slug) {
 				Ok(chat_event) => Some(chat_event),
 				Err(err) => {
 					tracing::warn!("[kick.transport] удаление не разобрано: {err}");
@@ -935,28 +1024,45 @@ fn dispatch_event(state: &Connected, event: &str, data: &serde_json::Value) -> O
 				}
 			}
 		}
-		"App\\Events\\SubscriptionEvent" => match map_subscription(data, &state.slug) {
+		"App\\Events\\SubscriptionEvent" => match map_subscription(data, slug) {
 			Ok(chat_event) => Some(chat_event),
 			Err(err) => {
 				tracing::warn!("[kick.transport] подписка не разобрана: {err}");
 				None
 			}
 		},
-		"App\\Events\\UserBannedEvent" => match map_banned(data, &state.slug) {
+		"App\\Events\\UserBannedEvent" => match map_banned(data, slug) {
 			Ok(chat_event) => Some(chat_event),
 			Err(err) => {
 				tracing::warn!("[kick.transport] бан не разобран: {err}");
 				None
 			}
 		},
+		// Task 14: live-статус канала (фид channel.<id>).
+		"App\\Events\\StreamerIsLive" => {
+			tracing::info!(slug = %slug, "[kick.transport] стрим начался");
+			Some(ChatEvent::PlatformStatus {
+				platform: Platform::Kick,
+				channel: slug.to_owned(),
+				live: true,
+				viewers: None,
+			})
+		}
+		"App\\Events\\StopStreamBroadcast" => {
+			tracing::info!(slug = %slug, "[kick.transport] стрим закончился");
+			Some(ChatEvent::PlatformStatus {
+				platform: Platform::Kick,
+				channel: slug.to_owned(),
+				live: false,
+				viewers: None,
+			})
+		}
 		// Известные события, не попадающие в MVP-маппинг.
 		"App\\Events\\UserUnbannedEvent"
 		| "App\\Events\\PinnedMessageCreatedEvent"
 		| "App\\Events\\PinnedMessageDeletedEvent"
 		| "App\\Events\\ChatroomClearEvent"
 		| "App\\Events\\StreamHostEvent"
-		| "App\\Events\\StreamerIsLive"
-		| "App\\Events\\StopStreamBroadcast"
 		| "App\\Events\\PollUpdateEvent"
 		| "App\\Events\\PollDeleteEvent"
 		| "GiftedSubscriptionsEvent"
@@ -1055,6 +1161,44 @@ mod tests {
 		};
 		assert_eq!(*platform, Platform::Kick);
 		text.clone()
+	}
+
+	#[test]
+	fn kick_live_events_map_to_platform_status() {
+		// Task 16: фид channel.<id> — StreamerIsLive/StopStreamBroadcast
+		// → PlatformStatus (live вкл/выкл), зрителей Kick не отдаёт.
+		let on = dispatch_event(
+			"xqc",
+			668,
+			"App\\Events\\StreamerIsLive",
+			&serde_json::json!({}),
+		)
+		.expect("live-событие маппится");
+		let ChatEvent::PlatformStatus {
+			platform,
+			channel,
+			live,
+			viewers,
+		} = on
+		else {
+			panic!("ожидали PlatformStatus");
+		};
+		assert_eq!(platform, Platform::Kick);
+		assert_eq!(channel, "xqc");
+		assert!(live);
+		assert_eq!(viewers, None);
+
+		let off = dispatch_event(
+			"xqc",
+			668,
+			"App\\Events\\StopStreamBroadcast",
+			&serde_json::json!({}),
+		)
+		.expect("офлайн-событие маппится");
+		let ChatEvent::PlatformStatus { live, .. } = off else {
+			panic!("ожидали PlatformStatus");
+		};
+		assert!(!live);
 	}
 
 	#[test]

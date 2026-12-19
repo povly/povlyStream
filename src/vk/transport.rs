@@ -288,7 +288,24 @@ impl VkChatTransport {
 			})?;
 		wait_method_reply(&mut sink, &mut stream, 2).await?;
 
-		tracing::info!(ws_channel = %ws_channel, "[vk.connect] подписка public-chat отправлена");
+		// Task 14: публичный фид статуса стрима (stream_online_status:
+		// isOnline, viewers) — источник live-статуса вкладки.
+		let subscribe_info = serde_json::json!({
+			"subscribe": {"channel": format!("channel-info:{ws_channel}")},
+			"id": 3,
+		});
+		sink.send(WsMessage::text(subscribe_info.to_string()))
+			.await
+			.map_err(|err| {
+				tracing::error!("[vk.connect] subscribe channel-info не отправился: {err}");
+				TransportError::Connection(format!("ws subscribe: {err}"))
+			})?;
+		if let Err(err) = wait_method_reply(&mut sink, &mut stream, 3).await {
+			// channel-info публичен, но его отсутствие не должно валить чат.
+			tracing::warn!("[vk.connect] подписка channel-info не подтверждена (чат живёт): {err}");
+		}
+
+		tracing::info!(ws_channel = %ws_channel, "[vk.connect] подписки public-chat + channel-info отправлены");
 		Ok((sink, stream))
 	}
 }
@@ -581,6 +598,31 @@ fn map_message_v8(data: &VkMessageV8Data, slug: &str) -> Result<ChatEvent, Strin
 		.map_err(|err| format!("модель отбраковала v8-сообщение: {err}"))?;
 	Ok(ChatEvent::Message(chat_message))
 }
+/// Статус стрима (`stream_online_status`, Task 14): live + зрители.
+/// Payload прямо в event или в вложенном data (контракт VK расширяется)
+/// — читаем lenient из обоих мест. `None` — нет `isOnline` (смена
+/// контракта, WARN).
+fn map_stream_status(event: &serde_json::Value, slug: &str) -> Option<ChatEvent> {
+	let payload = event.get("data").unwrap_or(event);
+	let Some(live) = payload.get("isOnline").and_then(|v| v.as_bool()) else {
+		tracing::warn!("[vk.transport] stream_online_status без isOnline — смена контракта?");
+		return None;
+	};
+	let viewers = payload.get("viewers").and_then(|v| v.as_u64());
+	tracing::info!(
+		slug = %slug,
+		live,
+		viewers = ?viewers,
+		"[vk.transport] статус стрима"
+	);
+	Some(ChatEvent::PlatformStatus {
+		platform: Platform::VkLive,
+		channel: slug.to_owned(),
+		live,
+		viewers,
+	})
+}
+
 #[async_trait]
 impl ChatTransport for VkChatTransport {
 	async fn connect(&mut self, channel: &str) -> Result<(), TransportError> {
@@ -725,9 +767,15 @@ impl ChatTransport for VkChatTransport {
 						tracing::warn!(%err, "[vk.transport] v8-сообщение не разобрано — смена контракта?")
 					}
 				},
+				// Task 14: статус стрима из фида channel-info — live + зрители.
+				// Task 14: статус стрима из фида channel-info.
+				"stream_online_status" => {
+					if let Some(chat_event) = map_stream_status(event, &state.slug) {
+						return Some(chat_event);
+					}
+				}
 				"stream_start"
 				| "stream_end"
-				| "stream_online_status"
 				| "cp_reward_demand"
 				| "stream_like_counter"
 				| "actions_journal_new_event" => {
@@ -788,6 +836,52 @@ mod tests {
 		assert_eq!(author.id, "0");
 		assert_eq!(author.display, "Viewer1");
 		assert_eq!(message.platform(), Platform::VkLive);
+	}
+
+	#[test]
+	fn vk_stream_status_maps_flat_payload() {
+		// Task 16: фид channel-info — isOnline/viewers прямо в event.
+		let event = serde_json::json!({
+			"type": "stream_online_status",
+			"isOnline": true,
+			"viewers": 1234,
+		});
+		let ChatEvent::PlatformStatus {
+			platform,
+			channel,
+			live,
+			viewers,
+		} = map_stream_status(&event, "bratishkinoff").expect("статус маппится")
+		else {
+			panic!("ожидали PlatformStatus");
+		};
+		assert_eq!(platform, Platform::VkLive);
+		assert_eq!(channel, "bratishkinoff");
+		assert!(live);
+		assert_eq!(viewers, Some(1234));
+	}
+
+	#[test]
+	fn vk_stream_status_maps_nested_payload() {
+		// Контракт расширяется: поля внутри data.
+		let event = serde_json::json!({
+			"type": "stream_online_status",
+			"data": { "isOnline": false },
+		});
+		let ChatEvent::PlatformStatus { live, viewers, .. } =
+			map_stream_status(&event, "c1ymba").expect("статус маппится")
+		else {
+			panic!("ожидали PlatformStatus");
+		};
+		assert!(!live);
+		assert_eq!(viewers, None);
+	}
+
+	#[test]
+	fn vk_stream_status_without_isonline_is_rejected() {
+		// Нет isOnline — смена контракта: None (WARN), не мусорное событие.
+		let event = serde_json::json!({ "type": "stream_online_status" });
+		assert!(map_stream_status(&event, "vk").is_none());
 	}
 
 	#[test]

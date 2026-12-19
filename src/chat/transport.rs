@@ -5,9 +5,11 @@
 //! реализуют трейт; конкретный тип выбирается только в Composition Root.
 //!
 //! Контракт: `next_event` отдаёт только содержательные события
-//! (`Message`/`System`); события жизненного цикла (`Connected`/
-//! `Disconnected`) синтезирует хаб по результатам `connect`/`disconnect`
-//! и завершению потока — так трейт остаётся минимальным.
+//! (`Message`/`System`/`PlatformStatus`); события жизненного цикла
+//! (`Connected`/`Disconnected`) синтезирует хаб по результатам
+//! `connect`/`disconnect` и завершению потока — так трейт остаётся
+//! минимальным. `PlatformStatus` (Task 14) — статус стрима платформы,
+//! не путать с состоянием подключения.
 //!
 //! MVP — только чтение: `send` возвращает [`TransportError::Unsupported`]
 //! до будущей фазы авторизации платформ (см. Requirements Reconciliation).
@@ -147,9 +149,7 @@ mod tests {
 			badges: Vec::new(),
 			color: None,
 		};
-		ChatEvent::Message(
-			ChatMessage::new(Platform::Twitch, "povly", author, text).unwrap(),
-		)
+		ChatEvent::Message(ChatMessage::new(Platform::Twitch, "povly", author, text).unwrap())
 	}
 
 	#[tokio::test]
@@ -164,9 +164,18 @@ mod tests {
 
 		// Контракт мока: скрипт отдаётся по порядку, независимо от
 		// подключения; исчерпание = None (поток завершён).
-		assert!(matches!(transport.next_event().await, Some(ChatEvent::Message(_))));
-		assert!(matches!(transport.next_event().await, Some(ChatEvent::System { .. })));
-		assert!(matches!(transport.next_event().await, Some(ChatEvent::Message(_))));
+		assert!(matches!(
+			transport.next_event().await,
+			Some(ChatEvent::Message(_))
+		));
+		assert!(matches!(
+			transport.next_event().await,
+			Some(ChatEvent::System { .. })
+		));
+		assert!(matches!(
+			transport.next_event().await,
+			Some(ChatEvent::Message(_))
+		));
 		assert!(transport.next_event().await.is_none());
 	}
 

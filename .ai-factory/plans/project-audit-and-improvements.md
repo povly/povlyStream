@@ -45,9 +45,9 @@ Created: 2026-12-19
 
 ### Phase 3: Быстрые платформенные фичи (S)
 
-- [ ] Task 14: Статусы линков Kick и VK. Добавить `ChatEvent::PlatformStatus { platform, channel, live: bool, viewers: Option<u64> }` в `src/chat/models.rs`; Kick: подписаться на фид `channel.<id>` (`StreamerIsLive`/`StopStreamBroadcast`) в `src/kick/transport.rs`; VK: фид `channel-info:<id>` (`stream_online_status`: isOnline, viewers) в `src/vk/transport.rs`; `src/state/mod.rs` — `AppState::apply` обновляет LinkState вкладки; рендер статуса в `src/ui/` (существующие цвета/подсказки `platforms.rs`). Приёмка: фикстуры обоих платформ → события статуса → состояние вкладки. Файлы: `src/chat/models.rs`, `src/chat/transport.rs` (док-контракт порта), `src/kick/transport.rs`, `src/vk/transport.rs`, `src/state/mod.rs`, `src/ui/main.rs`. Логирование: `[kick]`/`[vk]` INFO смена live-статуса, `[state]` DEBUG apply.
-- [ ] Task 15: Kick channel_profile в UI. Снять `#[allow(dead_code)]` с `KickApi::channel_profile` (`src/kick/api.rs`) и подключить к карточке зрителя/шапке вкладки (аватар, титул, фолловеры) через существующий паттерн фоновых задач. Приёмка: тест-фикстура REST-ответа → данные в карточке; ручная проверка на реальном канале. Файлы: `src/kick/api.rs`, `src/ui/views/user_card.rs`, `src/ui/main.rs`. Логирование: `[kick.api]` DEBUG запрос/ответ, `[ui.user_card]` DEBUG применение.
-- [ ] Task 16: Тесты фазы 3 (depends on 14-15). Юнит-тесты парсинга новых фидов (Kick `channel.<id>`, VK `channel-info`) на фикстурах; прогон `cargo test`. Файлы: `src/kick/transport.rs`, `src/vk/transport.rs`, фикстуры рядом с существующими. Логирование: без нового.
+- [x] Task 14: Статусы линков Kick и VK. Добавить `ChatEvent::PlatformStatus { platform, channel, live: bool, viewers: Option<u64> }` в `src/chat/models.rs`; Kick: подписаться на фид `channel.<id>` (`StreamerIsLive`/`StopStreamBroadcast`) в `src/kick/transport.rs`; VK: фид `channel-info:<id>` (`stream_online_status`: isOnline, viewers) в `src/vk/transport.rs`; `src/state/mod.rs` — `AppState::apply` обновляет LinkState вкладки; рендер статуса в `src/ui/` (существующие цвета/подсказки `platforms.rs`). Приёмка: фикстуры обоих платформ → события статуса → состояние вкладки. Файлы: `src/chat/models.rs`, `src/chat/transport.rs` (док-контракт порта), `src/kick/transport.rs`, `src/vk/transport.rs`, `src/state/mod.rs`, `src/ui/main.rs`. Логирование: `[kick]`/`[vk]` INFO смена live-статуса, `[state]` DEBUG apply.
+- [x] Task 15: Kick channel_profile в UI. Снять `#[allow(dead_code)]` с `KickApi::channel_profile` (`src/kick/api.rs`) и подключить к карточке зрителя/шапке вкладки (аватар, титул, фолловеры) через существующий паттерн фоновых задач. Приёмка: тест-фикстура REST-ответа → данные в карточке; ручная проверка на реальном канале. Файлы: `src/kick/api.rs`, `src/ui/views/user_card.rs`, `src/ui/main.rs`. Логирование: `[kick.api]` DEBUG запрос/ответ, `[ui.user_card]` DEBUG применение.
+- [x] Task 16: Тесты фазы 3 (depends on 14-15). Юнит-тесты парсинга новых фидов (Kick `channel.<id>`, VK `channel-info`) на фикстурах; прогон `cargo test`. Файлы: `src/kick/transport.rs`, `src/vk/transport.rs`, фикстуры рядом с существующими. Логирование: без нового.
 
 ### Phase 4: Доменные улучшения чата (M)
 
@@ -69,7 +69,7 @@ Created: 2026-12-19
 ## Commit Plan
 - **Commit 1** ✅ (после Task 1-8): "fix(chat): monitor connection tasks, add WS inactivity watchdogs, unblock UI and emote image loading"
 - **Commit 2** (после Task 9-13): "fix(app): cache eviction limits, backoff jitter, graceful shutdown, error hygiene"
-- **Commit 3** (после Task 14-16): "feat(platforms): Kick/VK live statuses and Kick channel profile in UI"
+- **Commit 3** ✅ (после Task 14-16): "feat(platforms): Kick/VK live statuses and Kick channel profile in UI"
 - **Commit 4** (после Task 17-21): "feat(chat): message deletions, Twitch badge images, Kick gift feed, YouTube enrichments"
 - **Commit 5** (после Task 22-23): "chore(quality): clippy clean, fmt, parser edge-case tests"
 - **Commit 6** (после Task 24): "docs: integrations, src-reference, how-it-works for audit changes"

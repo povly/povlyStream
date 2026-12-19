@@ -36,9 +36,13 @@ pub enum KickError {
 	NoToken,
 }
 
-/// `GET /api/v2/channels/<slug>`: разбираем только chatroom.id.
+/// `GET /api/v2/channels/<slug>`: разбираем chatroom.id (фид чата)
+/// и верхнеуровневый id (канал broadcaster — фид live-статуса, Task 14).
 #[derive(Debug, Clone, Deserialize, Default)]
 struct ChannelResponseV2 {
+	/// ID канала (broadcaster user id) — топик `channel.<id>`.
+	#[serde(default)]
+	id: Option<u64>,
 	#[serde(default)]
 	chatroom: Option<ChatroomV2>,
 }
@@ -117,8 +121,10 @@ impl KickApi {
 		Self
 	}
 
-	/// ID чатрума канала по slug (нижний регистр).
-	pub async fn chatroom_id(&self, slug: &str) -> Result<u64, KickError> {
+	/// ID канала (broadcaster) и чатрума из одного ответа `/channels/{slug}`
+	/// (Task 14: канал нужен для live-фида `channel.<id>`; channel_id
+	/// может отсутствовать — тогда live-статус недоступен).
+	pub async fn channel_ids(&self, slug: &str) -> Result<(Option<u64>, u64), KickError> {
 		let slug = slug.trim().to_lowercase();
 		let url = format!("https://kick.com/api/v2/channels/{slug}");
 		tracing::debug!(slug = %slug, "[kick.api] запрос канала (curl)");
@@ -181,21 +187,25 @@ impl KickApi {
 			KickError::Parse(format!("channels/{slug}: {err}"))
 		})?;
 
-		let id = channel
+		let chatroom_id = channel
 			.chatroom
 			.and_then(|chatroom| chatroom.id)
 			.ok_or_else(|| {
 				tracing::warn!(slug = %slug, "[kick.api] в ответе нет id чатрума");
 				KickError::NoChatroom
 			})?;
-
-		tracing::info!(slug = %slug, chatroom_id = id, "[kick.api] чатрум получен");
-		Ok(id)
+		// Task 14: id канала broadcaster — фид `channel.<id>` live-статуса;
+		// канал не всегда присутствует — статус тогда просто не приходит.
+		let channel_id = channel.id;
+		tracing::info!(
+			slug = %slug,
+			chatroom_id,
+			channel_id = ?channel_id,
+			"[kick.api] чатрум получен"
+		);
+		Ok((channel_id, chatroom_id))
 	}
-	/// Профиль канала: аватар/статус/счётчики. Пока не подключён к UI —
-	/// задача 7 плана kick-unblock-and-platform-apis (подключение в
-	/// карточке канала — будущая фаза).
-	#[allow(dead_code)]
+	/// Профиль канала: аватар/статус/счётчики (Task 15 — шапка вкладки).
 	pub async fn channel_profile(&self, slug: &str) -> Result<KickChannelProfile, KickError> {
 		let slug = slug.trim().to_lowercase();
 		let url = format!("https://kick.com/api/v2/channels/{slug}");
@@ -327,10 +337,10 @@ mod tests {
 	#[ignore]
 	fn kick_live_probe() {
 		let api = KickApi::new();
-		let id = tokio::runtime::Runtime::new()
+		let (channel_id, chatroom_id) = tokio::runtime::Runtime::new()
 			.expect("runtime")
-			.block_on(api.chatroom_id("xqc"))
+			.block_on(api.channel_ids("xqc"))
 			.expect("KICK PROBE FAIL: см. лог выше");
-		println!("KICK PROBE OK: chatroom {id}");
+		println!("KICK PROBE OK: channel {channel_id:?} chatroom {chatroom_id}");
 	}
 }
