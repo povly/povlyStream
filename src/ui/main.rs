@@ -383,6 +383,17 @@ impl Render for BaseRender {
 				.clone()
 				.expect("инпуты созданы выше");
 
+			// Цвет статуса — семантика активной темы (не хардкод):
+			// офлайн — muted (читаем и на светлой, и на тёмной),
+			// подключение/отключение — base.yellow, онлайн — base.green.
+			// Раньше текст красился panel.border — у тёмных тем он
+			// сливается с фоном, и «офлайн» был нечитаем.
+			let status_color = match link {
+				LinkState::Online => theme_colors.green,
+				LinkState::Connecting | LinkState::Disconnecting => theme_colors.yellow,
+				LinkState::Offline => theme_colors.muted_foreground,
+			};
+
 			let status_row = div()
 				.flex()
 				.flex_row()
@@ -396,7 +407,7 @@ impl Render for BaseRender {
 						.size(px(16.)),
 				)
 				.child(Label::new(platform.label()))
-				.child(div().text_color(panel.border).child(link.label()));
+				.child(div().text_color(status_color).child(link.label()));
 
 			let connect = connect_button(view.clone(), idx, *platform, link, input.clone());
 

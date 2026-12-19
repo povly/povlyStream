@@ -50,10 +50,10 @@ impl Default for SettingsView {
 impl Render for SettingsView {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let theme_colors = &cx.theme().colors;
-		let (background, foreground, border) = (
+		let (background, foreground, muted) = (
 			theme_colors.background,
 			theme_colors.foreground,
-			theme_colors.border,
+			theme_colors.muted_foreground,
 		);
 
 		// Ленивые инпуты токена (InputState требует window) — Task 19.
@@ -257,7 +257,7 @@ impl Render for SettingsView {
 							.child(dark_switch)
 							.child(div().text_color(foreground).child("Тёмная тема")),
 					)
-					.child(div().text_color(border).child(
+					.child(div().text_color(muted).child(
 						"Тема оформления — наборы из каталога конфига (povly-stream/themes)",
 					))
 					.child(
@@ -267,7 +267,7 @@ impl Render for SettingsView {
 							.overflow_y_scroll()
 							.child(grid),
 					)
-					.child(div().text_color(border).child(
+					.child(div().text_color(muted).child(
 						"Twitch API — карточка зрителя (досье); токен хранится локально, файл 0600",
 					))
 					.child(Input::new(&client_id_input))
@@ -275,7 +275,7 @@ impl Render for SettingsView {
 					.child(save_credentials)
 					.child(
 						div()
-							.text_color(border)
+							.text_color(muted)
 							.child("Диагностика — последние 500 строк логов для разработчика"),
 					)
 					.child(
@@ -288,7 +288,7 @@ impl Render for SettingsView {
 					)
 					.child(
 						div()
-							.text_color(border)
+							.text_color(muted)
 							.child("Контакты / Сообщить о проблеме"),
 					)
 					.child(contacts_list),

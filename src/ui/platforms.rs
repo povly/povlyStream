@@ -77,15 +77,6 @@ impl LinkState {
 		}
 	}
 
-	/// Цвет индикатора: серый/жёлтый/оранжевый/зелёный (рендер точек
-	/// статуса — будущие фазы; сейчас статус текстом).
-	#[allow(dead_code)]
-	pub fn color(&self) -> u32 {
-		match self {
-			LinkState::Offline => 0x808080,
-			LinkState::Connecting => 0xE6B800,
-			LinkState::Disconnecting => 0xE08A00,
-			LinkState::Online => 0x2DBE4F,
-		}
-	}
+	// Цвет статуса берётся из активной темы (main.rs: muted / base.yellow /
+	// base.green) — хардкод hex не различает светлую и тёмную темы.
 }

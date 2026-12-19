@@ -206,10 +206,11 @@ fn other_debug(state: &ProfileState) -> &'static str {
 impl Render for UserCardView {
 	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let theme_colors = &cx.theme().colors;
-		let (background, foreground, border) = (
+		let (background, foreground, border, muted) = (
 			theme_colors.background,
 			theme_colors.foreground,
 			theme_colors.border,
+			theme_colors.muted_foreground,
 		);
 
 		// История сообщений сессии: свежие сверху, до 20 строк. Снимок
@@ -262,13 +263,13 @@ impl Render for UserCardView {
 		// Секция профиля по состоянию загрузки.
 		let profile_section: AnyElement = match &self.profile {
 			ProfileState::NoCredentials => div()
-				.text_color(border)
+				.text_color(muted)
 				.child(
 					"Токен Twitch не настроен (Настройки → Twitch API) — показана только локальная история.",
 				)
 				.into_any_element(),
 			ProfileState::Loading => div()
-				.text_color(border)
+				.text_color(muted)
 				.child("Загрузка профиля…")
 				.into_any_element(),
 			ProfileState::Failed(reason) => div()
@@ -278,9 +279,9 @@ impl Render for UserCardView {
 			ProfileState::Loaded(user) => {
 				let mut rows = div().flex().flex_col().gap_px();
 				rows = rows.child(div().child(user.display.clone()));
-				rows = rows.child(div().text_color(border).child(format!("@{}", user.login)));
-				rows = rows.child(div().text_color(border).child(format!("id: {}", user.id)));
-				rows = rows.child(div().text_color(border).child(format!(
+				rows = rows.child(div().text_color(muted).child(format!("@{}", user.login)));
+				rows = rows.child(div().text_color(muted).child(format!("id: {}", user.id)));
+				rows = rows.child(div().text_color(muted).child(format!(
 					"Аккаунт создан: {} ({})",
 					user.created_date(),
 					user.created_at
@@ -304,7 +305,7 @@ impl Render for UserCardView {
 								.flex()
 								.items_center()
 								.justify_center()
-								.text_color(border)
+								.text_color(muted)
 								.child(format!("@{fallback}"))
 								.into_any_element()
 						})
@@ -334,7 +335,7 @@ impl Render for UserCardView {
 		if history.is_empty() {
 			history_list = history_list.child(
 				div()
-					.text_color(border)
+					.text_color(muted)
 					.child("Сообщений в этой сессии пока нет."),
 			);
 		} else {
@@ -344,7 +345,7 @@ impl Render for UserCardView {
 						.flex()
 						.flex_row()
 						.gap_1()
-						.child(div().text_color(border).child(message.time.clone()))
+						.child(div().text_color(muted).child(message.time.clone()))
 						.child(crate::ui::views::chat_panel::message_body(
 							&message, foreground, border, cx, &images,
 						)),
