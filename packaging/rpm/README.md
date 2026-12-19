@@ -1,6 +1,6 @@
 # RPM-репозиторий: povly-stream на GitHub Pages
 
-> Хост — ветка gh-pages релизного репо: `https://povly.github.io/povly-stream-releases/rpm/`.
+> Хост — ветка gh-pages релизного репо: `https://povly.github.io/povlyStream/rpm/`.
 > Схема: createrepo_c + подпись repomd.xml (repomd.xml.asc) + KEY.gpg рядом.
 
 ## Первый запуск (вручную, один раз)
@@ -13,9 +13,9 @@
 
 ```bash
 sudo curl -fsSL -o /etc/pki/rpm-gpg/RPM-GPG-KEY-povly-stream \
-  https://povly.github.io/povly-stream-releases/rpm/KEY.gpg
+  https://povly.github.io/povlyStream/rpm/KEY.gpg
 sudo rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-povly-stream
-sudo dnf config-manager addrepo --from-repofile=https://povly.github.io/povly-stream-releases/rpm/povly-stream.repo
+sudo dnf config-manager addrepo --from-repofile=https://povly.github.io/povlyStream/rpm/povly-stream.repo
 sudo dnf install povly-stream
 ```
 
@@ -24,7 +24,7 @@ sudo dnf install povly-stream
 ## Установка (openSUSE)
 
 ```bash
-sudo zypper ar https://povly.github.io/povly-stream-releases/rpm/povly-stream.repo
+sudo zypper ar https://povly.github.io/povlyStream/rpm/povly-stream.repo
 sudo zypper ref && sudo zypper in povly-stream
 ```
 

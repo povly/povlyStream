@@ -30,7 +30,7 @@ use anyhow::{Context as _, anyhow, bail};
 /// для форков и переименований.
 pub const RELEASES_REPO: &str = match option_env!("POVLY_RELEASES_REPO") {
 	Some(repo) => repo,
-	None => "povly/povly-stream-releases",
+	None => "povly/povlyStream",
 };
 
 /// Глобал: тег последнего найденного релиза — индикатор в шапке

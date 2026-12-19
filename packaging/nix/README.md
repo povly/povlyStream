@@ -1,11 +1,11 @@
 # Nix flake: povly-stream из релизного репо
 
 > Flake живёт в **самом релизном репо** (каталог `nix/`), поэтому дополнительный
-> репозиторий не нужен: `nix profile install github:<OWNER>/povly-stream-releases`.
+> репозиторий не нужен: `nix profile install github:<OWNER>/povlyStream`.
 
 ## Первый запуск (вручную, один раз)
 
-1. В публичном релизном репо `povly-stream-releases` создать каталог `nix/`
+1. В публичном релизном репо `povlyStream` создать каталог `nix/`
    и положить туда `flake.nix` из этого каталога (плейсхолдеры
    `REPLACE_VERSION`/`REPLACE_SHA256_SRI` можно оставить — их закроет CI).
 2. Всё. Дальше CI (`package-managers.yml`) сам обновляет version/hash
@@ -15,9 +15,9 @@
 
 ```bash
 # запуск без установки
-nix run github:povly/povly-stream-releases
+nix run github:povly/povlyStream
 # установка в профиль
-nix profile install github:povly/povly-stream-releases
+nix profile install github:povly/povlyStream
 ```
 
 Бинарный пакет: `autoPatchelfHook` переписывает пути к glibc/OpenSSL.

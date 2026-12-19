@@ -39,7 +39,7 @@ RUST_LOG=info ./target/release/povly-stream
 
 ## Установка
 
-Готовые сборки — в [релизах](https://github.com/povly/povly-stream-releases/releases);
+Готовые сборки — в [релизах](https://github.com/povly/povlyStream/releases);
 `install.sh` сам выбирает вариант под уровень CPU (x86-64 v1–v4).
 
 | Платформа | Способ |
@@ -47,7 +47,7 @@ RUST_LOG=info ./target/release/povly-stream
 | Arch / Manjaro / CachyOS | `paru -S povly-stream-bin` (AUR) |
 | Ubuntu / Debian / Mint | свой APT-репозиторий (см. `docs/packaging.md`) |
 | Fedora / openSUSE | свой RPM-репозиторий или COPR (`docs/packaging.md`) |
-| NixOS | `nix run github:povly/povly-stream-releases` |
+| NixOS | `nix run github:povly/povlyStream` |
 | Linux (любой) | `curl -fsSL <install.sh из релиза> \| bash` |
 | Windows 10/11 | `winget install PovlyStream` либо setup.exe из релиза |
 | Windows (Scoop) | свой bucket (`docs/packaging.md`) |

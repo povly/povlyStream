@@ -5,7 +5,7 @@
 | Репозиторий | Видимость | Что внутри |
 |-------------|-----------|------------|
 | **povly-stream** (код) | 🌍 публичный (с 2026-12-20) | весь исходный код, вендор, тесты, этот workflow |
-| **povly-stream-releases** | 🌍 публичный | только README + **Releases** с архивами под Linux/Windows/macOS |
+| **povlyStream** | 🌍 публичный | только README + **Releases** с архивами под Linux/Windows/macOS |
 
 Исходный код в публичном репозитории-релизов отсутствует — там только
 описание и файлы дистрибутивов. Сайт ссылается на страницу Releases.
@@ -13,7 +13,7 @@
 ## Почему нельзя без токена
 
 Actions запускаются в репозитории кода (публичном — Actions безлимитны), а релиз создаётся в
-**публичном** `povly-stream-releases`. Встроенный `GITHUB_TOKEN` джобы
+**публичном** `povlyStream`. Встроенный `GITHUB_TOKEN` джобы
 имеет права только на свой репозиторий — писать в чужой (даже свой же
 публичный) он не может. Поэтому публикации нужен personal access token с
 точечным правом записи в релизный репозиторий. Код при этом нигде не
@@ -22,12 +22,12 @@ Actions запускаются в репозитории кода (публич�
 ## Разовая настройка (руки, ~10 минут)
 
 1. **Публичный релизный репозиторий** (github.com/new):
-   - имя: `povly-stream-releases`, видимость Public;
+   - имя: `povlyStream`, видимость Public;
    - создать с README (репозиторий обязан иметь хотя бы один коммит).
 2. **Токен публикации**: github.com → Settings → Developer settings →
    Personal access tokens → **Fine-grained** → Generate new token:
-   - Token name: `povly-stream-releases-publish` (чтобы потом опознать);
-   - Repository access → **Only select repositories** → `povly-stream-releases`;
+   - Token name: `povlyStream-publish` (чтобы потом опознать);
+   - Repository access → **Only select repositories** → `povlyStream`;
    - Permissions → Repository permissions → Contents: **Read and write**
      (единственное разрешение, остальное — No access);
    - срок — по желанию (например, год; истечёт — см. «Если публикация упала»);
@@ -36,7 +36,7 @@ Actions запускаются в репозитории кода (публич�
    - **Secrets** → New repository secret: `POVLY_RELEASES_TOKEN` =
      токен из п. 2 (секрет, не переменная: значение не должно светиться в логах);
    - **Variables** → New repository variable: `POVLY_RELEASES_REPO` =
-     `povly/povly-stream-releases` (это не секрет — «owner/name»);
+     `povly/povlyStream` (это не секрет — «owner/name»);
      **ЕДИНСТВЕННОЕ место задания owner** — значение вшивается в бинарник
      при сборке (проверка обновлений, контакты) и подставляется в
      публикуемый install.sh.
@@ -51,7 +51,7 @@ Actions запускаются в репозитории кода (публич�
 странице релизов публичного репо. Удалить тестовый релиз и тег:
 
 ```bash
-gh release delete v0.0.0-test -y -R povly/povly-stream-releases
+gh release delete v0.0.0-test -y -R povly/povlyStream
 git push origin :refs/tags/v0.0.0-test
 ```
 
@@ -112,7 +112,7 @@ git push origin v0.1.0
 ## Ссылки для сайта
 
 ```
-Страница релизов:  https://github.com/povly/povly-stream-releases/releases
+Страница релизов:  https://github.com/povly/povlyStream/releases
 Последний релиз:   …/releases/latest
 Прямая ссылка:     …/releases/download/v0.1.0/povly-stream-linux-amd64.tar.gz
 ```
@@ -150,7 +150,7 @@ Windows v3:      …/releases/latest/download/povly-stream-windows-amd64-v3-setu
 
 **Номер последней версии** — `release.yml` публикует `latest.json`
 (ассет релиза), `package-managers.yml` копирует его на Pages:
-`https://povly.github.io/povly-stream-releases/latest.json`. JS на
+`https://povly.github.io/povlyStream/latest.json`. JS на
 сайте пробует сначала Pages (без API-лимитов), затем `api.github.com`
 (CORS открыт, лимит 60/час/IP) с `localStorage`-кешем на час. Если оба
 недоступны — кнопки работают, пропадает только цифра. Pages включается
@@ -162,16 +162,16 @@ Windows v3:      …/releases/latest/download/povly-stream-windows-amd64-v3-setu
 ```html
 <div id="povly-download">
   <p>povly-stream <b id="povly-version"></b></p>
-  <a data-os="windows" href="https://github.com/OWNER/povly-stream-releases/releases/latest/download/povly-stream-windows-amd64-setup.exe">Windows — установщик</a>
-  <a data-os="windows" href="https://github.com/OWNER/povly-stream-releases/releases/latest/download/povly-stream-windows-amd64.zip">Windows — portable</a>
-  <a data-os="linux" href="https://github.com/OWNER/povly-stream-releases/releases/latest/download/povly-stream-linux-amd64.deb">Linux — .deb</a>
-  <a data-os="linux" href="https://github.com/OWNER/povly-stream-releases/releases/latest/download/povly-stream-linux-amd64.rpm">Linux — .rpm</a>
-  <a data-os="linux" href="https://github.com/OWNER/povly-stream-releases/releases/latest/download/povly-stream-linux-amd64.tar.gz">Linux — portable</a>
-  <a data-os="macos" href="https://github.com/OWNER/povly-stream-releases/releases/latest/download/povly-stream-macos-arm64.tar.gz">macOS — Apple Silicon</a>
+  <a data-os="windows" href="https://github.com/OWNER/povlyStream/releases/latest/download/povly-stream-windows-amd64-setup.exe">Windows — установщик</a>
+  <a data-os="windows" href="https://github.com/OWNER/povlyStream/releases/latest/download/povly-stream-windows-amd64.zip">Windows — portable</a>
+  <a data-os="linux" href="https://github.com/OWNER/povlyStream/releases/latest/download/povly-stream-linux-amd64.deb">Linux — .deb</a>
+  <a data-os="linux" href="https://github.com/OWNER/povlyStream/releases/latest/download/povly-stream-linux-amd64.rpm">Linux — .rpm</a>
+  <a data-os="linux" href="https://github.com/OWNER/povlyStream/releases/latest/download/povly-stream-linux-amd64.tar.gz">Linux — portable</a>
+  <a data-os="macos" href="https://github.com/OWNER/povlyStream/releases/latest/download/povly-stream-macos-arm64.tar.gz">macOS — Apple Silicon</a>
 </div>
 <script>
 (function () {
-  var REPO = "OWNER/povly-stream-releases";
+  var REPO = "OWNER/povlyStream";
 
   // Рекомендованная кнопка по платформе посетителя.
   var ua = navigator.userAgent;
@@ -257,7 +257,7 @@ OpenSSL в depends не указан: имя пакета (libssl3/libssl3t64) �
 mkdir -p povly-stream-linux-amd64/themes
 cp target/release/povly-stream povly-stream-linux-amd64/
 cp themes/*.json povly-stream-linux-amd64/themes/
-PKG_VERSION=0.1.0 PKG_HOMEPAGE=https://github.com/povly/povly-stream-releases \
+PKG_VERSION=0.1.0 PKG_HOMEPAGE=https://github.com/povly/povlyStream \
   nfpm package -f packaging/linux/nfpm.yaml -p deb -t /tmp/opencode/test.deb
 dpkg -I /tmp/opencode/test.deb   # метаданные и файлы пакета
 ```

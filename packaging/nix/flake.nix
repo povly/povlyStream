@@ -14,7 +14,7 @@
         pname = "povly-stream";
         inherit version;
         src = pkgs.fetchurl {
-          url = "https://github.com/povly/povly-stream-releases/releases/download/v${version}/povly-stream-linux-amd64.tar.gz";
+          url = "https://github.com/povly/povlyStream/releases/download/v${version}/povly-stream-linux-amd64.tar.gz";
           inherit sha256;
         };
         sourceRoot = "povly-stream-linux-amd64";

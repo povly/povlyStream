@@ -47,10 +47,10 @@
 
   <div class="hero">
     <div class="os" id="povly-os">Ваша платформа</div>
-    <a class="btn" id="povly-main" href="https://github.com/povly/povly-stream-releases/releases">Скачать</a>
+    <a class="btn" id="povly-main" href="https://github.com/povly/povlyStream/releases">Скачать</a>
     <div class="hint" id="povly-hint"></div>
     <div class="cmd one-liner" id="povly-oneliner-row">
-      <span id="povly-oneliner" style="white-space:nowrap;">curl -fsSL https://github.com/povly/povly-stream-releases/releases/latest/download/install.sh | bash</span>
+      <span id="povly-oneliner" style="white-space:nowrap;">curl -fsSL https://github.com/povly/povlyStream/releases/latest/download/install.sh | bash</span>
       <button onclick="pvCopy(document.getElementById('povly-oneliner').textContent, this)">копировать</button>
     </div>
   </div>
@@ -58,19 +58,19 @@
   <div class="grid">
     <div class="card">
       <h2>Linux</h2>
-      <a href="https://github.com/povly/povly-stream-releases/releases/latest/download/povly-stream-linux-amd64.deb">.deb — Ubuntu / Debian / Mint</a>
-      <a href="https://github.com/povly/povly-stream-releases/releases/latest/download/povly-stream-linux-amd64.rpm">.rpm — Fedora / openSUSE</a>
-      <a href="https://github.com/povly/povly-stream-releases/releases/latest/download/povly-stream-linux-amd64.AppImage">AppImage — один файл</a>
-      <a href="https://github.com/povly/povly-stream-releases/releases/latest/download/povly-stream-linux-amd64.tar.gz">Portable tar.gz</a>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.deb">.deb — Ubuntu / Debian / Mint</a>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.rpm">.rpm — Fedora / openSUSE</a>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.AppImage">AppImage — один файл</a>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.tar.gz">Portable tar.gz</a>
       <details><summary>Пакетные менеджеры</summary>
         <div class="cmd"><span>paru -S povly-stream-bin        <span class="tag"># AUR / Arch / CachyOS</span></span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
-        <div class="cmd"><span>nix run github:povly/povly-stream-releases</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
+        <div class="cmd"><span>nix run github:povly/povlyStream</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
       </details>
     </div>
     <div class="card">
       <h2>Windows</h2>
-      <a href="https://github.com/povly/povly-stream-releases/releases/latest/download/povly-stream-windows-amd64-setup.exe">Установщик setup.exe (per-user)</a>
-      <a href="https://github.com/povly/povly-stream-releases/releases/latest/download/povly-stream-windows-amd64.zip">Portable zip</a>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64-setup.exe">Установщик setup.exe (per-user)</a>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64.zip">Portable zip</a>
       <details><summary>Пакетные менеджеры</summary>
         <div class="cmd"><span>winget install PovlyStream.PovlyStream</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
         <div class="cmd"><span>scoop bucket add povly https://github.com/povly/scoop-bucket &amp;&amp; scoop install povly-stream</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
@@ -78,15 +78,15 @@
     </div>
     <div class="card">
       <h2>macOS (Apple Silicon)</h2>
-      <a href="https://github.com/povly/povly-stream-releases/releases/latest/download/povly-stream-macos-arm64.tar.gz">Portable tar.gz</a>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-macos-arm64.tar.gz">Portable tar.gz</a>
       <details><summary>Пакетные менеджеры</summary>
         <div class="cmd"><span>brew tap povly/tap &amp;&amp; brew install --cask povly-stream</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
       </details>
     </div>
     <div class="card">
       <h2>Другое</h2>
-      <a href="https://github.com/povly/povly-stream-releases/releases/latest/download/checksums.txt">checksums.txt (sha256)</a>
-      <a href="https://github.com/povly/povly-stream-releases/releases">Все релизы и changelog</a>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/checksums.txt">checksums.txt (sha256)</a>
+      <a href="https://github.com/povly/povlyStream/releases">Все релизы и changelog</a>
       <details><summary>Максимум от CPU: v3 / v4 сборки</summary>
         <div class="cmd"><span>povly-stream-linux-amd64-v3.tar.gz   <span class="tag"># AVX2</span></span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
         <div class="cmd"><span>povly-stream-linux-amd64-v4.tar.gz   <span class="tag"># AVX-512</span></span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
@@ -96,13 +96,13 @@
   </div>
 
   <p class="footer">Все ссылки «вечные» — всегда ведут на последний релиз. PovlyStream — проприетарное ПО, бесплатно для использования.
-  <a href="https://github.com/povly/povly-stream-releases">GitHub</a></p>
+  <a href="https://github.com/povly/povlyStream">GitHub</a></p>
 </div>
 
 <script>
 (function () {
-  var REPO = "povly/povly-stream-releases";
-  var PAGES = "https://povly.github.io/povly-stream-releases/latest.json";
+  var REPO = "povly/povlyStream";
+  var PAGES = "https://povly.github.io/povlyStream/latest.json";
   var BASE = "https://github.com/" + REPO + "/releases/latest/download/";
 
   function pick(os) {

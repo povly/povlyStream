@@ -6,10 +6,10 @@ cask "povly-stream" do
   version "REPLACE_VERSION"
   sha256 "REPLACE_SHA256"
 
-  url "https://github.com/povly/povly-stream-releases/releases/download/v#{version}/povly-stream-macos-arm64.tar.gz"
+  url "https://github.com/povly/povlyStream/releases/download/v#{version}/povly-stream-macos-arm64.tar.gz"
   name "PovlyStream"
   desc "Stream chats in one window: Twitch, YouTube, Kick, VK Video"
-  homepage "https://github.com/povly/povly-stream-releases"
+  homepage "https://github.com/povly/povlyStream"
 
   # Tar.gz содержит каталог povly-stream-macos-arm64/ с бинарником.
   binary "povly-stream-macos-arm64/povly-stream"

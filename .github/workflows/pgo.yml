@@ -24,7 +24,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   pgo:
@@ -54,7 +54,6 @@ jobs:
         run: cargo build --release --target x86_64-unknown-linux-gnu
         env:
           RUSTFLAGS: -Cprofile-generate=/tmp/pgo-data
-          POVLY_RELEASES_REPO: ${{ vars.POVLY_RELEASES_REPO || '<owner>/povly-stream-releases' }}
 
       - name: Run instrumented app (profile workload)
         run: |
@@ -75,7 +74,6 @@ jobs:
         run: cargo build --release --target x86_64-unknown-linux-gnu
         env:
           RUSTFLAGS: -Cprofile-use=/tmp/pgo-data/merged.profdata
-          POVLY_RELEASES_REPO: ${{ vars.POVLY_RELEASES_REPO || '<owner>/povly-stream-releases' }}
 
       - name: Package (tar.gz)
         run: |
@@ -92,7 +90,6 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          repository: ${{ vars.POVLY_RELEASES_REPO }}
           tag_name: ${{ github.ref_name }}
           files: povly-stream-linux-amd64-pgo.tar.gz
           token: ${{ secrets.POVLY_RELEASES_TOKEN }}

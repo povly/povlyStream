@@ -142,10 +142,7 @@ impl Render for SettingsView {
 		// Контакты (Task 26): «Сообщить о проблеме». GitHub issues —
 		// репозиторий релизов из единого RELEASES_REPO (updater.rs);
 		// Telegram/email — плейсхолдеры.
-		let issues_url = format!(
-			"https://github.com/{}/povly-stream-releases/issues",
-			updater::RELEASES_REPO
-		);
+		let issues_url = format!("https://github.com/{}/issues", updater::RELEASES_REPO);
 		let contacts: [(&str, String); 2] = [
 			("GitHub Issues — сообщить о проблеме", issues_url),
 			(

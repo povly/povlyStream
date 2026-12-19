@@ -17,7 +17,7 @@
 #   Несколько полей — через запятую; каждое печатается на своей строке.
 #
 # Переменные окружения:
-#   REPO             — owner/name релизного репо (по умолчанию povly/povly-stream-releases)
+#   REPO             — owner/name релизного репо (по умолчанию povly/povlyStream)
 #   GITHUB_TOKEN     — необязательный токен GitHub API (в вывод не попадает)
 #   RELEASE_META_LOG — debug|info (по умолчанию info)
 #
@@ -29,7 +29,7 @@
 
 set -euo pipefail
 
-REPO="${REPO:-povly/povly-stream-releases}"
+REPO="${REPO:-povly/povlyStream}"
 API_BASE="https://api.github.com"
 LOG_LEVEL="${RELEASE_META_LOG:-info}"
 RELEASE_JSON=""

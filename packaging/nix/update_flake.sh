@@ -13,7 +13,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RELEASE_META="$SCRIPT_DIR/../common/release_meta.sh"
-REPO="${REPO:-povly/povly-stream-releases}"
+REPO="${REPO:-povly/povlyStream}"
 BRANCH="${RELEASES_BRANCH:-main}"
 FLAKE_PATH_IN_REPO="${FLAKE_PATH_IN_REPO:-nix/flake.nix}"
 DRY_RUN="no"

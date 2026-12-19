@@ -19,7 +19,7 @@
 (job `pages-latest`) копирует его на Pages:
 
 ```
-https://povly.github.io/povly-stream-releases/latest.json
+https://povly.github.io/povlyStream/latest.json
 ```
 
 JS на сайте сначала пробует Pages (нет API-лимитов), затем
@@ -45,7 +45,7 @@ JS на сайте сначала пробует Pages (нет API-лимито�
 
 - Цвет акцента: в `download.html` переменная `--acc` (сейчас `#e0533d`).
 - Заголовок/описание — прямо в HTML.
-- Если репо переименован: заменить `povly/povly-stream-releases` в
+- Если репо переименован: заменить `povly/povlyStream` в
   HTML/JS и `REPO` в `make_latest.py` берётся из CI-переменной.
 
 ## Проверки

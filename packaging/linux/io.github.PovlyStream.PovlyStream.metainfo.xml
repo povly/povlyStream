@@ -15,7 +15,7 @@
   <developer id="io.github.povly">
     <name>Anatoly Porshnyov</name>
   </developer>
-  <url type="homepage">https://github.com/povly/povly-stream-releases</url>
+  <url type="homepage">https://github.com/povly/povlyStream</url>
   <content_rating type="oars-1.1">
     <content_attribute id="social-chat">intense</content_attribute>
   </content_rating>

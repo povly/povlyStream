@@ -1,7 +1,7 @@
 # Пакетные менеджеры: интеграция по дистрибутивам
 
 > Модель «два репозитория»: исходники публичные (`povlyStream`, с 2026-12-20), релизы
-> публичные (`povly-stream-releases`). Каналы потребляют **готовые
+> публичные (`povlyStream`). Каналы потребляют **готовые
 > артефакты** — исходники нигде не нужны. Автоматизация после первой
 > (ручной) подачи: `.github/workflows/package-managers.yml` срабатывает
 > после каждого релиза и обновляет все каналы.
@@ -39,14 +39,13 @@ manifest, metainfo и ревью — см. `packaging/flathub/README.md`.
 > После шагов 0–2 пакетная инфраструктура уже полезна пользователям;
 > остальное добавляется по желанию.
 
-### Шаг 0. Релизный репозиторий и первый релиз (база для всего)
+### Шаг 0. Первый релиз (база для всего)
 
-1. Создать **публичный** репозиторий `povly-stream-releases` (пустой).
-2. В `povly/povly-stream`: **Settings → Secrets and variables → Actions**:
-   - Variable `POVLY_RELEASES_REPO` = `povly/povly-stream-releases`;
-   - Secret `POVLY_RELEASES_TOKEN` — PAT (classic) со скоупом `repo`,
-     владелец = аккаунт, который может пушить в релизный репо.
-3. Первый релиз:
+Репозиторий `povlyStream` публичен, релизы публикуются **в него же**
+встроенным `GITHUB_TOKEN` (`permissions: contents: write` в workflow) —
+секреты и variables для публикации НЕ нужны.
+
+1. Первый релиз:
 
    ```bash
    git tag v0.1.0 && git push origin v0.1.0   # Release соберёт и опубликует
@@ -157,9 +156,9 @@ manifest, metainfo и ревью — см. `packaging/flathub/README.md`.
 3. Проверка (Ubuntu/Debian/Mint):
 
    ```bash
-   curl -fsSL https://povly.github.io/povly-stream-releases/apt/KEY.gpg \
+   curl -fsSL https://povly.github.io/povlyStream/apt/KEY.gpg \
      | sudo gpg --dearmor -o /usr/share/keyrings/povly-stream.gpg
-   echo "deb [signed-by=/usr/share/keyrings/povly-stream.gpg] https://povly.github.io/povly-stream-releases/apt stable main" \
+   echo "deb [signed-by=/usr/share/keyrings/povly-stream.gpg] https://povly.github.io/povlyStream/apt stable main" \
      | sudo tee /etc/apt/sources.list.d/povly-stream.list
    sudo apt update && sudo apt install povly-stream
    ```
@@ -171,7 +170,7 @@ manifest, metainfo и ревью — см. `packaging/flathub/README.md`.
 
 1. В релизном репо: каталог `nix/` ← `packaging/nix/flake.nix`.
    Плейсхолдеры можно оставить — CI закроет при первом прогоне.
-2. Проверка: `nix run github:povly/povly-stream-releases`.
+2. Проверка: `nix run github:povly/povlyStream`.
 
 ### Шаг 7. Проверка автоматизации целиком
 
@@ -189,14 +188,12 @@ manifest, metainfo и ревью — см. `packaging/flathub/README.md`.
    branch → `gh-pages` (ветка появится после первого прогона
    `package-managers.yml`).
 3. Проверка: на сайте видна версия; кнопки ведут на последний релиз;
-   `https://povly.github.io/povly-stream-releases/latest.json` отвечает.
+   `https://povly.github.io/povlyStream/latest.json` отвечает.
 
 ### Таблица секретов и переменных CI
 
 | Имя | Тип | Что это | Для какого канала |
 |-----|-----|---------|-------------------|
-| `POVLY_RELEASES_REPO` | Variable | `owner/name` релизного репо | все |
-| `POVLY_RELEASES_TOKEN` | Secret | PAT (classic, `repo`) на релизный репо | publish + apt/rpm/nix/pages |
 | `AUR_SSH_PRIVATE_KEY` | Secret | приватный ключ аккаунта AUR | aur |
 | `WINGET_TOKEN` | Secret | classic PAT (`public_repo`+`workflow`) | winget |
 | `TAP_TOKEN` | Secret | PAT на `homebrew-tap` | tap |

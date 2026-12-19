@@ -5,8 +5,9 @@ name: Package managers
 # Каждый канал — отдельный job со своим guard на секрет: чего-то нет —
 # канал тихо пропускается с ::notice (workflow не падает).
 #
-# Триггер workflow_run: релиз создаётся job publish в Release через PAT в
-# ДРУГОЙ репозиторий, поэтому событие release в этом репо не срабатывает.
+# Триггер workflow_run: ждём полного завершения Release — все ассеты
+# уже загружены, гонок с загрузкой нет. Публикация каналов — в этот же
+# репозиторий через встроенный GITHUB_TOKEN (PAT больше не нужен).
 
 on:
   workflow_run:
@@ -18,7 +19,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   meta:
@@ -57,7 +58,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Publish to AUR
         env:
-          REPO: ${{ vars.POVLY_RELEASES_REPO }}
+          REPO: ${{ github.repository }}
           AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
         run: packaging/aur/publish.sh --tag "${{ needs.meta.outputs.tag }}"
 
@@ -71,7 +72,7 @@ jobs:
         id: guard
         env:
           HAS_TOKEN: ${{ secrets.WINGET_TOKEN != '' }}
-          GH_TOKEN: ${{ secrets.POVLY_RELEASES_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if [ "$HAS_TOKEN" != "true" ]; then
@@ -103,7 +104,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Update cask
         env:
-          REPO: ${{ vars.POVLY_RELEASES_REPO }}
+          REPO: ${{ github.repository }}
           TAP_TOKEN: ${{ secrets.TAP_TOKEN }}
         run: packaging/homebrew/publish.sh --tag "${{ needs.meta.outputs.tag }}"
 
@@ -116,7 +117,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Update manifest
         env:
-          REPO: ${{ vars.POVLY_RELEASES_REPO }}
+          REPO: ${{ github.repository }}
           BUCKET_TOKEN: ${{ secrets.BUCKET_TOKEN }}
         run: packaging/scoop/publish.sh --tag "${{ needs.meta.outputs.tag }}"
 
@@ -133,8 +134,8 @@ jobs:
           sudo apt-get install -y reprepro
       - name: Publish deb
         env:
-          REPO: ${{ vars.POVLY_RELEASES_REPO }}
-          POVLY_RELEASES_TOKEN: ${{ secrets.POVLY_RELEASES_TOKEN }}
+          REPO: ${{ github.repository }}
+          POVLY_RELEASES_TOKEN: ${{ github.token }}
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
         run: packaging/apt/publish.sh --tag "${{ needs.meta.outputs.tag }}"
@@ -152,8 +153,8 @@ jobs:
           sudo apt-get install -y createrepo_c
       - name: Publish rpm
         env:
-          REPO: ${{ vars.POVLY_RELEASES_REPO }}
-          POVLY_RELEASES_TOKEN: ${{ secrets.POVLY_RELEASES_TOKEN }}
+          REPO: ${{ github.repository }}
+          POVLY_RELEASES_TOKEN: ${{ github.token }}
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
         run: packaging/rpm/publish.sh --tag "${{ needs.meta.outputs.tag }}"
@@ -167,12 +168,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Publish latest.json
         env:
-          REPO: ${{ vars.POVLY_RELEASES_REPO }}
-          POVLY_RELEASES_TOKEN: ${{ secrets.POVLY_RELEASES_TOKEN }}
+          REPO: ${{ github.repository }}
+          POVLY_RELEASES_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          repo="${{ vars.POVLY_RELEASES_REPO }}"
-          [ -n "$repo" ] || repo="povly/povly-stream-releases"
+          repo="${{ github.repository }}"
           work="$(mktemp -d)"
           curl -sfL -o "$work/latest.json" \
             "https://github.com/$repo/releases/download/${{ needs.meta.outputs.tag }}/latest.json"
@@ -188,6 +188,6 @@ jobs:
       - uses: actions/checkout@v4
       - name: Update flake
         env:
-          REPO: ${{ vars.POVLY_RELEASES_REPO }}
-          POVLY_RELEASES_TOKEN: ${{ secrets.POVLY_RELEASES_TOKEN }}
+          REPO: ${{ github.repository }}
+          POVLY_RELEASES_TOKEN: ${{ github.token }}
         run: packaging/nix/update_flake.sh --tag "${{ needs.meta.outputs.tag }}"

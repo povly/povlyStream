@@ -10,7 +10,7 @@
 
 set -euo pipefail
 
-REPO_ARG="${REPO:-povly/povly-stream-releases}"
+REPO_ARG="${REPO:-povly/povlyStream}"
 DRY_RUN="no"
 KEEP_TEMP="no"
 

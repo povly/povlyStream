@@ -1,6 +1,6 @@
 # APT-репозиторий: povly-stream на GitHub Pages
 
-> Хост — ветка gh-pages релизного репо: `https://povly.github.io/povly-stream-releases/apt/`.
+> Хост — ветка gh-pages релизного репо: `https://povly.github.io/povlyStream/apt/`.
 > Схема: reprepro + GPG-подпись InRelease. PPA недоступен (исходники закрыты).
 
 ## Первый запуск (вручную, один раз)
@@ -30,9 +30,9 @@
 ## Пользовательская установка
 
 ```bash
-curl -fsSL https://povly.github.io/povly-stream-releases/apt/KEY.gpg \
+curl -fsSL https://povly.github.io/povlyStream/apt/KEY.gpg \
   | sudo gpg --dearmor -o /usr/share/keyrings/povly-stream.gpg
-echo "deb [signed-by=/usr/share/keyrings/povly-stream.gpg] https://povly.github.io/povly-stream-releases/apt stable main" \
+echo "deb [signed-by=/usr/share/keyrings/povly-stream.gpg] https://povly.github.io/povlyStream/apt stable main" \
   | sudo tee /etc/apt/sources.list.d/povly-stream.list
 sudo apt update && sudo apt install povly-stream
 ```

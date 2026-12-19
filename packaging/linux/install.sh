@@ -18,7 +18,7 @@
 
 set -euo pipefail
 
-REPO="${POVLY_RELEASES_REPO:-povly/povly-stream-releases}"
+REPO="${POVLY_RELEASES_REPO:-povly/povlyStream}"
 
 BIN_USER="$HOME/.local/bin/povly-stream"
 THEMES_USER="${XDG_DATA_HOME:-$HOME/.local/share}/povly-stream/themes"

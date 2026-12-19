@@ -120,7 +120,7 @@ Connecting → Online (точка + подпись), отключение с т�
 | Windows (setup.exe) | новый установщик поверх — Inno по AppId обновляет in-place; `winget upgrade` для winget-канала |
 | Windows (zip) | распаковать новый zip поверх |
 | macOS | `brew upgrade --cask povly-stream` |
-| NixOS | `nix profile upgrade` / `nix run github:povly/povly-stream-releases` |
+| NixOS | `nix profile upgrade` / `nix run github:povly/povlyStream` |
 | AppImage | новый `.AppImage` поверх; либо `appimageupdatetool` (`.zsync` в релизе) |
 
 **Почему ничего не ломается**: установщики меняют только бинарник и

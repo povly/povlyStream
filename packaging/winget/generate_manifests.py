@@ -157,7 +157,7 @@ def validate_dir(args) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description='winget manifests generator')
     ap.add_argument('--version')
-    ap.add_argument('--repo', default='povly/povly-stream-releases')
+    ap.add_argument('--repo', default='povly/povlyStream')
     ap.add_argument('--checksums')
     ap.add_argument('--out', default='.')
     ap.add_argument('--layout', choices=['flat', 'pkgs'], default='flat')

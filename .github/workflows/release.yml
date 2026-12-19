@@ -21,7 +21,7 @@ on:
       - "v*"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -108,9 +108,6 @@ jobs:
         run: cargo build --release --target ${{ matrix.triple }}
         env:
           RUSTFLAGS: ${{ matrix.rustflags || '' }}
-          # Единственное место правды для owner: вшивается в бинарник
-          # (проверка обновлений, контакты).
-          POVLY_RELEASES_REPO: ${{ vars.POVLY_RELEASES_REPO || '<owner>/povly-stream-releases' }}
 
       # themes/ — рантайм-каталог: кладётся РЯДОМ с бинарником,
       # иначе у пользователя будут только встроенные Default-темы.
@@ -149,7 +146,7 @@ jobs:
           PKG_VERSION: ${{ github.ref_name }}
         run: |
           export PKG_VERSION="${PKG_VERSION#v}"
-          export PKG_HOMEPAGE="https://github.com/${{ vars.POVLY_RELEASES_REPO }}"
+          export PKG_HOMEPAGE="https://github.com/${{ github.repository }}"
           nfpm package -f packaging/linux/nfpm.yaml -p deb -t povly-stream-linux-amd64.deb
           nfpm package -f packaging/linux/nfpm.yaml -p rpm -t povly-stream-linux-amd64.rpm
 
@@ -210,12 +207,12 @@ jobs:
           curl -fSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x appimagetool
           # updateinformation включает самообновление AppImage (appimageupdatetool).
-          UPDATE_INFO="zsync|https://github.com/${{ vars.POVLY_RELEASES_REPO }}/releases/download/${{ github.ref_name }}/povly-stream-linux-amd64.AppImage.zsync"
+          UPDATE_INFO="zsync|https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/povly-stream-linux-amd64.AppImage.zsync"
           ./appimagetool --appimage-extract-and-run -u "$UPDATE_INFO" appdir "povly-stream-linux-amd64.AppImage"
           # .zsync — дельта-метаданные для appimageupdatetool.
           zsyncmake "povly-stream-linux-amd64.AppImage" \
             -o "povly-stream-linux-amd64.AppImage.zsync" \
-            -u "https://github.com/${{ vars.POVLY_RELEASES_REPO }}/releases/download/${{ github.ref_name }}/povly-stream-linux-amd64.AppImage"
+            -u "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/povly-stream-linux-amd64.AppImage"
 
       - name: Package (zip)
         if: matrix.archive == 'zip'
@@ -279,12 +276,6 @@ jobs:
       # x86-64, см. docs/packaging.md) + sha256 всех файлов релиза.
       - name: Install script + checksums
         run: |
-          # Подставляем единственное место правды (variable) в
-          # публикуемый install.sh.
-          repo="${{ vars.POVLY_RELEASES_REPO }}"
-          if [ -n "$repo" ]; then
-            sed -i "s|<owner>/povly-stream-releases|$repo|" packaging/linux/install.sh
-          fi
           cp packaging/linux/install.sh dist/install.sh
           (cd dist && sha256sum * > checksums.txt)
 
@@ -292,8 +283,7 @@ jobs:
       # (публикуется ассетом релиза и на Pages; сайт делает fetch без API).
       - name: Generate latest.json
         run: |
-          repo="${{ vars.POVLY_RELEASES_REPO }}"
-          [ -n "$repo" ] || repo="povly/povly-stream-releases"
+          repo="${{ github.repository }}"
           tag="${{ github.ref_name }}"
           base="https://github.com/$repo/releases/download/$tag"
           published="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -303,7 +293,6 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          repository: ${{ vars.POVLY_RELEASES_REPO }}
           tag_name: ${{ github.ref_name }}
           name: povly-stream ${{ github.ref_name }}
           body: |
@@ -331,4 +320,3 @@ jobs:
 
             Целостность проверяется `checksums.txt`. Отправка сообщений — в планах (нужна OAuth-авторизация платформ), чтение чатов всех платформ работает.
           files: dist/*
-          token: ${{ secrets.POVLY_RELEASES_TOKEN }}
