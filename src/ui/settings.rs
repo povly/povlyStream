@@ -264,6 +264,20 @@ impl Render for SettingsView {
 						if cfg!(target_os = "linux") {
 							let channel = updater::detect_channel();
 							match &channel {
+								updater::LinuxChannel::AppImage => {
+									window.push_notification(
+										(
+											NotificationType::Warning,
+											"Установлено как AppImage — скачайте новый с страницы релизов",
+										),
+										cx,
+									);
+									crate::infrastructure::opener::open_in_browser(&format!(
+										"https://github.com/{}/releases/latest",
+										updater::RELEASES_REPO
+									));
+									return;
+								}
 								updater::LinuxChannel::Flatpak => {
 									// Песочница: бинарник и терминалы хоста недоступны.
 									window.push_notification(

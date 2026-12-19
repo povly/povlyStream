@@ -44,6 +44,9 @@ impl gpui_kit::Global for UpdateGlobal {}
 /// Канал доставки, владеющий текущей установкой (Linux).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinuxChannel {
+	/// AppImage: $APPIMAGE — смонтированный файл, заменить изнутри
+	/// нельзя; обновление — скачать новый AppImage с релизов.
+	AppImage,
 	/// Flatpak-песочница (FLATPAK_ID): обновления — центр приложений
 	/// или `flatpak update`; изнутри песочницы бинарник не заменить.
 	Flatpak,
@@ -70,6 +73,10 @@ pub enum LinuxChannel {
 pub fn detect_channel() -> LinuxChannel {
 	if cfg!(target_os = "windows") || cfg!(target_os = "macos") {
 		return LinuxChannel::Portable;
+	}
+	// AppImage: runtime задаёт $APPIMAGE (путь к смонтированному файлу).
+	if std::env::var_os("APPIMAGE").is_some() {
+		return LinuxChannel::AppImage;
 	}
 	// Flatpak-песочница: /app только для чтения, сеть и терминалы хоста
 	// недоступны — обновление через центр приложений / flatpak update.
@@ -387,6 +394,9 @@ pub fn channel_update_command(channel: &LinuxChannel) -> anyhow::Result<String> 
 		},
 		LinuxChannel::Flatpak => {
 			bail!("flatpak обновляется через центр приложений / flatpak update");
+		}
+		LinuxChannel::AppImage => {
+			bail!("appimage обновляется скачиванием нового файла с релизов");
 		}
 		LinuxChannel::Portable | LinuxChannel::Unknown => {
 			bail!("канал не делегируется терминалу");

@@ -224,6 +224,7 @@ cargo build --release
 | `…-windows-amd64-setup.exe` | Inno Setup: per-user в `%LOCALAPPDATA%\Programs\povly-stream`, ярлыки, деинсталлятор |
 | `…-amd64.tar.gz` / `…-setup.exe` с суффиксом `-v2/-v3/-v4` | те же форматы под `-C target-cpu=x86-64-vN` — только для соответствующих CPU (см. «Варианты x86-64») |
 | `…-linux-amd64-pgo.tar.gz` | PGO-сборка Linux (workflow `pgo.yml` — тем же тегом, прикрепляется к релизу автоматически) |
+| `…-linux-amd64.AppImage` | универсальный одиночный файл: `chmod +x` и запуск |
 | `install.sh` | авто-установка Linux: определяет уровень CPU и ставит v4/v3/v2/базовый (`docs/packaging.md`) |
 | `checksums.txt` | sha256 всех файлов релиза (проверка целостности, используется install.sh) |
 | `…-macos-arm64.tar.gz` | portable (Apple Silicon) |

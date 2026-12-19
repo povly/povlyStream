@@ -185,6 +185,26 @@ jobs:
           flatpak build-export flatpak-repo flatpak-build
           flatpak build-bundle flatpak-repo "povly-stream-linux-amd64.flatpak" "$FLATPAK_APP_ID"
 
+      # AppImage (baseline): универсальный одиночный файл. FUSE на
+      # раннере недоступен — APPIMAGE_EXTRACT_AND_RUN распаковывает
+      # сам appimagetool.
+      - name: Package (AppImage)
+        if: matrix.target == 'linux-amd64'
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          staging="povly-stream-${{ matrix.target }}"
+          mkdir -p appdir
+          cp "$staging/povly-stream" appdir/
+          cp -r "$staging/themes" appdir/themes
+          cp packaging/linux/povly-stream.desktop appdir/
+          cp "$staging/povly-stream-256.png" appdir/povly-stream.png
+          printf '#!/bin/sh\nHERE="$(dirname "$(readlink -f "$0")")"\nexec "${HERE}/povly-stream" "$@"\n' > appdir/AppRun
+          chmod +x appdir/AppRun
+          curl -fSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool
+          ./appimagetool --appimage-extract-and-run appdir "povly-stream-linux-amd64.AppImage"
+
       - name: Package (zip)
         if: matrix.archive == 'zip'
         shell: pwsh
@@ -220,6 +240,7 @@ jobs:
             povly-stream-linux-amd64.deb
             povly-stream-linux-amd64.rpm
             povly-stream-${{ matrix.target }}.flatpak
+            povly-stream-${{ matrix.target }}.AppImage
             povly-stream-${{ matrix.target }}-setup.exe
           if-no-files-found: error
 
