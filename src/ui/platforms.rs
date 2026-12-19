@@ -17,7 +17,10 @@ impl Platform {
 
 	/// Индекс платформы в `ALL` (для массивов состояния).
 	pub fn index(self) -> usize {
-		Self::ALL.iter().position(|p| *p == self).expect("платформа из ALL всегда находится")
+		Self::ALL
+			.iter()
+			.position(|p| *p == self)
+			.expect("платформа из ALL всегда находится")
 	}
 
 	/// Фирменный цвет платформы (точки, вкладки) — hex, модуль не знает gpui.

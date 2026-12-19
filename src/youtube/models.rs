@@ -25,9 +25,7 @@ pub enum YoutubeError {
 	#[error("некорректный ввод: {0}")]
 	BadInput(String),
 	#[error("страница {size} байт превышает лимит {MAX_HTML_BYTES}")]
-	TooLarge {
-		size: usize,
-	},
+	TooLarge { size: usize },
 	#[error("ошибка сети: {0}")]
 	Network(String),
 	#[error("не удалось разобрать JSON из HTML: {0}")]
@@ -441,13 +439,20 @@ mod tests {
 	#[test]
 	fn superchat_parses_amount() {
 		let action: LiveChatAction = serde_json::from_str(CHAT_SUPERCHAT).expect("фикстура");
-		let item = action.add_chat_item.expect("addChatItemAction").item.expect("item");
+		let item = action
+			.add_chat_item
+			.expect("addChatItemAction")
+			.item
+			.expect("item");
 		let paid = item.paid_message.expect("liveChatPaidMessageRenderer");
 
 		assert_eq!(paid.author_display(), "Щедрый");
 		let message = paid.message.as_ref().expect("message");
 		assert_eq!(message.plain_text(), "за отличный стрим!");
-		assert_eq!(paid.purchase_amount.map(|a| a.simple_text), Some("500,00 ₽".to_owned()));
+		assert_eq!(
+			paid.purchase_amount.map(|a| a.simple_text),
+			Some("500,00 ₽".to_owned())
+		);
 	}
 
 	#[test]
@@ -464,7 +469,9 @@ mod tests {
 	#[test]
 	fn page_response_maps_actions_and_next_token() {
 		let response: LiveChatResponse = serde_json::from_str(CHAT_PAGE).expect("фикстура");
-		let chat = response.chat().expect("continuationContents → liveChatContinuation есть");
+		let chat = response
+			.chat()
+			.expect("continuationContents → liveChatContinuation есть");
 
 		assert_eq!(chat.actions.len(), 1, "одно действие");
 		let (token, timeout_ms) = chat.next().expect("токен следующей страницы");
@@ -484,6 +491,9 @@ mod tests {
 	fn missing_continuation_contents_means_invalid_token() {
 		let raw = r#"{"responseContext":{"serviceTrackingParams":[]}}"#;
 		let response: LiveChatResponse = serde_json::from_str(raw).expect("фикстура");
-		assert!(response.chat().is_none(), "нет continuationContents → re-bootstrap (Task 22)");
+		assert!(
+			response.chat().is_none(),
+			"нет continuationContents → re-bootstrap (Task 22)"
+		);
 	}
 }

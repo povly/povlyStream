@@ -5,7 +5,7 @@
 //! в один бэкенд `tracing-subscriber`. Уровень управляется `RUST_LOG`;
 //! по умолчанию — `debug` (verbose-режим разработки, см. настройки плана).
 
-use tracing_subscriber::{fmt, prelude::*, EnvFilter};
+use tracing_subscriber::{EnvFilter, fmt, prelude::*};
 
 /// Инициализация глобального подписчика `tracing`. Вызывается один раз
 /// в `main()` до старта GUI — иначе ранние записи gpui будут потеряны.
@@ -17,7 +17,9 @@ pub fn init() {
 
 	let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("debug"));
 
-	let subscriber = tracing_subscriber::registry().with(filter).with(fmt::layer());
+	let subscriber = tracing_subscriber::registry()
+		.with(filter)
+		.with(fmt::layer());
 
 	if let Err(err) = tracing::subscriber::set_global_default(subscriber) {
 		eprintln!("[logging] не удалось установить глобальный подписчик: {err}");

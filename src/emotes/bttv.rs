@@ -157,7 +157,10 @@ impl EmoteProvider for BttvProvider {
 
 	async fn channel_set(&self, twitch_user_id: &str) -> Result<EmoteSet, EmoteError> {
 		let url = format!("{API_BASE}/cached/users/twitch/{twitch_user_id}");
-		tracing::debug!(user_id = twitch_user_id, "[emotes.bttv] запрос набора канала");
+		tracing::debug!(
+			user_id = twitch_user_id,
+			"[emotes.bttv] запрос набора канала"
+		);
 
 		let user: ApiUser = self.fetch_json(&url).await?;
 		let mapped = map_user_response(&user);

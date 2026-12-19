@@ -4,17 +4,15 @@
 //! Список тем строится из реестра на момент рендера — клик применяет
 //! тему немедленно (State-driven: поменялся реестр/тема → перерисовка).
 
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::{
+	Theme, ThemeMode, TitleBar, WindowExt,
 	button::Button,
 	input::{Input, InputState},
 	label::Label,
 	notification::NotificationType,
 	switch::Switch,
-	Theme, ThemeMode,
-	TitleBar,
-	WindowExt,
 };
-use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 
 use crate::app::HelixGlobal;
@@ -52,14 +50,18 @@ impl Default for SettingsView {
 impl Render for SettingsView {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let theme_colors = &cx.theme().colors;
-		let (background, foreground, border) =
-			(theme_colors.background, theme_colors.foreground, theme_colors.border);
+		let (background, foreground, border) = (
+			theme_colors.background,
+			theme_colors.foreground,
+			theme_colors.border,
+		);
 
 		// Ленивые инпуты токена (InputState требует window) — Task 19.
 		if self.client_id_input.is_none() {
-			self.client_id_input = Some(cx.new(|cx| {
-				InputState::new(window, cx).placeholder("Client-Id приложения Twitch")
-			}));
+			self.client_id_input =
+				Some(cx.new(|cx| {
+					InputState::new(window, cx).placeholder("Client-Id приложения Twitch")
+				}));
 		}
 		if self.token_input.is_none() {
 			self.token_input = Some(cx.new(|cx| {
@@ -71,17 +73,22 @@ impl Render for SettingsView {
 
 		// Быстрый тумблер светлой/тёмной темы поверх точного выбора.
 		let view_switch = view.clone();
-		let dark_switch = Switch::new("dark-mode")
-			.checked(self.dark)
-			.on_click(move |checked, _window, cx| {
-				let mode = if *checked { ThemeMode::Dark } else { ThemeMode::Light };
-				tracing::info!("[ui.settings] режим темы: {mode:?}");
-				view_switch.update(cx, |s, s_cx| {
-					s.dark = *checked;
-					Theme::change(mode, None, s_cx);
-					s_cx.notify();
+		let dark_switch =
+			Switch::new("dark-mode")
+				.checked(self.dark)
+				.on_click(move |checked, _window, cx| {
+					let mode = if *checked {
+						ThemeMode::Dark
+					} else {
+						ThemeMode::Light
+					};
+					tracing::info!("[ui.settings] режим темы: {mode:?}");
+					view_switch.update(cx, |s, s_cx| {
+						s.dark = *checked;
+						Theme::change(mode, None, s_cx);
+						s_cx.notify();
+					});
 				});
-			});
 
 		// Сетка кнопок тем: клик — немедленное применение из реестра.
 		let mut grid = div().flex().flex_wrap().gap_1();
@@ -110,39 +117,45 @@ impl Render for SettingsView {
 			let client_id_input = client_id_input.clone();
 			let token_input = token_input.clone();
 			Button::new("save-helix-credentials")
-			.label("Сохранить токен")
-			.on_click(move |_, window, cx| {
-				let client_id = client_id_input.read(cx).value().trim().to_string();
-				let token = token_input.read(cx).value().trim().to_string();
-				if client_id.is_empty() || token.is_empty() {
-					window.push_notification(
-						(NotificationType::Warning, "Заполните Client-Id и токен"),
-						cx,
-					);
-					return;
-				}
-				let credentials = HelixCredentials::new(client_id, token);
-				match credentials.save() {
-					Ok(path) => {
-						cx.global::<HelixGlobal>().set_credentials(credentials);
-						tracing::info!(
-							"[ui.settings] токен Helix сохранён в {} (0600)",
-							path.display()
-						);
+				.label("Сохранить токен")
+				.on_click(move |_, window, cx| {
+					let client_id = client_id_input.read(cx).value().trim().to_string();
+					let token = token_input.read(cx).value().trim().to_string();
+					if client_id.is_empty() || token.is_empty() {
 						window.push_notification(
-							(NotificationType::Success, "Токен сохранён — карточка зрителя подгрузит профиль"),
+							(NotificationType::Warning, "Заполните Client-Id и токен"),
 							cx,
 						);
+						return;
 					}
-					Err(err) => {
-						tracing::error!("[ui.settings] сохранение токена не удалось: {err}");
-						window.push_notification(
-							(NotificationType::Error, format!("Не удалось сохранить токен: {err}")),
-							cx,
-						);
+					let credentials = HelixCredentials::new(client_id, token);
+					match credentials.save() {
+						Ok(path) => {
+							cx.global::<HelixGlobal>().set_credentials(credentials);
+							tracing::info!(
+								"[ui.settings] токен Helix сохранён в {} (0600)",
+								path.display()
+							);
+							window.push_notification(
+								(
+									NotificationType::Success,
+									"Токен сохранён — карточка зрителя подгрузит профиль",
+								),
+								cx,
+							);
+						}
+						Err(err) => {
+							tracing::error!("[ui.settings] сохранение токена не удалось: {err}");
+							window.push_notification(
+								(
+									NotificationType::Error,
+									format!("Не удалось сохранить токен: {err}"),
+								),
+								cx,
+							);
+						}
 					}
-				}
-			})
+				})
 		};
 
 		div()
@@ -171,7 +184,11 @@ impl Render for SettingsView {
 							.child(dark_switch)
 							.child(div().text_color(foreground).child("Тёмная тема")),
 					)
-					.child(div().text_color(border).child("Тема оформления (стандартные наборы gpui-kit)"))
+					.child(
+						div()
+							.text_color(border)
+							.child("Тема оформления (стандартные наборы gpui-kit)"),
+					)
 					.child(
 						div()
 							.id("themes-list")
@@ -179,7 +196,9 @@ impl Render for SettingsView {
 							.overflow_y_scroll()
 							.child(grid),
 					)
-					.child(div().text_color(border).child("Twitch API — карточка зрителя (досье); токен хранится локально, файл 0600"))
+					.child(div().text_color(border).child(
+						"Twitch API — карточка зрителя (досье); токен хранится локально, файл 0600",
+					))
 					.child(Input::new(&client_id_input))
 					.child(Input::new(&token_input))
 					.child(save_credentials),

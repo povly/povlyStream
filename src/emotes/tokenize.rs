@@ -58,7 +58,10 @@ impl EmoteDictionary {
 				continue;
 			}
 			if dict.codes.contains_key(emote.code()) {
-				tracing::debug!(code = emote.code(), "[emotes.tokenize] дубликат кода — оставлен первый");
+				tracing::debug!(
+					code = emote.code(),
+					"[emotes.tokenize] дубликат кода — оставлен первый"
+				);
 				continue;
 			}
 			dict.max_code_len = dict.max_code_len.max(emote.code().chars().count());
@@ -67,7 +70,10 @@ impl EmoteDictionary {
 		if dict.codes.is_empty() {
 			tracing::warn!("[emotes.tokenize] словарь смайлов пуст — сообщения без смайлов");
 		} else {
-			tracing::debug!(codes = dict.codes.len(), "[emotes.tokenize] словарь смайлов построен");
+			tracing::debug!(
+				codes = dict.codes.len(),
+				"[emotes.tokenize] словарь смайлов построен"
+			);
 		}
 		dict
 	}
@@ -229,10 +235,18 @@ pub fn segment_with_native(
 /// Битый код — WARN и None (требования логирования Task 15.1).
 fn native_emote_segment(native: &NativeEmote, code: &str) -> Option<MessageSegment> {
 	let built = if let Some(url) = &native.url {
-		Emote::new(Provider::Native, native.id.clone(), code.to_owned(), [(1, url.clone())])
+		Emote::new(
+			Provider::Native,
+			native.id.clone(),
+			code.to_owned(),
+			[(1, url.clone())],
+		)
 	} else {
 		let urls = (1..=3).map(|scale| {
-			(scale, format!("{TWITCH_CDN_TEMPLATE}/{}/default/dark/{scale}.0", native.id))
+			(
+				scale,
+				format!("{TWITCH_CDN_TEMPLATE}/{}/default/dark/{scale}.0", native.id),
+			)
 		});
 		Emote::new(Provider::Twitch, native.id.clone(), code.to_owned(), urls)
 	};
@@ -296,7 +310,10 @@ mod tests {
 	fn emote_at_start_middle_and_end() {
 		let dict = dictionary(&["ariW"]);
 		assert_eq!(codes(&dict.segment("ariW привет")), ["ariW", " привет"]);
-		assert_eq!(codes(&dict.segment("привет ariW конец")), ["привет ", "ariW", " конец"]);
+		assert_eq!(
+			codes(&dict.segment("привет ariW конец")),
+			["привет ", "ariW", " конец"]
+		);
 		assert_eq!(codes(&dict.segment("привет ariW")), ["привет ", "ariW"]);
 	}
 

@@ -95,9 +95,10 @@ impl SevenTvProvider {
 
 /// CDN-URL картинок смайла по всем поддерживаемым масштабам (`.webp`).
 fn cdn_urls(emote: &ApiEmote) -> impl Iterator<Item = (u8, String)> + '_ {
-	SCALES.iter().copied().map(move |scale| {
-		(scale, format!("{CDN_TEMPLATE}/{}/{scale}x.webp", emote.id))
-	})
+	SCALES
+		.iter()
+		.copied()
+		.map(move |scale| (scale, format!("{CDN_TEMPLATE}/{}/{scale}x.webp", emote.id)))
 }
 
 /// Маппинг одного смайла API → домен. Битые записи — WARN и `None`.
@@ -148,7 +149,10 @@ impl EmoteProvider for SevenTvProvider {
 
 	async fn channel_set(&self, twitch_user_id: &str) -> Result<EmoteSet, EmoteError> {
 		let url = format!("{API_BASE}/users/twitch/{twitch_user_id}");
-		tracing::debug!(user_id = twitch_user_id, "[emotes.7tv] запрос набора канала");
+		tracing::debug!(
+			user_id = twitch_user_id,
+			"[emotes.7tv] запрос набора канала"
+		);
 
 		let user: ApiUser = self.fetch_json(&url).await?;
 		let mapped = map_emotes(&user.emote_set.emotes);

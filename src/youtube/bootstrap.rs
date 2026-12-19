@@ -16,8 +16,7 @@
 //! значений** (API-ключ никогда не логируется); WARN не найден live_chat;
 //! ERROR ошибки сети/парсинга.
 
-
-use crate::youtube::models::{YoutubeError, YoutubeTarget, Ytcfg, MAX_HTML_BYTES};
+use crate::youtube::models::{MAX_HTML_BYTES, YoutubeError, YoutubeTarget, Ytcfg};
 
 /// Реалистичный браузерный UA: innertube отдаёт полную watch-страницу
 /// только браузероподобным клиентам. Переиспользуется и в poll-запросах
@@ -81,7 +80,11 @@ pub async fn bootstrap(
 		.map(|len| len as usize)
 		.filter(|&size| size > MAX_HTML_BYTES)
 	{
-		tracing::error!(size, limit = MAX_HTML_BYTES, "[youtube.bootstrap] страница больше лимита");
+		tracing::error!(
+			size,
+			limit = MAX_HTML_BYTES,
+			"[youtube.bootstrap] страница больше лимита"
+		);
 		return Err(YoutubeError::TooLarge { size });
 	}
 	let html = response.text().await.map_err(|err| {
@@ -89,7 +92,11 @@ pub async fn bootstrap(
 		YoutubeError::Network(err.to_string())
 	})?;
 	if html.len() > MAX_HTML_BYTES {
-		tracing::error!(size = html.len(), limit = MAX_HTML_BYTES, "[youtube.bootstrap] страница больше лимита");
+		tracing::error!(
+			size = html.len(),
+			limit = MAX_HTML_BYTES,
+			"[youtube.bootstrap] страница больше лимита"
+		);
 		return Err(YoutubeError::TooLarge { size: html.len() });
 	}
 
@@ -139,8 +146,16 @@ pub(crate) fn parse_html(
 	// Факт наличия ключей — в DEBUG; ЗНАЧЕНИЯ (особенно API-ключ) не логируются.
 	tracing::debug!(
 		"[youtube.bootstrap] ytcfg: INNERTUBE_API_KEY {}, INNERTUBE_CONTEXT {}",
-		if ytcfg.api_key.is_empty() { "нет" } else { "есть" },
-		if ytcfg.context.is_object() { "есть" } else { "нет" }
+		if ytcfg.api_key.is_empty() {
+			"нет"
+		} else {
+			"есть"
+		},
+		if ytcfg.context.is_object() {
+			"есть"
+		} else {
+			"нет"
+		}
 	);
 
 	// 3. Начальный continuation: conversationBar → liveChatRenderer →
@@ -251,10 +266,7 @@ fn extract_json_candidates<'a>(html: &'a str, marker: &str) -> Vec<&'a str> {
 
 /// Навигация по JSON-пути: сегменты-строки — ключи объекта,
 /// цифровые — индексы массива.
-fn json_path<'a>(
-	value: &'a serde_json::Value,
-	path: &[&str],
-) -> Option<&'a serde_json::Value> {
+fn json_path<'a>(value: &'a serde_json::Value, path: &[&str]) -> Option<&'a serde_json::Value> {
 	let mut current = value;
 	for segment in path {
 		current = match current {
@@ -360,7 +372,9 @@ mod tests {
 		// Два объекта подряд: скан после маркера берёт ровно первый
 		// объект, не «до конца строки/файла».
 		let html = r#"prefix ytInitialData = {"a": {"b": 1}}; tail {"c": 2}"#;
-		let extracted = extract_json_candidates(html, "ytInitialData").pop().expect("объект найден");
+		let extracted = extract_json_candidates(html, "ytInitialData")
+			.pop()
+			.expect("объект найден");
 		assert_eq!(extracted, r#"{"a": {"b": 1}}"#);
 	}
 
@@ -376,7 +390,10 @@ mod tests {
 		);
 		let boot = parse_html(html, None).expect("страница разбирается");
 		assert_eq!(boot.ytcfg.api_key, "k");
-		assert_eq!(boot.continuation, "cont-shim", "continuation из настоящего вызова");
+		assert_eq!(
+			boot.continuation, "cont-shim",
+			"continuation из настоящего вызова"
+		);
 		assert_eq!(boot.video_id, "vid123");
 	}
 

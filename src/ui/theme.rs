@@ -4,8 +4,8 @@
 //! `ThemeRegistry::watch_dir` (см. `app/mod.rs`); поверх них в реестре
 //! всегда есть встроенные «Default»/«Default Light»/«Default Dark».
 
-use gpui_kit::component::{Theme, ThemeRegistry};
 use gpui_kit::App;
+use gpui_kit::component::{Theme, ThemeRegistry};
 
 /// Отсортированный список имён тем, зарегистрированных в реестре.
 pub fn available_themes(cx: &App) -> Vec<String> {

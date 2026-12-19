@@ -26,7 +26,7 @@ use async_trait::async_trait;
 
 use crate::chat::models::{Author, ChatEvent, ChatMessage, NativeEmote, Platform};
 use crate::chat::transport::{ChatTransport, TransportError};
-use crate::youtube::bootstrap::{bootstrap, Bootstrap, BROWSER_UA};
+use crate::youtube::bootstrap::{BROWSER_UA, Bootstrap, bootstrap};
 use crate::youtube::models::{
 	LiveChatAction, LiveChatResponse, YoutubeError, YoutubeTarget, Ytcfg, normalize_input,
 };
@@ -52,36 +52,51 @@ struct Connected {
 
 /// Адаптер чата YouTube на innertube.
 pub struct YouTubeChatTransport {
-	http: reqwest::Client,
+	http: Option<reqwest::Client>,
+	/// Ошибка сборки клиента (Task 12): транспорт в состоянии ошибки —
+	/// connect() сразу даёт Err вместо паники в tokio-задаче связи.
+	init_error: Option<String>,
 	connected: Option<Connected>,
 }
 
 impl YouTubeChatTransport {
-	/// Клиент с UA приложения (как у провайдеров смайлов).
-	pub fn new() -> Result<Self, YoutubeError> {
+	/// Клиент с UA приложения. Инфаллибельный (Task 12): при неудаче
+	/// сборки TLS-клиента транспорт уходит в состояние ошибки, а не
+	/// паникует внутри задачи связи.
+	pub fn new() -> Self {
 		let http = reqwest::Client::builder()
 			.user_agent(concat!("povly-stream/", env!("CARGO_PKG_VERSION")))
 			.timeout(Duration::from_secs(15))
-			.build()
-			.map_err(|err| {
-				tracing::error!(%err, "[youtube.transport] не удалось собрать reqwest::Client");
-				YoutubeError::Network(format!("client: {err}"))
-			})?;
-		tracing::debug!("[youtube.transport] транспорт создан");
-		Ok(Self {
-			http,
-			connected: None,
-		})
+			.build();
+		match http {
+			Ok(http) => {
+				tracing::debug!("[youtube.transport] транспорт создан");
+				Self {
+					http: Some(http),
+					init_error: None,
+					connected: None,
+				}
+			}
+			Err(err) => {
+				tracing::error!(
+					"[youtube.transport] клиент не собран — транспорт в состоянии ошибки: {err}"
+				);
+				Self {
+					http: None,
+					init_error: Some(err.to_string()),
+					connected: None,
+				}
+			}
+		}
 	}
 
 	/// Подменить HTTP-клиент (переиспользование общего из Composition Root).
-	/// Контракт Task 3 плана: конструктор обязан существовать наряду с
-	/// `new()`; Composition Root использует `default()` — потому allow.
 	#[allow(dead_code)]
 	pub fn with_client(http: reqwest::Client) -> Self {
 		tracing::debug!("[youtube.transport] транспорт создан (общий HTTP-клиент)");
 		Self {
-			http,
+			http: Some(http),
+			init_error: None,
 			connected: None,
 		}
 	}
@@ -90,7 +105,10 @@ impl YouTubeChatTransport {
 	/// обновить continuation и дедлайн паузы. Свободная ассоциированная
 	/// функция: http и connected — разные поля `self`, раздельные borrow'и
 	/// допустимы только через явные аргументы.
-	async fn poll(http: &reqwest::Client, state: &mut Connected) -> Result<PollOutcome, YoutubeError> {
+	async fn poll(
+		http: &reqwest::Client,
+		state: &mut Connected,
+	) -> Result<PollOutcome, YoutubeError> {
 		let body = serde_json::json!({
 			"context": state.ytcfg.context,
 			"continuation": state.continuation,
@@ -163,12 +181,6 @@ impl YouTubeChatTransport {
 	}
 }
 
-impl Default for YouTubeChatTransport {
-	fn default() -> Self {
-		Self::new().expect("клиент должен собираться")
-	}
-}
-
 /// Результат одного poll (без сетевых ошибок — они наверх с `Err`).
 enum PollOutcome {
 	/// Страница разобрана, события в очереди / дедлайн обновлён.
@@ -182,11 +194,7 @@ enum PollOutcome {
 /// Маппинг действия чата → доменное событие. Неизвестные формы — WARN и
 /// `None`; отбраковка моделью (`ChatMessage::new`) — WARN и `None`.
 fn map_action(action: &LiveChatAction, video_id: &str) -> Option<ChatEvent> {
-	let item = action
-		.add_chat_item
-		.as_ref()?
-		.item
-		.as_ref()?;
+	let item = action.add_chat_item.as_ref()?.item.as_ref()?;
 
 	if let Some(text) = &item.text_message {
 		// Прохождение по runs: текст — как есть; эмодзи-раны — позиционные
@@ -234,9 +242,7 @@ fn map_action(action: &LiveChatAction, video_id: &str) -> Option<ChatEvent> {
 		};
 		return match ChatMessage::new(Platform::YouTube, video_id, author, content) {
 			Ok(message) => Some(ChatEvent::Message(
-				message
-					.with_channel_id(video_id)
-					.with_native_emotes(native),
+				message.with_channel_id(video_id).with_native_emotes(native),
 			)),
 			Err(err) => {
 				tracing::warn!("[youtube.transport] сообщение отбраковано моделью: {err}");
@@ -272,7 +278,10 @@ fn map_action(action: &LiveChatAction, video_id: &str) -> Option<ChatEvent> {
 			.as_ref()
 			.map(|a| a.simple_text.clone())
 			.unwrap_or_default();
-		return Some(system(video_id, format!("{author}: суперстикер на {amount}")));
+		return Some(system(
+			video_id,
+			format!("{author}: суперстикер на {amount}"),
+		));
 	}
 
 	if let Some(membership) = &item.membership {
@@ -321,13 +330,23 @@ fn value_text(value: &serde_json::Value) -> String {
 #[async_trait]
 impl ChatTransport for YouTubeChatTransport {
 	async fn connect(&mut self, channel: &str) -> Result<(), TransportError> {
+		// Task 12: ошибка сборки клиента — Err, не паника.
+		if let Some(err) = &self.init_error {
+			return Err(TransportError::Connection(format!(
+				"клиент не собран: {err}"
+			)));
+		}
 		if self.connected.is_some() {
 			return Err(TransportError::AlreadyConnected(channel.to_owned()));
 		}
 		tracing::info!(channel = %channel, "[youtube.connect] запрос подключения");
 
 		let target = normalize_input(channel);
-		let boot: Bootstrap = bootstrap(&target, &self.http).await.map_err(|err| {
+		let http = self
+			.http
+			.as_ref()
+			.expect("http-клиент есть при отсутствии init_error");
+		let boot: Bootstrap = bootstrap(&target, http).await.map_err(|err| {
 			tracing::error!("[youtube.connect] bootstrap не удался: {err}");
 			TransportError::Connection(err.to_string())
 		})?;
@@ -387,7 +406,10 @@ impl ChatTransport for YouTubeChatTransport {
 				return Some(event);
 			}
 
-			let outcome = match Self::poll(&self.http, state).await {
+			// Клиент есть всегда в connected-фазе (connect гарантирует);
+			// borrow полей раздельный — http и connected независимы.
+			let http = self.http.as_ref().expect("клиент собран в connected-фазе");
+			let outcome = match Self::poll(http, state).await {
 				Ok(outcome) => outcome,
 				Err(err) => {
 					tracing::error!("[youtube.transport] ошибка polling: {err}");
@@ -406,7 +428,7 @@ impl ChatTransport for YouTubeChatTransport {
 				PollOutcome::InvalidContinuation => {
 					tracing::warn!("[youtube.transport] повторный bootstrap");
 					let target = state.target.clone();
-					match bootstrap(&target, &self.http).await {
+					match bootstrap(&target, http).await {
 						Ok(fresh) => {
 							state.target = target;
 							state.video_id = fresh.video_id;
@@ -465,7 +487,9 @@ mod tests {
 		assert_eq!(channel, "dQw4w9WgXcQ", "channel_id = videoId");
 		assert_eq!(text, "привет чат :)");
 
-		let ChatEvent::Message(message) = &event else { unreachable!() };
+		let ChatEvent::Message(message) = &event else {
+			unreachable!()
+		};
 		assert_eq!(message.platform(), Platform::YouTube);
 		assert_eq!(message.author().display, "Иван");
 		assert_eq!(message.channel_id(), Some("dQw4w9WgXcQ"));
@@ -478,7 +502,11 @@ mod tests {
 			panic!("ожидали Message");
 		};
 
-		assert_eq!(message.text(), "смайл :party: конец", "заместитель в тексте");
+		assert_eq!(
+			message.text(),
+			"смайл :party: конец",
+			"заместитель в тексте"
+		);
 		let native = message.emotes();
 		assert_eq!(native.len(), 1, "одна аннотация");
 		assert_eq!((native[0].start, native[0].end), (6, 13));
@@ -517,7 +545,10 @@ mod tests {
 	#[test]
 	fn empty_action_is_skipped_with_warn() {
 		let action: LiveChatAction = serde_json::from_str("{}").expect("фикстура");
-		assert!(map_action(&action, "vid").is_none(), "пустое действие → None");
+		assert!(
+			map_action(&action, "vid").is_none(),
+			"пустое действие → None"
+		);
 	}
 
 	#[test]
@@ -527,11 +558,22 @@ mod tests {
 		assert!(chat.next().is_none(), "пустой continuations → Ended");
 	}
 
+	#[test]
+	fn init_error_is_reported_without_panic() {
+		// Task 12: неудачная сборка клиента — состояние ошибки, не паника:
+		// connect даёт Err вместо expect в tokio-задаче связи.
+		let mut transport = YouTubeChatTransport {
+			http: None,
+			init_error: Some("тест-сборки".to_owned()),
+			connected: None,
+		};
+		let err = futures::executor::block_on(transport.connect("dQw4w9WgXcQ")).unwrap_err();
+		assert!(matches!(err, TransportError::Connection(_)));
+	}
+
 	#[tokio::test]
 	async fn send_is_unsupported_in_read_only_mvp() {
-		let mut transport = YouTubeChatTransport::with_client(
-			reqwest::Client::new(),
-		);
+		let mut transport = YouTubeChatTransport::with_client(reqwest::Client::new());
 		let err = transport.send("привет").await.unwrap_err();
 		assert!(matches!(err, TransportError::Unsupported));
 	}

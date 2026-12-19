@@ -194,7 +194,10 @@ impl EmoteProvider for FfzProvider {
 
 	async fn channel_set(&self, twitch_user_id: &str) -> Result<EmoteSet, EmoteError> {
 		let url = format!("{API_BASE}/room/id/{twitch_user_id}");
-		tracing::debug!(user_id = twitch_user_id, "[emotes.ffz] запрос набора канала");
+		tracing::debug!(
+			user_id = twitch_user_id,
+			"[emotes.ffz] запрос набора канала"
+		);
 
 		let sets: ApiSets = self.fetch_json(&url).await?;
 		let mapped = map_sets(&sets);
@@ -233,7 +236,10 @@ mod tests {
 		assert_eq!(emote.provider(), Provider::Ffz);
 		// Реальные пути из `urls` с приписанным хостом CDN.
 		assert_eq!(emote.url(1), Some("https://cdn.frankerfacez.com/emote/1/1"));
-		assert_eq!(emote.best_url(), Some("https://cdn.frankerfacez.com/emote/1/4"));
+		assert_eq!(
+			emote.best_url(),
+			Some("https://cdn.frankerfacez.com/emote/1/4")
+		);
 	}
 
 	#[test]
@@ -245,7 +251,10 @@ mod tests {
 		let emote = &mapped[0];
 		assert_eq!(emote.code(), "povlyFFZ");
 		// У смайла в фикстуре только 1x/2x — лучший доступный 2x, 4x нет.
-		assert_eq!(emote.best_url(), Some("https://cdn.frankerfacez.com/emote/42/2"));
+		assert_eq!(
+			emote.best_url(),
+			Some("https://cdn.frankerfacez.com/emote/42/2")
+		);
 		assert_eq!(emote.url(4), None);
 	}
 
@@ -258,6 +267,9 @@ mod tests {
 		};
 		let emote = map_emote(&api).expect("шаблонный смайл валиден");
 		assert_eq!(emote.url(1), Some("https://cdn.frankerfacez.com/emote/7/1"));
-		assert_eq!(emote.best_url(), Some("https://cdn.frankerfacez.com/emote/7/4"));
+		assert_eq!(
+			emote.best_url(),
+			Some("https://cdn.frankerfacez.com/emote/7/4")
+		);
 	}
 }
