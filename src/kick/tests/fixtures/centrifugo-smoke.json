@@ -1,0 +1,46 @@
+{
+  "meta": {
+    "date": "2026-12-19",
+    "channel": "zuihvh",
+    "chatroom_id": 144656684,
+    "provider": "centrifugo",
+    "ws_url": "wss://realtime.us-west-2.platform.kick.com/connection/websocket",
+    "guest_ttl": 2700,
+    "handshake": "HTTP/1.1 101 Switching Protocols",
+    "events_total": 1,
+    "event_counts": {
+      "App\\Events\\ChatMessageEvent": 1
+    }
+  },
+  "connect_reply": {
+    "id": 1,
+    "connect": {
+      "client": "ae7ac6be-7fcf-4b57-89e7-afaf4a28a0d8",
+      "version": "6.9.7 PRO",
+      "expires": true,
+      "ttl": 2699,
+      "ping": 25,
+      "pong": true
+    }
+  },
+  "subscribe_ack": {
+    "id": 2,
+    "subscribe": {}
+  },
+  "pubs": [
+    {
+      "push": {
+        "channel": "chatrooms.144656684.v2",
+        "pub": {
+          "data": {
+            "event": "App\\Events\\ChatMessageEvent",
+            "data": "{\"id\": \"01a28dd8-49aa-7b5b-a68b-a84475a9dff1\", \"chatroom_id\": 144656684, \"content\": \"о у меня прошивка скачалась, ща буду телефон кирпичить #bootloop\", \"type\": \"message\", \"created_at\": \"2026-12-19T10:28:11+00:00\", \"sender\": {\"id\": 1003127894, \"username\": \"<username>\", \"slug\": \"<username>\", \"identity\": {\"color\": \"#FF4117\", \"badges\": [], \"badges_v2\": []}}, \"metadata\": {\"message_ref\": \"da61552c-242c-458b-b6d1-5dfa1f2427cc\"}}"
+          },
+          "tags": {
+            "event": "App\\Events\\ChatMessageEvent"
+          }
+        }
+      }
+    }
+  ]
+}
