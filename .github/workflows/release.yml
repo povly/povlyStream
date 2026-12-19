@@ -33,18 +33,22 @@ jobs:
           # ── Linux: базовый + уровни x86-64 ──
           - os: ubuntu-latest
             target: linux-amd64
+            triple: x86_64-unknown-linux-gnu
             archive: tar.gz
             packages: true
           - os: ubuntu-latest
             target: linux-amd64-v2
+            triple: x86_64-unknown-linux-gnu
             archive: tar.gz
             rustflags: -C target-cpu=x86-64-v2
           - os: ubuntu-latest
             target: linux-amd64-v3
+            triple: x86_64-unknown-linux-gnu
             archive: tar.gz
             rustflags: -C target-cpu=x86-64-v3
           - os: ubuntu-latest
             target: linux-amd64-v4
+            triple: x86_64-unknown-linux-gnu
             archive: tar.gz
             rustflags: -C target-cpu=x86-64-v4
           # ── Windows: базовый + уровни x86-64 (статический CRT: exe без
@@ -52,27 +56,32 @@ jobs:
           # флаг и положить vc_redist.x64.exe в установщик) ──
           - os: windows-latest
             target: windows-amd64
+            triple: x86_64-pc-windows-msvc
             archive: zip
             installer: true
             rustflags: -C target-feature=+crt-static
           - os: windows-latest
             target: windows-amd64-v2
+            triple: x86_64-pc-windows-msvc
             archive: zip
             installer: true
             rustflags: -C target-feature=+crt-static -C target-cpu=x86-64-v2
           - os: windows-latest
             target: windows-amd64-v3
+            triple: x86_64-pc-windows-msvc
             archive: zip
             installer: true
             rustflags: -C target-feature=+crt-static -C target-cpu=x86-64-v3
           - os: windows-latest
             target: windows-amd64-v4
+            triple: x86_64-pc-windows-msvc
             archive: zip
             installer: true
             rustflags: -C target-feature=+crt-static -C target-cpu=x86-64-v4
           # ── macOS: Apple Silicon; apple-m1 — база всех M-серии ──
           - os: macos-latest
             target: macos-arm64
+            triple: aarch64-apple-darwin
             archive: tar.gz
             rustflags: -C target-cpu=apple-m1
     runs-on: ${{ matrix.os }}
@@ -80,9 +89,14 @@ jobs:
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.triple }}
 
+      # --target обязателен: build-скрипты (zerocopy и др.) компилируются
+      # для HOST без RUSTFLAGS — иначе сборка уровня v4 падает на раннере
+      # без AVX-512 (STATUS_ILLEGAL_INSTRUCTION).
       - name: Build (release)
-        run: cargo build --release
+        run: cargo build --release --target ${{ matrix.triple }}
         env:
           RUSTFLAGS: ${{ matrix.rustflags || '' }}
           # Единственное место правды для owner: вшивается в бинарник
@@ -97,7 +111,7 @@ jobs:
         run: |
           staging="povly-stream-${{ matrix.target }}"
           mkdir -p "$staging/themes"
-          cp target/release/povly-stream "$staging/"
+          cp target/${{ matrix.triple }}/release/povly-stream "$staging/"
           cp themes/*.json "$staging/themes/"
           # Linux-варианты: .desktop и иконки в комплекте — их используют
           # пакетные менеджеры (AUR/Nix/репо), см. docs/packaging.md.
@@ -169,7 +183,7 @@ jobs:
         run: |
           $staging = "povly-stream-${{ matrix.target }}"
           New-Item -ItemType Directory -Force -Path "$staging/themes" | Out-Null
-          Copy-Item target/release/povly-stream.exe "$staging/"
+          Copy-Item target/${{ matrix.triple }}/release/povly-stream.exe "$staging/"
           Copy-Item themes/*.json "$staging/themes/"
           Compress-Archive -Path "$staging" -DestinationPath "$staging.zip"
 

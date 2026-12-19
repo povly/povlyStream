@@ -37,6 +37,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: llvm-tools-preview
+          targets: x86_64-unknown-linux-gnu
 
       - name: Install Xvfb + runtime deps
         run: |
@@ -46,8 +47,9 @@ jobs:
             libxkbcommon0 libxkbcommon-x11-0 libxcb1 \
             libxrandr2 libxcursor1 fonts-dejavu-core
 
+      # --target: build-скрипты компилируются для HOST без RUSTFLAGS.
       - name: Build (instrumented)
-        run: cargo build --release
+        run: cargo build --release --target x86_64-unknown-linux-gnu
         env:
           RUSTFLAGS: -Cprofile-generate=/tmp/pgo-data
           POVLY_RELEASES_REPO: ${{ vars.POVLY_RELEASES_REPO || '<owner>/povly-stream-releases' }}
@@ -59,7 +61,7 @@ jobs:
             LLVM_PROFILE_FILE=/tmp/pgo-data/app-%p.profraw \
             POVLY_AUTOQUIT_SECS=60 \
             RUST_LOG=warn \
-            ./target/release/povly-stream
+            ./target/x86_64-unknown-linux-gnu/release/povly-stream
         timeout-minutes: 8
 
       - name: Merge profiles
@@ -68,7 +70,7 @@ jobs:
           "$PROFDATA" merge -output=/tmp/pgo-data/merged.profdata /tmp/pgo-data/*.profraw
 
       - name: Build (optimized, profile-use)
-        run: cargo build --release
+        run: cargo build --release --target x86_64-unknown-linux-gnu
         env:
           RUSTFLAGS: -Cprofile-use=/tmp/pgo-data/merged.profdata
           POVLY_RELEASES_REPO: ${{ vars.POVLY_RELEASES_REPO || '<owner>/povly-stream-releases' }}
@@ -77,7 +79,7 @@ jobs:
         run: |
           staging="povly-stream-linux-amd64-pgo"
           mkdir -p "$staging/themes"
-          cp target/release/povly-stream "$staging/"
+          cp target/x86_64-unknown-linux-gnu/release/povly-stream "$staging/"
           cp themes/*.json "$staging/themes/"
           tar -czf "$staging.tar.gz" "$staging"
 
