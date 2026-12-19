@@ -47,7 +47,7 @@ jobs:
             libxkbcommon0 libxkbcommon-x11-0 libxcb1 \
             libxrandr2 libxcursor1 fonts-dejavu-core \
             pkg-config libfontconfig1-dev \
-            libxcb1-dev libxkbcommon-dev libxkbcommon-x11-0
+            libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
 
       # --target: build-скрипты компилируются для HOST без RUSTFLAGS.
       - name: Build (instrumented)
