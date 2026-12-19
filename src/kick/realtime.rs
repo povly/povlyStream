@@ -35,8 +35,6 @@ struct RealtimeConfigResponse {
 struct RealtimeConfigData {
 	#[serde(default)]
 	connections: Vec<RealtimeConnectionRaw>,
-	#[serde(default)]
-	mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -51,31 +49,22 @@ struct RealtimeConnectionRaw {
 struct RealtimeCredentialsRaw {
 	#[serde(default)]
 	url: Option<String>,
-	#[serde(default)]
-	app_key: Option<String>,
-	#[serde(default)]
-	cluster: Option<String>,
 }
 
-/// Выбранное realtime-соединение (наружу — только публичные поля).
+/// Выбранное realtime-соединение.
 #[derive(Debug, Clone)]
 pub struct RealtimeConnection {
-	pub provider: String,
 	/// WS-URL Centrifugo (`wss://realtime.<region>.platform.kick.com/...`).
-	pub url: Option<String>,
-	/// Только для pusher-провайдера (наш транспорт их не использует).
-	pub app_key: Option<String>,
-	pub cluster: Option<String>,
+	pub url: String,
 }
 
 impl RealtimeConnection {
 	/// Region из hostname (`realtime.<region>.platform.kick.com`).
 	pub fn region(&self) -> Option<&str> {
-		self.url.as_deref().and_then(|url| {
-			url.split("://")
-				.nth(1)
-				.and_then(|rest| rest.split('.').nth(1))
-		})
+		self.url
+			.split("://")
+			.nth(1)
+			.and_then(|rest| rest.split('.').nth(1))
 	}
 }
 
@@ -185,9 +174,9 @@ pub(crate) fn generate_client_id() -> String {
 
 	let mut h1 = RandomState::new().build_hasher();
 	h1.write_usize(std::process::id() as usize);
-	h1.write_u128(nanos as u128);
+	h1.write_u128(nanos);
 	let mut h2 = RandomState::new().build_hasher();
-	h2.write_u128((nanos ^ u128::from(h1.finish())) as u128);
+	h2.write_u128(nanos ^ u128::from(h1.finish()));
 	h2.write_usize(nanos as usize);
 
 	let a = h1.finish();
@@ -297,10 +286,7 @@ impl KickRealtimeApi {
 			})?;
 
 		let connection = RealtimeConnection {
-			provider: chosen.provider.unwrap_or_else(|| "centrifugo".to_owned()),
-			url: chosen.credentials.url,
-			app_key: chosen.credentials.app_key,
-			cluster: chosen.credentials.cluster,
+			url: chosen.credentials.url.unwrap_or_default(),
 		};
 		tracing::info!(
 			region = ?connection.region(),
@@ -539,8 +525,8 @@ mod tests {
 					.await
 					.expect("REALTIME PROBE FAIL: токен");
 				println!(
-					"REALTIME PROBE OK: provider={} url={:?} ttl={:?} left={}",
-					conn.provider,
+					"REALTIME PROBE OK: region={:?} url={} ttl={:?} left={}",
+					conn.region(),
 					conn.url,
 					token.ttl_seconds(),
 					token.seconds_until_expiry()

@@ -1,36 +1,59 @@
-//! `KickChatTransport` — адаптер порта `ChatTransport` на Pusher-WS
-//! (Task 23; контракт — `docs/integrations.md` §4).
+//! `KickChatTransport` — адаптер порта `ChatTransport` на Centrifugo-WS
+//! (гостевой протокол без аккаунта; сверка 2026-12-19 —
+//! `docs/research/api-notes.md`, канон — `docs/KICK.md` kicksdk).
 //!
 //! Подключение: REST `/api/v2/channels/<slug>` → `chatroom.id` →
-//! `wss://ws-us2.pusher.com/app/<ключ>` → `pusher:connection_established`
-//! → `pusher:subscribe` (auth пустой, channel `chatrooms.<id>.v2`).
-//! События: `App\Events\ChatMessageEvent` / `DeleteMessageEvent` /
-//! `SubscriptionEvent` — JSON прилетает строкой в поле `data`.
+//! `web.kick.com/api/v1/realtime/connection` (WS-URL + provider) →
+//! `.../auth/connection` (guest-JWT, ttl 2700 с) → WS c `Origin:
+//! https://kick.com` → кадр `connect` → подписка `chatrooms.<id>.v2`.
 //!
-//! Обслуживание Pusher: `pusher:ping` → `pusher:pong` (единственное
-//! исходящее после подписки); прочие служебные события — DEBUG.
+//! События приходят `push.pub.data = {"event": ..., "data": "<JSON-строка>"}` —
+//! вложенный `data` декодируется дважды (наследие Pusher-эпохи).
 //!
-//! Реконнект с backoff — на стороне хаба: обрыв WS → `next_event →
-//! None` → хаб пересоздаёт транспорт (см. модуль).
+//! Обслуживание: ping `{}` от сервера (каждые 25 c) → pong `{}`;
+//! refresh JWT до истечения (команда `refresh`, новый токен того же
+//! client_id); мёртвый сокет — нет кадров дольше `ping + slack`.
+//! Коды закрытия: 3000–3499/4000–4499 — реконнект (хаб пересоздаст
+//! транспорт), 3500–3999/4500–4999 — терминальные (новый client_id при
+//! пересоздании). Непонятные события — WARN, не ошибка.
 //!
-//! Логирование (требования Task 23): `[kick.connect]` INFO статус WS +
-//! chatroom id; DEBUG входящие события (тип); WARN смена контракта/
-//! неизвестные события; ERROR обрывы.
+//! Реконнект с backoff — на стороне хаба: обрыв → `next_event → None` →
+//! хаб пересоздаёт транспорт (см. `chat/hub.rs`).
+//!
+//! Логирование: `[kick.connect]` INFO статусы фаз; DEBUG кадры/события;
+//! WARN смена контракта/неизвестные события/терминальные закрытия;
+//! ERROR обрывы. JWT в логи не попадает (маска в `realtime.rs`).
 
-use std::time::Duration;
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use futures::{SinkExt, StreamExt};
 use serde::Deserialize;
-use tokio_tungstenite::{connect_async, tungstenite::Message as WsMessage};
+use tokio_tungstenite::{
+	Connector, connect_async_tls_with_config,
+	tungstenite::{Message as WsMessage, client::IntoClientRequest, http::HeaderValue},
+};
 
-use crate::chat::models::{Author, ChatEvent, ChatMessage, NativeEmote, Platform};
+use crate::chat::models::{Author, Badge, ChatEvent, ChatMessage, NativeEmote, Platform};
 use crate::chat::transport::{ChatTransport, TransportError};
 use crate::kick::api::{KickApi, KickError};
-/// Публичный Pusher-ключ Kick (зашит в их веб-клиенте, docs §4).
-const PUSHER_URL: &str = "wss://ws-us2.pusher.com/app/32cbd69e4b950bf97679?protocol=7&client=js&version=8.4.0-rc2&flash=false";
+use crate::kick::realtime::{KickRealtimeApi, generate_client_id};
 
-/// Половинка WS для отправки (pong/subscribe) после `split()`.
+/// Origin веб-клиента Kick: WS-handshake проверяет его (KICK.md §6.1).
+const ORIGIN: &str = "https://kick.com";
+/// Подписка на основной фид чата.
+const CHAT_FEED_SUFFIX: &str = ".v2";
+/// Запас до истечения JWT, когда пора рефрешить (сек).
+const REFRESH_MARGIN_SECS: u64 = 60;
+/// Таймаут ожидания кадра в хендшейке.
+const HANDSHAKE_FRAME_TIMEOUT: Duration = Duration::from_secs(15);
+/// Верхняя граница ожидания в цикле событий (проверки рефреша/живости).
+const EVENT_POLL_CAP: Duration = Duration::from_secs(30);
+/// Нет кадров дольше этого — сокет считаем мёртвым (ping 25 + slack 15).
+const DEAD_SOCKET_AFTER: Duration = Duration::from_secs(40);
+
+/// Половинка WS для отправки (pong/subscribe/refresh) после `split()`.
 type WsSink = futures::stream::SplitSink<
 	tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
 	WsMessage,
@@ -47,19 +70,32 @@ struct Connected {
 	chatroom_id: u64,
 	sink: WsSink,
 	stream: WsStream,
+	/// Идентификатор клиента — тот же, на который выпущен guest-JWT.
+	client_id: String,
+	realtime: KickRealtimeApi,
+	/// Момент, когда пора рефрешить токен (exp − запас).
+	refresh_at: Instant,
+	/// Последний принятый кадр — для детекции мёртвого сокета.
+	last_activity: Instant,
+	/// Счётчик id команд (1 = connect, 2 = subscribe, далее refresh...).
+	next_cmd_id: u64,
+	/// События, прилетевшие между ack подписки и выходом из `connect`.
+	pending: VecDeque<(String, serde_json::Value)>,
 }
 
 /// Транспорт Kick.
 pub struct KickChatTransport {
 	api: KickApi,
+	realtime: KickRealtimeApi,
 	connected: Option<Connected>,
 }
 
 impl KickChatTransport {
 	pub fn new() -> Self {
-		tracing::debug!("[kick.transport] транспорт создан");
+		tracing::debug!("[kick.transport] транспорт создан (centrifugo)");
 		Self {
 			api: KickApi::new(),
+			realtime: KickRealtimeApi::new(),
 			connected: None,
 		}
 	}
@@ -68,19 +104,43 @@ impl KickChatTransport {
 		tracing::debug!("[kick.transport] транспорт создан (общий KickApi)");
 		Self {
 			api,
+			realtime: KickRealtimeApi::new(),
 			connected: None,
 		}
 	}
 }
 
-/// Конверт Pusher: событие + данные.
-/// `data` приходит ДВУМЯ формами: строкой с JSON внутри (события App\Events)
-/// и готовым объектом (connection_established у Kick) — нормализуем в Value.
-#[derive(Debug, Deserialize)]
-struct PusherEnvelope {
-	event: String,
-	#[serde(default)]
-	data: serde_json::Value,
+/// Разобранный кадр Centrifugo (строка JSON; кадр WS может нести
+/// несколько команд — по строке на команду).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum CentriFrame {
+	/// Пустой кадр `{}` — пинг сервера; отвечать `{}`.
+	Ping,
+	/// Ответ на команду (id обязателен).
+	Reply { id: u64, kind: CentriReply },
+	/// Публикация события чата (`push.pub`).
+	Pub {
+		channel: String,
+		event: String,
+		data: serde_json::Value,
+	},
+}
+
+/// Вид ответа на команду.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum CentriReply {
+	Connect {
+		version: Option<String>,
+		ping: Option<u64>,
+		ttl: Option<u64>,
+	},
+	SubscribeAck,
+	RefreshAck,
+	Error {
+		code: u64,
+		message: String,
+	},
+	Other,
 }
 
 /// `data` `ChatMessageEvent`.
@@ -91,7 +151,7 @@ pub(crate) struct ChatMessageData {
 	#[serde(default)]
 	pub sender: Option<Sender>,
 	/// Родные эмодзи Kick: позиция в тексте + id (картинка
-	/// `files.kick.com/emotes/<id>/fullimage`).
+	/// `files.kick.com/emotes/<id>/fullsize`).
 	#[serde(default)]
 	pub emotes: Vec<KickEmote>,
 }
@@ -122,9 +182,32 @@ pub(crate) struct Identity {
 	/// Цвет ника («#RRGGBB») — попадает в доменную модель автора.
 	#[serde(default)]
 	pub color: Option<String>,
+	/// Классические бейджи `{type, text, count?}` (Pusher-эпоха).
+	#[serde(default)]
+	pub badges: Vec<KickBadgeClassic>,
+	/// Новый формат `badges_v2`; `selected: false` — бейдж скрыт
+	/// пользователем (KICK.md §6.2), такие не показываем.
+	#[serde(default)]
+	pub badges_v2: Vec<KickBadgeV2>,
 }
 
-/// `data` `DeleteMessageEvent`.
+#[derive(Debug, Clone, Deserialize, Default)]
+pub(crate) struct KickBadgeClassic {
+	#[serde(default)]
+	pub r#type: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub(crate) struct KickBadgeV2 {
+	#[serde(default)]
+	pub name: String,
+	#[serde(default)]
+	pub badge_type: Option<String>,
+	#[serde(default)]
+	pub selected: Option<bool>,
+}
+
+/// `data` `MessageDeletedEvent` (Pusher-эпоха: `DeleteMessageEvent`).
 #[derive(Debug, Clone, Deserialize, Default)]
 pub(crate) struct DeleteMessageData {
 	#[serde(default)]
@@ -146,76 +229,281 @@ pub(crate) struct SubscriptionData {
 	pub months: Option<u64>,
 }
 
-/// Разбор конверта Pusher (тесты Task 24). Строковые `data` (JSON внутри
-/// строки) нормализуются в Value; кривая строка — ошибка разбора.
-pub(crate) fn classify_envelope(
-	text: &str,
-) -> Result<(String, serde_json::Value), crate::kick::api::KickError> {
-	let envelope: PusherEnvelope = serde_json::from_str(text)
-		.map_err(|err| crate::kick::api::KickError::Parse(format!("pusher-конверт: {err}")))?;
-
-	let data = match envelope.data {
-		serde_json::Value::String(inner) => serde_json::from_str::<serde_json::Value>(&inner)
-			.map_err(|err| {
-				crate::kick::api::KickError::Parse(format!("data-строка: {err}"))
-			})?,
-		other => other,
-	};
-	Ok((envelope.event, data))
+/// `data` `UserBannedEvent`.
+#[derive(Debug, Clone, Deserialize, Default)]
+pub(crate) struct UserBannedData {
+	#[serde(default)]
+	pub user: Option<BannedUser>,
+	#[serde(default)]
+	pub permanent: Option<bool>,
+	#[serde(default)]
+	pub duration: Option<u64>,
 }
 
-/// Разбор сообщения чата → доменное событие (тесты Task 24).
+#[derive(Debug, Clone, Deserialize, Default)]
+pub(crate) struct BannedUser {
+	#[serde(default)]
+	pub username: String,
+}
+
+/// Тело события может прийти строкой (JSON внутри JSON — наследие
+/// Pusher-эпохи) — декодируем повторно; кривую строку оставляем как
+/// есть: разбор отбракует с WARN выше по стеку.
+fn decode_body(event: String, body: serde_json::Value) -> (String, serde_json::Value) {
+	let body = match body {
+		serde_json::Value::String(inner) => {
+			serde_json::from_str(&inner).unwrap_or(serde_json::Value::String(inner))
+		}
+		other => other,
+	};
+	(event, body)
+}
+
+/// Разбор кадра Centrifugo: строка может нести несколько JSON-команд
+/// (по строке каждая). Битая строка — ошибка разбора.
+pub(crate) fn parse_frames(text: &str) -> Vec<Result<CentriFrame, KickError>> {
+	text.lines()
+		.map(str::trim)
+		.filter(|line| !line.is_empty())
+		.map(parse_frame_line)
+		.collect()
+}
+
+fn parse_frame_line(line: &str) -> Result<CentriFrame, KickError> {
+	let value: serde_json::Value = serde_json::from_str(line)
+		.map_err(|err| KickError::Parse(format!("centrifugo-кадр: {err}")))?;
+	parse_frame_value(value)
+}
+
+fn parse_frame_value(value: serde_json::Value) -> Result<CentriFrame, KickError> {
+	let Some(obj) = value.as_object() else {
+		return Err(KickError::Parse("centrifugo-кадр не объект".to_owned()));
+	};
+	// Пустой объект — пинг сервера.
+	if obj.is_empty() {
+		return Ok(CentriFrame::Ping);
+	}
+
+	// Публикация: push.pub.data = {event, data(строка|объект)}.
+	if let Some(push) = obj.get("push").and_then(|p| p.as_object()) {
+		let channel = push
+			.get("channel")
+			.and_then(|c| c.as_str())
+			.unwrap_or_default()
+			.to_owned();
+		let pub_data = push
+			.get("pub")
+			.and_then(|p| p.as_object())
+			.ok_or_else(|| KickError::Parse("push без pub".to_owned()))?;
+		let payload = pub_data.get("data").cloned().unwrap_or_default();
+		let (event, data) = match payload {
+			serde_json::Value::String(inner) => {
+				let parsed: serde_json::Value = serde_json::from_str(&inner)
+					.map_err(|err| KickError::Parse(format!("pub.data-строка: {err}")))?;
+				// Событие — поле внутри вложенного data.
+				let event = parsed
+					.get("event")
+					.and_then(|e| e.as_str())
+					.unwrap_or_default()
+					.to_owned();
+				decode_body(event, parsed.get("data").cloned().unwrap_or_default())
+			}
+			other => {
+				let event = other
+					.get("event")
+					.and_then(|e| e.as_str())
+					.unwrap_or_default()
+					.to_owned();
+				decode_body(event, other.get("data").cloned().unwrap_or_default())
+			}
+		};
+		return Ok(CentriFrame::Pub {
+			channel,
+			event,
+			data,
+		});
+	}
+
+	// Ответ на команду: id + один из ключей.
+	if let Some(id) = obj.get("id").and_then(|i| i.as_u64()) {
+		if let Some(err) = obj.get("error") {
+			let code = err.get("code").and_then(|c| c.as_u64()).unwrap_or(0);
+			let message = err
+				.get("message")
+				.and_then(|m| m.as_str())
+				.unwrap_or_default()
+				.to_owned();
+			return Ok(CentriFrame::Reply {
+				id,
+				kind: CentriReply::Error { code, message },
+			});
+		}
+		let kind = if let Some(connect) = obj.get("connect").and_then(|c| c.as_object()) {
+			CentriReply::Connect {
+				version: connect
+					.get("version")
+					.and_then(|v| v.as_str())
+					.map(String::from),
+				ping: connect.get("ping").and_then(|p| p.as_u64()),
+				ttl: connect.get("ttl").and_then(|t| t.as_u64()),
+			}
+		} else if obj.get("subscribe").is_some() {
+			CentriReply::SubscribeAck
+		} else if obj.get("refresh").is_some() {
+			CentriReply::RefreshAck
+		} else {
+			CentriReply::Other
+		};
+		return Ok(CentriFrame::Reply { id, kind });
+	}
+
+	Ok(CentriFrame::Reply {
+		id: 0,
+		kind: CentriReply::Other,
+	})
+}
+
+/// Разбор inline-токенов смайлов `[emote:<id>:<name>]` в content
+/// (KICK.md §6.2): токен заменяется именем смайла в тексте, аннотация
+/// получает позицию имени в НОВОЙ строке (рендер картинки вместо
+/// текста — как в Pusher-эпоху с позициями из `emotes[]`).
+fn parse_emote_tokens(content: &str) -> (String, Vec<KickEmote>) {
+	let mut text = String::with_capacity(content.len());
+	let mut emotes = Vec::new();
+	let mut rest = content;
+	while let Some(start) = rest.find("[emote:") {
+		// Текст до токена.
+		text.push_str(&rest[..start]);
+		let after_bracket = &rest[start + "[emote:".len()..];
+		let Some(end_rel) = after_bracket.find(']') else {
+			// Незакрытый токен — не трогаем, это просто текст.
+			text.push_str(&rest[start..]);
+			return (text, emotes);
+		};
+		let token_body = &after_bracket[..end_rel];
+		// Формат <id>:<name>; name без ']'.
+		if let Some((id, name)) = token_body.split_once(':')
+			&& !id.is_empty()
+			&& !name.is_empty()
+			&& !name.contains('[')
+		{
+			let position = text.chars().count();
+			text.push_str(name);
+			emotes.push(KickEmote {
+				position,
+				id: id.to_owned(),
+				name: name.to_owned(),
+			});
+			rest = &after_bracket[end_rel + 1..];
+			continue;
+		}
+		// Не похоже на emote-токен — оставляем как есть.
+		text.push_str(&rest[start..=start + "[emote:".len() + end_rel]);
+		rest = &after_bracket[end_rel + 1..];
+	}
+	text.push_str(rest);
+	(text, emotes)
+}
+
+/// Классические бейджи Kick → доменные.
+fn map_badge_classic(kind: &str) -> Badge {
+	match kind {
+		"broadcaster" => Badge::Broadcaster,
+		"moderator" => Badge::Moderator,
+		"subscriber" => Badge::Subscriber,
+		"vip" => Badge::Vip,
+		other => Badge::Other(other.to_owned()),
+	}
+}
+
+/// Бейджи автора: `badges_v2` приоритетен (скрытые `selected:false`
+/// пропускаются), иначе классические.
+fn map_badges(identity: &Identity) -> Vec<Badge> {
+	if !identity.badges_v2.is_empty() {
+		return identity
+			.badges_v2
+			.iter()
+			.filter(|badge| badge.selected.unwrap_or(true))
+			.map(|badge| {
+				let kind = badge
+					.badge_type
+					.as_deref()
+					.filter(|t| !t.is_empty())
+					.unwrap_or(&badge.name);
+				map_badge_classic(kind)
+			})
+			.collect();
+	}
+	identity
+		.badges
+		.iter()
+		.map(|badge| map_badge_classic(&badge.r#type))
+		.collect()
+}
+
+/// Разбор сообщения чата → доменное событие.
 pub(crate) fn map_message(
 	data: &serde_json::Value,
 	slug: &str,
 	chatroom_id: u64,
-) -> Result<ChatEvent, crate::kick::api::KickError> {
+) -> Result<ChatEvent, KickError> {
 	let payload: ChatMessageData = serde_json::from_value(data.clone())
-		.map_err(|err| crate::kick::api::KickError::Parse(format!("ChatMessageEvent: {err}")))?;
+		.map_err(|err| KickError::Parse(format!("ChatMessageEvent: {err}")))?;
 
 	let sender = payload.sender.unwrap_or_default();
-	let identity_color = sender.identity.and_then(|identity| identity.color);
+	let identity_color = sender
+		.identity
+		.as_ref()
+		.and_then(|identity| identity.color.clone());
+	let badges = sender.identity.as_ref().map(map_badges).unwrap_or_default();
 
 	let author = Author {
 		id: sender.id.to_string(),
 		login: sender.username.to_lowercase(),
 		display: sender.username,
-		badges: Vec::new(),
+		badges,
 		color: identity_color,
 	};
 
-	// Родные эмодзи Kick: позиция → аннотация с прямым URL картинки
-	// (рендер как у Twitch-нативов, решение пользователя 2026-12-18).
-	let native: Vec<NativeEmote> = payload
-		.emotes
+	// Родные эмодзи Kick: инлайн-токены `[emote:<id>:<name>]` в content
+	// (Centrifugo-эпоха) или позиции из `emotes[]` (Pusher-эпоха). URL
+	// картинки прямой — рендер как у Twitch-нативов (решение 2026-12-18).
+	let (content, token_emotes) = parse_emote_tokens(&payload.content);
+	let kick_emotes: Vec<KickEmote> = if token_emotes.is_empty() {
+		payload.emotes
+	} else {
+		token_emotes
+	};
+	let native: Vec<NativeEmote> = kick_emotes
 		.iter()
 		.filter_map(|emote| {
 			let end = emote.position.checked_add(emote.name.chars().count())?;
 			NativeEmote::new(emote.id.clone(), emote.position, end)
 				.ok()
 				.map(|annotation| {
-					annotation
-						.with_url(format!("https://files.kick.com/emotes/{}/fullimage", emote.id))
+					annotation.with_url(format!(
+						"https://files.kick.com/emotes/{}/fullsize",
+						emote.id
+					))
 				})
 		})
 		.collect();
 
-	let message = ChatMessage::new(Platform::Kick, slug, author, payload.content)
-		.map_err(|err| crate::kick::api::KickError::Parse(format!("модель: {err}")))?
+	let message = ChatMessage::new(Platform::Kick, slug, author, content)
+		.map_err(|err| KickError::Parse(format!("модель: {err}")))?
 		.with_channel_id(chatroom_id.to_string())
 		.with_native_emotes(native);
 
 	Ok(ChatEvent::Message(message))
 }
-
 /// Разбор удаления → системное событие.
-pub(crate) fn map_delete(
-	data: &serde_json::Value,
-	slug: &str,
-) -> Result<ChatEvent, crate::kick::api::KickError> {
+pub(crate) fn map_delete(data: &serde_json::Value, slug: &str) -> Result<ChatEvent, KickError> {
 	let payload: DeleteMessageData = serde_json::from_value(data.clone())
-		.map_err(|err| crate::kick::api::KickError::Parse(format!("DeleteMessageEvent: {err}")))?;
-	let id = payload.message.map(|message| message.id).unwrap_or_default();
+		.map_err(|err| KickError::Parse(format!("MessageDeletedEvent: {err}")))?;
+	let id = payload
+		.message
+		.map(|message| message.id)
+		.unwrap_or_default();
 	Ok(ChatEvent::System {
 		platform: Platform::Kick,
 		channel: slug.to_owned(),
@@ -227,9 +515,9 @@ pub(crate) fn map_delete(
 pub(crate) fn map_subscription(
 	data: &serde_json::Value,
 	slug: &str,
-) -> Result<ChatEvent, crate::kick::api::KickError> {
+) -> Result<ChatEvent, KickError> {
 	let payload: SubscriptionData = serde_json::from_value(data.clone())
-		.map_err(|err| crate::kick::api::KickError::Parse(format!("SubscriptionEvent: {err}")))?;
+		.map_err(|err| KickError::Parse(format!("SubscriptionEvent: {err}")))?;
 	let text = match payload.months {
 		Some(months) => format!("{}: подписка на {months} мес.", payload.username),
 		None => format!("{}: подписка", payload.username),
@@ -241,6 +529,31 @@ pub(crate) fn map_subscription(
 	})
 }
 
+/// Разбор бана/таймаута → системное событие.
+pub(crate) fn map_banned(data: &serde_json::Value, slug: &str) -> Result<ChatEvent, KickError> {
+	let payload: UserBannedData = serde_json::from_value(data.clone())
+		.map_err(|err| KickError::Parse(format!("UserBannedEvent: {err}")))?;
+	let username = payload.user.map(|user| user.username).unwrap_or_default();
+	let text = match (payload.permanent, payload.duration) {
+		(Some(false), Some(minutes)) => format!("{username}: таймаут {minutes} мин"),
+		_ => format!("{username}: бан"),
+	};
+	Ok(ChatEvent::System {
+		platform: Platform::Kick,
+		channel: slug.to_owned(),
+		text,
+	})
+}
+
+/// Классификация кода закрытия (Centrifugo, KICK.md §6.1): true —
+/// терминальное (переподключение «как было» будет отказано снова).
+fn close_code_is_terminal(code: Option<u16>) -> bool {
+	match code {
+		Some(code) => (3500..=3999).contains(&code) || (4500..=4999).contains(&code),
+		None => false,
+	}
+}
+
 #[async_trait]
 impl ChatTransport for KickChatTransport {
 	async fn connect(&mut self, channel: &str) -> Result<(), TransportError> {
@@ -250,71 +563,208 @@ impl ChatTransport for KickChatTransport {
 		tracing::info!(channel = %channel, "[kick.connect] запрос подключения");
 
 		let slug = channel.trim().to_lowercase();
-		let chatroom_id = self
-			.api
-			.chatroom_id(&slug)
+		let chatroom_id = self.api.chatroom_id(&slug).await.map_err(|err| {
+			tracing::error!("[kick.connect] chatroom_id не получен: {err}");
+			TransportError::Connection(err.to_string())
+		})?;
+
+		let client_id = generate_client_id();
+		let connection = self
+			.realtime
+			.resolve_connection(&client_id)
 			.await
 			.map_err(|err| {
-				tracing::error!("[kick.connect] chatroom_id не получен: {err}");
+				tracing::error!("[kick.connect] realtime-соединение не получено: {err}");
 				TransportError::Connection(err.to_string())
 			})?;
+		let url = connection.url;
 
-		let (ws, _) = connect_async(PUSHER_URL)
-			.await
-			.map_err(|err| {
-				tracing::error!("[kick.connect] WS не открылся: {err}");
-				TransportError::Connection(format!("pusher: {err}"))
-			})?;
+		let token = self.realtime.guest_token(&client_id).await.map_err(|err| {
+			tracing::error!("[kick.connect] гостевой токен не получен: {err}");
+			TransportError::Connection(err.to_string())
+		})?;
+
+		// WS-handshake с Origin веб-клиента (проверка сервера).
+		let mut request = url.as_str().into_client_request().map_err(|err| {
+			tracing::error!("[kick.connect] WS-request не собран: {err}");
+			TransportError::Connection(format!("request: {err}"))
+		})?;
+		request
+			.headers_mut()
+			.insert("Origin", HeaderValue::from_static(ORIGIN));
+		request.headers_mut().insert(
+			"User-Agent",
+			HeaderValue::from_static(crate::kick::api::BROWSER_UA),
+		);
+		// TLS-коннектор native-tls (OpenSSL): rustls-отпечаток Cloudflare
+		// режет realtime-сокет после первых кадров (наблюдение 2026-12-19,
+		// см. Cargo.toml); curl/python на OpenSSL держат соединение долго.
+		let tls = native_tls::TlsConnector::new().map_err(|err| {
+			tracing::error!("[kick.connect] TLS-коннектор не создан: {err}");
+			TransportError::Connection(format!("tls: {err}"))
+		})?;
+		let (ws, _) =
+			connect_async_tls_with_config(request, None, false, Some(Connector::NativeTls(tls)))
+				.await
+				.map_err(|err| {
+					tracing::error!("[kick.connect] WS не открылся: {err}");
+					TransportError::Connection(format!("centrifugo: {err}"))
+				})?;
+		tracing::info!(url = %url, "[kick.connect] WS открыт (101)");
 		let (mut sink, mut stream) = ws.split();
 
-		// Ждём pusher:connection_established (первое содержательное событие).
-		let established = loop {
-			let Some(frame) = stream.next().await else {
+		// connect-кадр (KICK.md §6.1: {"id":1,"connect":{token, name}}).
+		let connect_cmd = serde_json::json!({
+			"id": 1,
+			"connect": { "token": token.token, "name": "js" }
+		});
+		sink.send(WsMessage::text(connect_cmd.to_string()))
+			.await
+			.map_err(|err| {
+				tracing::error!("[kick.connect] connect не отправился: {err}");
+				TransportError::Connection(format!("centrifugo connect: {err}"))
+			})?;
+
+		// Ждём ответ connect (id 1); пинги отвечаем; публикации буферизуем.
+		let mut pending: VecDeque<(String, serde_json::Value)> = VecDeque::new();
+		'wait_connect: loop {
+			let frame = tokio::time::timeout(HANDSHAKE_FRAME_TIMEOUT, stream.next())
+				.await
+				.map_err(|_| {
+					tracing::error!("[kick.connect] таймаут ответа connect");
+					TransportError::Connection("centrifugo: таймаут connect".to_owned())
+				})?;
+			let Some(frame) = frame else {
 				return Err(TransportError::Connection(
-					"pusher: поток закрыт до connection_established".to_owned(),
+					"centrifugo: поток закрыт в хендшейке".to_owned(),
 				));
 			};
-			let WsMessage::Text(text) = frame.map_err(|err| {
-				TransportError::Connection(format!("pusher: {err}"))
-			})? else {
+			let WsMessage::Text(text) =
+				frame.map_err(|err| TransportError::Connection(format!("centrifugo: {err}")))?
+			else {
 				continue;
 			};
-			let (event, data) = classify_envelope(&text).map_err(|err| {
-				TransportError::Connection(err.to_string())
-			})?;
-			match event.as_str() {
-				"pusher:connection_established" => break data,
-				"pusher:ping" => {
-					let _ = sink.send(WsMessage::text(r#"{"event":"pusher:pong","data":{}}"#)).await;
-				}
-				other => {
-					tracing::debug!(event = other, "[kick.connect] событие до established — пропущено");
+
+			for parsed in parse_frames(&text) {
+				match parsed.map_err(|err| TransportError::Connection(err.to_string()))? {
+					CentriFrame::Ping => {
+						let _ = sink.send(WsMessage::text("{}")).await;
+					}
+					CentriFrame::Reply {
+						id: 1,
+						kind: CentriReply::Connect { version, ping, ttl },
+					} => {
+						tracing::info!(
+							version = ?version,
+							ping = ?ping,
+							ttl = ?ttl,
+							"[kick.connect] connect-ответ сервера"
+						);
+						break 'wait_connect;
+					}
+					CentriFrame::Reply {
+						id: 1,
+						kind: CentriReply::Error { code, message },
+					} => {
+						tracing::error!(code, %message, "[kick.connect] connect отклонён");
+						return Err(TransportError::Connection(format!(
+							"centrifugo connect: {code} {message}"
+						)));
+					}
+					CentriFrame::Pub { event, data, .. } => {
+						pending.push_back((event, data));
+					}
+					CentriFrame::Reply { .. } => {}
 				}
 			}
-		};
-		let _ = established; // connection_id/таймауты на MVP не нужны
-
+		}
+		// Подписка на основной фид чата.
+		let next_cmd_id = 2u64;
 		let subscribe = serde_json::json!({
-			"event": "pusher:subscribe",
-			"data": {"auth": "", "channel": format!("chatrooms.{chatroom_id}.v2")},
+			"id": next_cmd_id,
+			"subscribe": { "channel": format!("chatrooms.{chatroom_id}{CHAT_FEED_SUFFIX}") }
 		});
 		sink.send(WsMessage::text(subscribe.to_string()))
 			.await
 			.map_err(|err| {
 				tracing::error!("[kick.connect] subscribe не отправился: {err}");
-				TransportError::Connection(format!("pusher subscribe: {err}"))
+				TransportError::Connection(format!("centrifugo subscribe: {err}"))
 			})?;
+
+		// Ждём ack подписки (id 2); события буферизуем.
+		loop {
+			let frame = tokio::time::timeout(HANDSHAKE_FRAME_TIMEOUT, stream.next())
+				.await
+				.map_err(|_| {
+					tracing::error!("[kick.connect] таймаут ack подписки");
+					TransportError::Connection("centrifugo: таймаут subscribe".to_owned())
+				})?;
+			let Some(frame) = frame else {
+				return Err(TransportError::Connection(
+					"centrifugo: поток закрыт до ack подписки".to_owned(),
+				));
+			};
+			let WsMessage::Text(text) =
+				frame.map_err(|err| TransportError::Connection(format!("centrifugo: {err}")))?
+			else {
+				continue;
+			};
+
+			let mut acked = false;
+			for parsed in parse_frames(&text) {
+				match parsed.map_err(|err| TransportError::Connection(err.to_string()))? {
+					CentriFrame::Ping => {
+						let _ = sink.send(WsMessage::text("{}")).await;
+					}
+					CentriFrame::Reply {
+						id: 2,
+						kind: CentriReply::SubscribeAck,
+					} => {
+						acked = true;
+					}
+					CentriFrame::Reply {
+						id: 2,
+						kind: CentriReply::Error { code, message },
+					} => {
+						tracing::error!(code, %message, "[kick.connect] подписка отклонена");
+						return Err(TransportError::Connection(format!(
+							"centrifugo subscribe: {code} {message}"
+						)));
+					}
+					CentriFrame::Pub { event, data, .. } => {
+						pending.push_back((event, data));
+					}
+					CentriFrame::Reply { .. } => {}
+				}
+			}
+			if acked {
+				break;
+			}
+		}
 
 		tracing::info!(
 			chatroom_id,
 			slug = %slug,
-			"[kick.connect] подписка на chatrooms отправлена"
+			pending = pending.len(),
+			"[kick.connect] подписка chatrooms подтверждена"
 		);
+
+		// Рефреш за REFRESH_MARGIN_SECS до exp (KICK.md: refresh работает).
+		let refresh_in = token
+			.seconds_until_expiry()
+			.saturating_sub(REFRESH_MARGIN_SECS)
+			.max(1);
 		self.connected = Some(Connected {
 			slug: slug.clone(),
 			chatroom_id,
 			sink,
 			stream,
+			client_id,
+			realtime: self.realtime.clone(),
+			refresh_at: Instant::now() + Duration::from_secs(refresh_in),
+			last_activity: Instant::now(),
+			next_cmd_id: next_cmd_id + 1,
+			pending,
 		});
 		Ok(())
 	}
@@ -322,8 +772,7 @@ impl ChatTransport for KickChatTransport {
 	async fn disconnect(&mut self) -> Result<(), TransportError> {
 		if let Some(state) = self.connected.take() {
 			tracing::info!(slug = %state.slug, "[kick.connect] отключение");
-			// Закрытие каналов split() при дропе закроет WS; явный Close
-			// не обязателен — хаб пересоздаёт транспорт при необходимости.
+			// Дроп split()-каналов закроет WS; явный Close не обязателен.
 		}
 		Ok(())
 	}
@@ -336,155 +785,266 @@ impl ChatTransport for KickChatTransport {
 	}
 
 	async fn next_event(&mut self) -> Option<ChatEvent> {
-		loop {
-			let Some(state) = self.connected.as_mut() else {
-				return None;
-			};
-
-			let frame = match state.stream.next().await {
-				Some(frame) => frame,
-				None => {
-					tracing::warn!("[kick.transport] поток WS закрыт");
-					self.connected = None;
-					return None;
-				}
-			};
-
-			let message = match frame {
-				Ok(message) => message,
-				Err(err) => {
-					tracing::error!("[kick.transport] обрыв WS: {err}");
-					self.connected = None;
-					return None;
-				}
-			};
-			// Binary/Ping/Pong от Pusher не встречаются — пропускаем.
-			let WsMessage::Text(text) = message else {
-				continue;
-			};
-
-			let (event, data) = match classify_envelope(&text) {
-				Ok(parsed) => parsed,
-				Err(err) => {
-					tracing::warn!("[kick.transport] конверт не разобран: {err}");
-					continue;
-				}
-			};
-
-			match event.as_str() {
-				"App\\Events\\ChatMessageEvent" => match map_message(&data, &state.slug, state.chatroom_id) {
-					Ok(chat_event) => {
-						tracing::debug!("[kick.transport] сообщение чата");
-						return Some(chat_event);
-					}
-					Err(err) => tracing::warn!("[kick.transport] сообщение отбраковано: {err}"),
-				},
-				"App\\Events\\DeleteMessageEvent" => match map_delete(&data, &state.slug) {
-					Ok(chat_event) => return Some(chat_event),
-					Err(err) => tracing::warn!("[kick.transport] удаление не разобрано: {err}"),
-				},
-				"App\\Events\\SubscriptionEvent" => match map_subscription(&data, &state.slug) {
-					Ok(chat_event) => return Some(chat_event),
-					Err(err) => tracing::warn!("[kick.transport] подписка не разобрана: {err}"),
-				},
-				"pusher:ping" => {
-					// Единственное разрешённое исходящее — pong.
-					if let Err(err) = state
-						.sink
-						.send(WsMessage::text(r#"{"event":"pusher:pong","data":{}}"#))
-						.await
-					{
-						tracing::error!("[kick.transport] pong не отправился: {err}");
-						self.connected = None;
-						return None;
-					}
-				}
-				"pusher:pong" | "pusher:activity" => {
-					tracing::debug!("[kick.transport] служебное событие {event}");
-				}
-				"pusher:connection_established" => {
-					tracing::debug!("[kick.transport] повторный connection_established — пропущен");
-				}
-				other => {
-					tracing::warn!(event = other, "[kick.transport] неизвестное событие — смена контракта?");
-				}
+		let mut state = self.connected.take()?;
+		match pump(&mut state).await {
+			Pump::Event(event) => {
+				self.connected = Some(state);
+				Some(*event)
+			}
+			Pump::Closed => {
+				self.connected = None;
+				None
 			}
 		}
 	}
 }
 
+/// Результат шага насоса событий.
+enum Pump {
+	Event(Box<ChatEvent>),
+	/// Поток завершён — хаб пересоздаст транспорт.
+	Closed,
+}
+
+/// Цикл чтения поверх принадлежащего состояния: `Connected` забирается
+/// целиком (`take`), чтобы пинги/рефреш не конфликтовали с мутациями
+/// `self.connected` из хаба.
+async fn pump(state: &mut Connected) -> Pump {
+	loop {
+		// Буфер хендшейка: сначала раздаём отложенные публикации.
+		if let Some((event, data)) = state.pending.pop_front() {
+			if let Some(chat_event) = dispatch_event(state, &event, &data) {
+				return Pump::Event(Box::new(chat_event));
+			}
+			continue;
+		}
+
+		// Точечный рефреш JWT: не позже, чем за запас до exp.
+		let wait = state
+			.refresh_at
+			.saturating_duration_since(Instant::now())
+			.min(EVENT_POLL_CAP);
+		let frame = match tokio::time::timeout(wait, state.stream.next()).await {
+			Ok(frame) => frame,
+			Err(_elapsed) => {
+				// Слот истёк: либо пора рефрешить, либо сокет мёртв.
+				if Instant::now() >= state.refresh_at {
+					if !refresh_token(state).await {
+						return Pump::Closed;
+					}
+				} else if state.last_activity.elapsed() > DEAD_SOCKET_AFTER {
+					tracing::warn!(
+						"[kick.transport] нет кадров дольше {DEAD_SOCKET_AFTER:?} — сокет мёртв"
+					);
+					return Pump::Closed;
+				}
+				continue;
+			}
+		};
+
+		let Some(frame) = frame else {
+			tracing::warn!("[kick.transport] поток WS закрыт");
+			return Pump::Closed;
+		};
+
+		state.last_activity = Instant::now();
+		let message = match frame {
+			Ok(message) => message,
+			Err(err) => {
+				tracing::error!("[kick.transport] обрыв WS: {err}");
+				return Pump::Closed;
+			}
+		};
+
+		match message {
+			WsMessage::Text(text) => {
+				let preview: String = text.chars().take(160).collect();
+				tracing::debug!(bytes = text.len(), frame = %preview, "[kick.transport] кадр получен");
+				for parsed in parse_frames(&text) {
+					match parsed {
+						Ok(CentriFrame::Ping) => {
+							if let Err(err) = state.sink.send(WsMessage::text("{}")).await {
+								tracing::error!("[kick.transport] pong не отправился: {err}");
+								return Pump::Closed;
+							}
+						}
+						Ok(CentriFrame::Pub { event, data, .. }) => {
+							if let Some(chat_event) = dispatch_event(state, &event, &data) {
+								return Pump::Event(Box::new(chat_event));
+							}
+						}
+						Ok(CentriFrame::Reply { id, kind }) => handle_reply(id, kind),
+						Err(err) => {
+							tracing::warn!("[kick.transport] кадр не разобран: {err}");
+						}
+					}
+				}
+			}
+			WsMessage::Ping(payload) => {
+				tracing::debug!("[kick.transport] WS-ping → pong");
+				let _ = state.sink.send(WsMessage::Pong(payload)).await;
+			}
+			WsMessage::Close(frame) => {
+				let code = frame.as_ref().map(|close| close.code);
+				let reason = frame
+					.as_ref()
+					.map(|close| close.reason.to_string())
+					.unwrap_or_default();
+				let terminal = close_code_is_terminal(code.map(u16::from));
+				tracing::warn!(
+					code = ?code,
+					terminal,
+					reason = %reason,
+					"[kick.transport] сервер закрыл соединение"
+				);
+				// И терминальное, и обычное → Closed: хаб пересоздаст
+				// транспорт (новый client_id при терминальном коде).
+				return Pump::Closed;
+			}
+			_ => {}
+		}
+	}
+}
+
+/// Маппинг события чата → доменное; известные-but-не-мапим — DEBUG,
+/// неизвестные — WARN (контракт деградирует тихо).
+fn dispatch_event(state: &Connected, event: &str, data: &serde_json::Value) -> Option<ChatEvent> {
+	match event {
+		"App\\Events\\ChatMessageEvent" => {
+			match map_message(data, &state.slug, state.chatroom_id) {
+				Ok(chat_event) => {
+					tracing::debug!("[kick.transport] сообщение чата");
+					Some(chat_event)
+				}
+				Err(err) => {
+					tracing::warn!("[kick.transport] сообщение отбраковано: {err}");
+					None
+				}
+			}
+		}
+		// Pusher-эпоха называла DeleteMessageEvent; Centrifugo —
+		// MessageDeletedEvent (поддерживаем оба имени).
+		"App\\Events\\MessageDeletedEvent" | "App\\Events\\DeleteMessageEvent" => {
+			match map_delete(data, &state.slug) {
+				Ok(chat_event) => Some(chat_event),
+				Err(err) => {
+					tracing::warn!("[kick.transport] удаление не разобрано: {err}");
+					None
+				}
+			}
+		}
+		"App\\Events\\SubscriptionEvent" => match map_subscription(data, &state.slug) {
+			Ok(chat_event) => Some(chat_event),
+			Err(err) => {
+				tracing::warn!("[kick.transport] подписка не разобрана: {err}");
+				None
+			}
+		},
+		"App\\Events\\UserBannedEvent" => match map_banned(data, &state.slug) {
+			Ok(chat_event) => Some(chat_event),
+			Err(err) => {
+				tracing::warn!("[kick.transport] бан не разобран: {err}");
+				None
+			}
+		},
+		// Известные события, не попадающие в MVP-маппинг.
+		"App\\Events\\UserUnbannedEvent"
+		| "App\\Events\\PinnedMessageCreatedEvent"
+		| "App\\Events\\PinnedMessageDeletedEvent"
+		| "App\\Events\\ChatroomClearEvent"
+		| "App\\Events\\StreamHostEvent"
+		| "App\\Events\\StreamerIsLive"
+		| "App\\Events\\StopStreamBroadcast"
+		| "App\\Events\\PollUpdateEvent"
+		| "App\\Events\\PollDeleteEvent"
+		| "GiftedSubscriptionsEvent"
+		| "KicksGifted"
+		| "RewardRedeemedEvent" => {
+			tracing::debug!(
+				event = event,
+				"[kick.transport] служебное событие — пропущено"
+			);
+			None
+		}
+		other => {
+			tracing::warn!(
+				event = other,
+				"[kick.transport] неизвестное событие — смена контракта?"
+			);
+			None
+		}
+	}
+}
+
+/// Ответы на команды в событийном цикле.
+fn handle_reply(id: u64, kind: CentriReply) {
+	match kind {
+		CentriReply::Error { code, message } => {
+			// 109 — токен истёк; рефреш будет в свой слот. Прочие — WARN.
+			if code == 109 {
+				tracing::warn!(id, "[kick.transport] сервер: токен истёк (109)");
+			} else {
+				tracing::warn!(id, code, %message, "[kick.transport] отказ команды");
+			}
+		}
+		CentriReply::RefreshAck => {
+			tracing::debug!(id, "[kick.transport] refresh подтверждён");
+		}
+		CentriReply::SubscribeAck => {
+			tracing::debug!(id, "[kick.transport] повторный ack подписки");
+		}
+		CentriReply::Connect { .. } => {
+			tracing::debug!(id, "[kick.transport] повторный connect-ответ");
+		}
+		CentriReply::Other => {
+			tracing::debug!(id, "[kick.transport] прочий ответ команды");
+		}
+	}
+}
+
+/// Точечный рефреш гостевого токена (тот же client_id). false —
+/// рефреш не удался: соединение следует закрыть (хаб пересоздаст).
+async fn refresh_token(state: &mut Connected) -> bool {
+	let token = match state.realtime.guest_token(&state.client_id).await {
+		Ok(token) => token,
+		Err(err) => {
+			tracing::error!("[kick.transport] рефреш: токен не получен: {err}");
+			return false;
+		}
+	};
+	let id = state.next_cmd_id;
+	state.next_cmd_id += 1;
+	let refresh = serde_json::json!({
+		"id": id,
+		"refresh": { "token": token.token }
+	});
+	if let Err(err) = state.sink.send(WsMessage::text(refresh.to_string())).await {
+		tracing::error!("[kick.transport] рефреш не отправился: {err}");
+		return false;
+	}
+	let refresh_in = token
+		.seconds_until_expiry()
+		.saturating_sub(REFRESH_MARGIN_SECS)
+		.max(1);
+	state.refresh_at = Instant::now() + Duration::from_secs(refresh_in);
+	tracing::info!(
+		id,
+		left = token.seconds_until_expiry(),
+		"[kick.transport] refresh отправлен"
+	);
+	true
+}
+
+#[cfg(test)]
 #[cfg(test)]
 mod tests {
 	use super::*;
-
-	const CHAT_MESSAGE: &str = include_str!("tests/fixtures/kick-chat-message.json");
-	const DELETE: &str = include_str!("tests/fixtures/kick-delete.json");
-	const SUBSCRIPTION: &str = include_str!("tests/fixtures/kick-subscription.json");
-
-	fn data_value(raw: &str) -> serde_json::Value {
-		serde_json::from_str(raw).expect("фикстура валидна")
-	}
 
 	fn unwrap_message(event: &ChatEvent) -> (&str, &str, &crate::chat::models::Author) {
 		let ChatEvent::Message(message) = event else {
 			panic!("ожидали Message");
 		};
 		(message.channel(), message.text(), message.author())
-	}
-
-	#[test]
-	fn envelope_event_and_data_extracted() {
-		let raw = r#"{"event":"App\\Events\\ChatMessageEvent","channel":"chatrooms.410517.v2","data":"{\"content\":\"привет\",\"sender\":{\"id\":9,\"username\":\"Вася\"}}"}"#;
-		let (event, data) = classify_envelope(raw).expect("конверт разбирается");
-		assert!(event.contains("ChatMessageEvent"), "{event}");
-		assert!(data["content"] == "привет", "{data}");
-
-		// Форма 2 (наблюдение 2026-12-18 у Kick): data — готовый объект
-		// (connection_established), а не строка.
-		let raw_obj = r#"{"event":"pusher:connection_established","data":{"activity_timeout":30,"connection_id":"abc"}}"#;
-		let (event_obj, data_obj) = classify_envelope(raw_obj).expect("конверт разбирается");
-		assert_eq!(event_obj, "pusher:connection_established");
-		assert_eq!(data_obj["connection_id"], "abc");
-	}
-
-	#[test]
-	fn chat_message_maps_author_color_channel_id_and_native_emotes() {
-		let event = map_message(&data_value(CHAT_MESSAGE), "xqc", 410_517).expect("событие");
-		let (channel, text, author) = unwrap_message(&event);
-
-		assert_eq!(channel, "xqc");
-		assert_eq!(text, "emoteCool привет из кика");
-		assert_eq!(author.display, "Вася");
-		assert_eq!(author.login, "вася");
-		assert_eq!(author.id, "9");
-		assert_eq!(author.color.as_deref(), Some("#53FC18"));
-
-		let ChatEvent::Message(message) = &event else { unreachable!() };
-		assert_eq!(message.platform(), Platform::Kick);
-		assert_eq!(message.channel_id(), Some("410517"));
-
-		// Родные эмодзи: позиция + прямой URL картинки.
-		let native = message.emotes();
-		assert_eq!(native.len(), 1);
-		assert_eq!((native[0].start, native[0].end), (0, 9));
-		assert_eq!(
-			native[0].url.as_deref(),
-			Some("https://files.kick.com/emotes/emote-abc/fullimage")
-		);
-	}
-
-	#[test]
-	fn delete_maps_to_system_with_id() {
-		let event = map_delete(&data_value(DELETE), "xqc").expect("событие");
-		let text = system_text(&event);
-		assert!(text.contains("удалено сообщение"), "{text}");
-	}
-
-	#[test]
-	fn subscription_maps_months() {
-		let event = map_subscription(&data_value(SUBSCRIPTION), "xqc").expect("событие");
-		let text = system_text(&event);
-		assert!(text.contains("подписка на 3 мес"), "{text}");
 	}
 
 	fn system_text(event: &ChatEvent) -> String {
@@ -495,6 +1055,188 @@ mod tests {
 		text.clone()
 	}
 
+	#[test]
+	fn pub_frame_with_string_data_is_parsed() {
+		let raw = r#"{"push":{"channel":"chatrooms.410517.v2","pub":{"data":{"event":"App\\Events\\ChatMessageEvent","data":"{\"content\":\"привет\",\"sender\":{\"id\":9,\"username\":\"Вася\"}}"}}}}"#;
+		let mut frames = parse_frames(raw);
+		assert_eq!(frames.len(), 1);
+		let CentriFrame::Pub {
+			channel,
+			event,
+			data,
+		} = frames.remove(0).expect("кадр")
+		else {
+			panic!("ожидали Pub");
+		};
+		assert_eq!(channel, "chatrooms.410517.v2");
+		assert!(event.contains("ChatMessageEvent"), "{event}");
+		assert_eq!(data["content"], "привет");
+	}
+
+	#[test]
+	fn multiline_frame_yields_multiple_frames() {
+		// Несколько команд в одном кадре — по строке (KICK.md §6.1).
+		let raw = "{}\n{\"id\":2,\"subscribe\":{}}\n";
+		let mut frames = parse_frames(raw);
+		assert_eq!(frames.len(), 2);
+		assert_eq!(frames[0].as_ref().expect("ping"), &CentriFrame::Ping);
+		assert!(matches!(
+			frames[1].as_ref().expect("ack"),
+			CentriFrame::Reply {
+				id: 2,
+				kind: CentriReply::SubscribeAck
+			}
+		));
+	}
+
+	#[test]
+	fn connect_reply_carries_ping_and_ttl() {
+		let raw = r#"{"id":1,"connect":{"client":"abc","version":"6.9.7 PRO","expires":true,"ttl":2699,"ping":25,"pong":true}}"#;
+		let mut frames = parse_frames(raw);
+		let CentriFrame::Reply {
+			id: 1,
+			kind: CentriReply::Connect { version, ping, ttl },
+		} = frames.remove(0).expect("кадр")
+		else {
+			panic!("ожидали Connect");
+		};
+		assert_eq!(version.as_deref(), Some("6.9.7 PRO"));
+		assert_eq!(ping, Some(25));
+		assert_eq!(ttl, Some(2699));
+	}
+
+	#[test]
+	fn error_reply_carries_code_and_message() {
+		let raw = r#"{"id":3,"error":{"code":103,"message":"permission denied"}}"#;
+		let mut frames = parse_frames(raw);
+		let CentriFrame::Reply {
+			id: 3,
+			kind: CentriReply::Error { code, message },
+		} = frames.remove(0).expect("кадр")
+		else {
+			panic!("ожидали Error");
+		};
+		assert_eq!(code, 103);
+		assert_eq!(message, "permission denied");
+	}
+
+	#[test]
+	fn chat_message_maps_author_color_badges_and_native_emotes() {
+		let data = serde_json::json!({
+			"content": "emoteCool привет из кика",
+			"sender": {
+				"id": 9,
+				"username": "Вася",
+				"identity": {
+					"color": "#53FC18",
+					"badges_v2": [
+						{"name": "moderator", "badge_type": "moderator", "selected": true},
+						{"name": "founder", "badge_type": "founder", "selected": false}
+					]
+				}
+			},
+			"emotes": [{"position": 0, "id": "emote-abc", "name": "emoteCool"}]
+		});
+		let event = map_message(&data, "xqc", 410_517).expect("событие");
+		let (channel, text, author) = unwrap_message(&event);
+
+		assert_eq!(channel, "xqc");
+		assert_eq!(text, "emoteCool привет из кика");
+		assert_eq!(author.display, "Вася");
+		assert_eq!(author.login, "вася");
+		assert_eq!(author.id, "9");
+		assert_eq!(author.color.as_deref(), Some("#53FC18"));
+		assert_eq!(author.badges, vec![Badge::Moderator]);
+
+		let ChatEvent::Message(message) = &event else {
+			unreachable!()
+		};
+		assert_eq!(message.platform(), Platform::Kick);
+		assert_eq!(message.channel_id(), Some("410517"));
+
+		let native = message.emotes();
+		assert_eq!(native.len(), 1);
+		assert_eq!((native[0].start, native[0].end), (0, 9));
+		assert_eq!(
+			native[0].url.as_deref(),
+			Some("https://files.kick.com/emotes/emote-abc/fullsize")
+		);
+	}
+
+	#[test]
+	fn classic_badges_map_to_domain() {
+		let data = serde_json::json!({
+			"content": "привет",
+			"sender": {
+				"id": 1,
+				"username": "viewer",
+				"identity": {
+					"color": null,
+					"badges": [{"type": "moderator"}, {"type": "sub_gifter"}]
+				}
+			}
+		});
+		let event = map_message(&data, "kick", 1).expect("событие");
+		let (_, _, author) = unwrap_message(&event);
+		assert_eq!(
+			author.badges,
+			vec![Badge::Moderator, Badge::Other("sub_gifter".to_owned())]
+		);
+	}
+
+	#[test]
+	fn emote_tokens_replaced_with_positions() {
+		let (text, emotes) =
+			parse_emote_tokens("[emote:01abc:emoteCool] привет [emote:02def:kekw] из кика");
+		assert_eq!(text, "emoteCool привет kekw из кика");
+		assert_eq!(emotes.len(), 2);
+		assert_eq!(emotes[0].id, "01abc");
+		assert_eq!((emotes[0].position, emotes[1].position), (0, 17));
+	}
+
+	#[test]
+	fn emote_tokens_without_close_bracket_stay_text() {
+		let (text, emotes) = parse_emote_tokens("привет [emote:01abc:emoteCool");
+		assert_eq!(text, "привет [emote:01abc:emoteCool");
+		assert!(emotes.is_empty());
+	}
+
+	#[test]
+	fn delete_maps_to_system_with_id() {
+		let data = serde_json::json!({"message": {"id": "msg-1"}});
+		let event = map_delete(&data, "xqc").expect("событие");
+		assert!(system_text(&event).contains("удалено сообщение"));
+	}
+
+	#[test]
+	fn subscription_maps_months() {
+		let data = serde_json::json!({"username": "Вася", "months": 3});
+		let event = map_subscription(&data, "xqc").expect("событие");
+		assert!(system_text(&event).contains("подписка на 3 мес"));
+	}
+
+	#[test]
+	fn ban_maps_timeout_and_permanent() {
+		let timeout =
+			serde_json::json!({"user": {"username": "Вася"}, "permanent": false, "duration": 5});
+		assert!(
+			system_text(&map_banned(&timeout, "xqc").expect("событие")).contains("таймаут 5 мин")
+		);
+
+		let permanent = serde_json::json!({"user": {"username": "Вася"}, "permanent": true});
+		let text = system_text(&map_banned(&permanent, "xqc").expect("событие"));
+		assert!(text.contains("бан") && text.contains("Вася"));
+	}
+
+	#[test]
+	fn close_codes_classified_by_centrifugo_table() {
+		assert!(!close_code_is_terminal(Some(3000)));
+		assert!(!close_code_is_terminal(Some(4200)));
+		assert!(close_code_is_terminal(Some(3500)));
+		assert!(close_code_is_terminal(Some(4500)));
+		assert!(!close_code_is_terminal(None));
+	}
+
 	#[tokio::test]
 	async fn send_is_unsupported_in_read_only_mvp() {
 		let mut transport = KickChatTransport::with_api(KickApi::new());
@@ -502,138 +1244,43 @@ mod tests {
 		assert!(matches!(err, TransportError::Unsupported));
 	}
 
-	/// Сетевой пробник НОВОГО сокета Kick (websockets.kick.com) —
-	/// проверка: пускает ли WAF WS-handshake и работает ли centrifuge-
-	/// connect со статическим клиент-токеном. Запуск вручную:
-	/// `cargo test kick_ws_probe -- --ignored --nocapture`
+	/// Живой пробник полного гостевого флоу (запуск вручную):
+	/// `KICK_PROBE_CHANNEL=<slug> cargo test kick_live_probe -- --ignored --nocapture`
+	/// ВАЖНО: next_event НЕ оборачивается в per-call таймаут — дроп
+	/// future уносит `state` с открытым сокетом; внешний таймаут на
+	/// весь прогон (60 с).
 	#[test]
 	#[ignore]
-	fn kick_ws_probe() {
+	fn kick_live_probe() {
+		let _ = tracing_subscriber::fmt()
+			.with_max_level(tracing::Level::DEBUG)
+			.try_init();
 		let rt = tokio::runtime::Runtime::new().expect("runtime");
 		rt.block_on(async {
-			use tokio_tungstenite::tungstenite::http::Request;
-
-			let url = "wss://websockets.kick.com/viewer/v1/connect";
-			// Sec-WebSocket-Key — 16 случайных байт в base64 (RFC 6455);
-			// для пробника фикс-значение достаточно.
-			let request = Request::builder()
-				.uri(url)
-				.header("Host", "websockets.kick.com")
-				.header("Connection", "Upgrade")
-				.header("Upgrade", "websocket")
-				.header("Sec-WebSocket-Version", "13")
-				.header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
-				.header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-				.header("Origin", "https://kick.com")
-				.header("X-Client-Token", "e1393935a959b4020a4491574f6490129f678acdaa92760471263db43487f823")
-				.body(())
-				.expect("request builder");
-
-			println!("PROBE: handshake {url}");
-			let (ws, response) = match tokio_tungstenite::connect_async(request).await {
-				Ok(result) => result,
+			let slug = std::env::var("KICK_PROBE_CHANNEL").unwrap_or_else(|_| "xqc".to_owned());
+			let mut transport = KickChatTransport::new();
+			match transport.connect(&slug).await {
+				Ok(()) => println!("PROBE OK: подключено к {slug}"),
 				Err(err) => {
-					println!("PROBE FAIL: handshake: {err}");
+					println!("PROBE FAIL: {err}");
 					return;
 				}
-			};
-			println!(
-				"PROBE OK: handshake принят, HTTP {}",
-				response.status()
-			);
-
-			let (mut sink, mut stream) = ws.split();
-
-			// Centrifugo connect со статическим клиент-токеном из бандла.
-			let connect_msg = serde_json::json!({
-				"connect": {
-					"token": "e1393935a959b4020a4491574f6490129f678acdaa92760471263db43487f823",
-					"name": "povly-stream",
-					"version": "0.1.0",
-				}
-			});
-			sink.send(WsMessage::text(connect_msg.to_string())).await.expect("send connect");
-
-			// Читаем 6 секунд: connect-ответ → подписка на chatroom → пуш.
-			let deadline = std::time::Instant::now() + Duration::from_secs(6);
-			let mut subscribed = false;
-			while std::time::Instant::now() < deadline {
-				let Ok(Some(Ok(frame))) =
-					tokio::time::timeout(Duration::from_millis(500), stream.next()).await
-				else {
-					continue;
-				};
-				let WsMessage::Text(text) = frame else { continue };
-				let preview: String = text.chars().take(220).collect();
-				println!("FRAME: {preview}");
-
-				// Подписка после успешного connect (id 1 от сервера).
-				if !subscribed && text.contains("\"connect\"") {
-					subscribed = true;
-					let subscribe = serde_json::json!({
-						"subscribe": {"channel": "chatrooms.48852622.v2"}
-					});
-					sink.send(WsMessage::text(subscribe.to_string())).await.expect("send subscribe");
-					println!("PROBE: подписка chatrooms.48852622.v2 отправлена");
-				}
 			}
-			println!("PROBE DONE");
-		});
-	}
-
-	/// Сетевой пробник кластеров Pusher (ключ Kick сменил кластер —
-	/// наблюдение 2026-12-18). Запуск вручную:
-	/// `cargo test pusher_cluster_probe -- --ignored --nocapture`
-	#[test]
-	#[ignore]
-	fn pusher_cluster_probe() {
-		let key = "32cbd69e4b950bf97679";
-		let urls = [
-			"wss://ws-us2.pusher.com",
-			"wss://ws.pusher.com",
-			"wss://ws-mt1.pusher.com",
-			"wss://ws-eu.pusher.com",
-			"wss://ws-ap1.pusher.com",
-			"wss://ws-ap2.pusher.com",
-			"wss://ws-sa1.pusher.com",
-		];
-		let rt = tokio::runtime::Runtime::new().expect("runtime");
-		for base in urls {
-			for suffix in ["", "?cluster=mt1", "?cluster=eu", "?cluster=us2"] {
-				let url = format!("{base}/app/{key}{suffix}");
-				let outcome = rt.block_on(async {
-					match tokio_tungstenite::connect_async(&url).await {
-						Ok((mut ws, _)) => {
-							let first = tokio::time::timeout(
-								std::time::Duration::from_secs(3),
-								ws.next(),
-							)
-							.await;
-							match first {
-								Ok(Some(Ok(WsMessage::Text(text)))) => {
-									format!("OPEN + {}", text.chars().take(80).collect::<String>())
-								}
-								Ok(Some(Ok(_))) => "OPEN + нетекстовый кадр".to_owned(),
-								Ok(Some(Err(err))) => format!("OPEN + ошибка чтения: {err}"),
-								Ok(None) => "OPEN + закрыт без кадров".to_owned(),
-								Err(_) => "OPEN + таймаут чтения".to_owned(),
-							}
+			let probe = async {
+				loop {
+					match transport.next_event().await {
+						Some(event) => println!("EVENT: {event:?}"),
+						None => {
+							println!("PROBE: поток закрыт");
+							return;
 						}
-						Err(err) => match err {
-							tokio_tungstenite::tungstenite::Error::Http(response) => format!(
-								"HTTP {} {}",
-								response.status(),
-								String::from_utf8_lossy(response.body().as_deref().unwrap_or_default())
-									.chars()
-									.take(60)
-									.collect::<String>()
-							),
-							other => format!("ошибка подключения: {other}"),
-						},
 					}
-				});
-				println!("{url} → {outcome}");
+				}
+			};
+			match tokio::time::timeout(Duration::from_secs(60), probe).await {
+				Ok(()) => {}
+				Err(_) => println!("PROBE DONE (окно 60 с истекло)"),
 			}
-		}
+		});
 	}
 }

@@ -30,7 +30,11 @@ rust-embed = "8.14.0"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 futures = "0.3.34"
-tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
+# Kick realtime WS ходит через native-tls (OpenSSL): rustls-отпечаток
+# Cloudflare режет после ~9 с (наблюдение 2026-12-19, python/curl на
+# OpenSSL держат долго). EventSub Twitch остаётся на rustls (default).
+tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots", "native-tls"] }
+native-tls = "0.2"
 log = "0.4.35"
 tracing-log = "0.2.0"
 
