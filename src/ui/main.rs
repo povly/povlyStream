@@ -787,9 +787,9 @@ fn transport_factory(platform: Platform, _channel: &str) -> TransportFactory {
 		Platform::Twitch => Box::new(|| Box::new(TwitchIrcTransport::new())),
 		Platform::YouTube => {
 			tracing::debug!("[app.ui] фабрика: реальный innertube-транспорт YouTube");
-			// Default = new() с expect: сборка reqwest-клиента практически
-			// не может упасть (TLS-инициализация).
-			Box::new(|| Box::new(crate::youtube::transport::YouTubeChatTransport::default()))
+			// Task 12: конструктор инфаллибельный — при неудаче сборки
+			// клиента транспорт в состоянии ошибки, задачи связи не паникуют.
+			Box::new(|| Box::new(crate::youtube::transport::YouTubeChatTransport::new()))
 		}
 		Platform::Kick => {
 			tracing::debug!("[app.ui] фабрика: реальный Pusher-транспорт Kick");
@@ -797,7 +797,7 @@ fn transport_factory(platform: Platform, _channel: &str) -> TransportFactory {
 		}
 		Platform::VkLive => {
 			tracing::debug!("[app.ui] фабрика: экспериментальный Centrifugo-транспорт VK");
-			Box::new(|| Box::new(crate::vk::transport::VkChatTransport::default()))
+			Box::new(|| Box::new(crate::vk::transport::VkChatTransport::new()))
 		}
 	}
 }

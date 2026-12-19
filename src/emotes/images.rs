@@ -16,11 +16,9 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use anyhow::Context as _;
-
-use crate::emotes::models::Provider;
+use crate::emotes::models::{EmoteError, Provider};
 
 /// Предохранитель памяти: не тянуть гигантские картинки.
 const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
@@ -31,6 +29,58 @@ const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 /// кадр рендера.
 const RETRY_INITIAL: Duration = Duration::from_secs(60);
 const RETRY_MAX: Duration = Duration::from_secs(600);
+
+/// Лимит дискового кеша картинок (Task 9): 512 МБ; при превышении
+/// старейшие по mtime файлы удаляются при старте приложения.
+pub const DISK_CACHE_LIMIT: u64 = 512 * 1024 * 1024;
+
+/// Файл кеша для чистки (Task 9): путь, размер, время модификации.
+#[derive(Debug, Clone)]
+struct DiskFile {
+	path: PathBuf,
+	size: u64,
+	modified: SystemTime,
+}
+
+/// План чистки (чистая функция, Task 9): пути к удалению — старейшие
+/// по mtime, пока суммарный размер не впишется в лимит.
+fn eviction_plan(mut files: Vec<DiskFile>, limit: u64) -> Vec<(PathBuf, u64)> {
+	let total: u64 = files.iter().map(|file| file.size).sum();
+	if total <= limit {
+		return Vec::new();
+	}
+	files.sort_by_key(|file| file.modified);
+	let mut remaining = total;
+	let mut doomed = Vec::new();
+	for file in files {
+		if remaining <= limit {
+			break;
+		}
+		remaining = remaining.saturating_sub(file.size);
+		doomed.push((file.path, file.size));
+	}
+	doomed
+}
+
+/// Рекурсивный сбор файлов каталога; ошибки чтения — пропускаем
+/// (чистка не должна падать из-за одной битой записи).
+fn collect_files(dir: &Path, files: &mut Vec<DiskFile>) {
+	let Ok(entries) = fs::read_dir(dir) else {
+		return;
+	};
+	for entry in entries.flatten() {
+		let path = entry.path();
+		if path.is_dir() {
+			collect_files(&path, files);
+		} else if let Ok(meta) = entry.metadata() {
+			files.push(DiskFile {
+				path,
+				size: meta.len(),
+				modified: meta.modified().unwrap_or(UNIX_EPOCH),
+			});
+		}
+	}
+}
 
 /// Состояние неудачных попыток URL (Task 6).
 #[derive(Debug, Clone)]
@@ -112,6 +162,41 @@ impl ImageCache {
 			.remove(url);
 	}
 
+	/// Чистка дискового кеша по mtime LRU (Task 9): удаляет старейшие
+	/// файлы, пока суммарный размер не впишется в `limit`. Синхронная
+	/// файловая работа — вызывать из фоновых задач (spawn_blocking).
+	pub fn evict_disk(&self, limit: u64) {
+		let mut files = Vec::new();
+		collect_files(&self.root, &mut files);
+		let total: u64 = files.iter().map(|file| file.size).sum();
+		if total <= limit {
+			tracing::debug!(
+				root = %self.root.display(),
+				total_bytes = total,
+				"[emotes.cache] дисковый кеш картинок в пределах лимита"
+			);
+			return;
+		}
+
+		let doomed = eviction_plan(files, limit);
+		let mut removed = 0u64;
+		let mut removed_bytes = 0u64;
+		for (path, size) in doomed {
+			if fs::remove_file(&path).is_ok() {
+				removed += 1;
+				removed_bytes += size;
+			}
+		}
+		if removed > 0 {
+			tracing::info!(
+				removed,
+				removed_bytes,
+				limit,
+				"[emotes.cache] очищено {removed} файлов, {removed_bytes} байт (лимит {limit})"
+			);
+		}
+	}
+
 	/// Неудачная загрузка (Task 6): записать в негативный кеш с
 	/// экспоненциальным backoff (RETRY_INITIAL → 2× → …, потолок RETRY_MAX).
 	pub fn mark_failed(&self, url: &str) {
@@ -138,23 +223,21 @@ impl ImageCache {
 	/// Скачать и атомно положить на место (temp → rename: обрыв не оставит
 	/// битый файл под финальным именем). Вызывается из tokio-задачи —
 	/// reqwest требует tokio-контекст.
-	pub async fn download(&self, url: &str, path: PathBuf) -> anyhow::Result<()> {
+	pub async fn download(&self, url: &str, path: PathBuf) -> Result<(), EmoteError> {
 		let response = self.http.get(url).send().await?.error_for_status()?;
 		// Task 7: не буферизуем тело целиком до проверки лимита —
 		// content-length отклоняем сразу, дальше читаем чанками и
 		// обрываем при превышении (сломанный CDN не всплеснет RAM).
-		if let Some(len) = response.content_length() {
-			if len as usize > MAX_IMAGE_BYTES {
-				anyhow::bail!(
-					"картинка {url}: content-length {len} превышает лимит {MAX_IMAGE_BYTES}"
-				);
-			}
+		if response
+			.content_length()
+			.is_some_and(|len| len as usize > MAX_IMAGE_BYTES)
+		{
+			return Err(EmoteError::TooLarge(response.content_length().unwrap_or(0)));
 		}
 		let mut bytes = Vec::new();
 		let mut response = response;
 		while let Some(chunk) = response.chunk().await? {
-			append_capped(&mut bytes, &chunk)
-				.with_context(|| format!("картинка {url}: превышен лимит"))?;
+			append_capped(&mut bytes, &chunk)?;
 		}
 		if let Some(parent) = path.parent() {
 			fs::create_dir_all(parent)?;
@@ -168,9 +251,9 @@ impl ImageCache {
 
 /// Добавить чанк с ограничением суммарного размера (Task 7): превышение
 /// лимита — ошибка; тело не буферизуется дальше лимита.
-fn append_capped(bytes: &mut Vec<u8>, chunk: &[u8]) -> anyhow::Result<()> {
+fn append_capped(bytes: &mut Vec<u8>, chunk: &[u8]) -> Result<(), EmoteError> {
 	if bytes.len() + chunk.len() > MAX_IMAGE_BYTES {
-		anyhow::bail!("картинка превысила лимит {MAX_IMAGE_BYTES} байт (обрыв по ходу загрузки)");
+		return Err(EmoteError::TooLarge((bytes.len() + chunk.len()) as u64));
 	}
 	bytes.extend_from_slice(chunk);
 	Ok(())
@@ -254,6 +337,78 @@ mod tests {
 	}
 
 	#[test]
+	fn eviction_plan_picks_oldest_until_within_limit() {
+		// Task 9 (чистая функция): порядок строго по mtime, лимит
+		// соблюдается; свежие файлы не попадают в план.
+		let file = |name: &str, size: u64, secs: u64| DiskFile {
+			path: PathBuf::from(name),
+			size,
+			modified: UNIX_EPOCH + Duration::from_secs(secs),
+		};
+		let files = vec![file("old", 100, 1), file("mid", 100, 2), file("new", 50, 3)];
+
+		// Лимит 150: удалить old (100) → остаток 150 ≤ лимит — стоп.
+		let plan = eviction_plan(files.clone(), 150);
+		assert_eq!(plan.len(), 1);
+		assert_eq!(plan[0].0, PathBuf::from("old"));
+
+		// Лимит 120: old + mid (остаток 100 ≤ 120), new не трогаем.
+		let plan = eviction_plan(files.clone(), 120);
+		assert_eq!(plan.len(), 2);
+		assert_eq!(plan[0].0, PathBuf::from("old"));
+		assert_eq!(plan[1].0, PathBuf::from("mid"));
+
+		// В пределах лимита — план пуст.
+		assert!(eviction_plan(files, 10 * 1024 * 1024).is_empty());
+	}
+
+	#[test]
+	fn disk_eviction_removes_files_until_within_limit() {
+		// Task 9 (FS smoke): после чистки суммарный размер вписывается
+		// в лимит независимо от порядка чтения каталога.
+		let root = std::env::temp_dir().join(format!(
+			"povly-evict-test-{}-{}",
+			std::process::id(),
+			std::time::SystemTime::now()
+				.duration_since(std::time::UNIX_EPOCH)
+				.unwrap()
+				.as_nanos()
+		));
+		let cache = ImageCache {
+			root: root.clone(),
+			http: reqwest::Client::new(),
+			in_flight: Mutex::new(HashSet::new()),
+			failures: Mutex::new(HashMap::new()),
+			retry_initial: RETRY_INITIAL,
+		};
+		fs::create_dir_all(&root).unwrap();
+		for name in ["a.bin", "b.bin", "c.bin"] {
+			fs::write(root.join(name), vec![0u8; 100]).unwrap();
+		}
+
+		// Лимит 150 при трёх файлах по 100 байт: два удаляются.
+		cache.evict_disk(150);
+		let survivors: Vec<&str> = ["a.bin", "b.bin", "c.bin"]
+			.iter()
+			.filter(|name| root.join(name).exists())
+			.copied()
+			.collect();
+		assert_eq!(survivors.len(), 1, "выжил ровно один файл: {survivors:?}");
+
+		// В пределах лимита — ничего не трогается.
+		cache.evict_disk(10 * 1024 * 1024);
+		assert_eq!(
+			["a.bin", "b.bin", "c.bin"]
+				.iter()
+				.filter(|name| root.join(name).exists())
+				.count(),
+			1
+		);
+
+		let _ = fs::remove_dir_all(&root);
+	}
+
+	#[test]
 	fn append_capped_aborts_at_limit() {
 		// Task 7: чанки сверх лимита — ошибка, ровно лимит — ок.
 		let mut bytes = Vec::new();
@@ -261,7 +416,7 @@ mod tests {
 		append_capped(&mut bytes, &chunk).expect("первая половина");
 		append_capped(&mut bytes, &chunk).expect("ровно лимит");
 		let err = append_capped(&mut bytes, b"x").expect_err("превышение лимита");
-		assert!(err.to_string().contains("лимит"));
+		assert!(err.to_string().contains("слишком большая"), "текст: {err}");
 	}
 
 	#[test]

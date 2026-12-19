@@ -770,9 +770,11 @@ impl ChatTransport for KickChatTransport {
 	}
 
 	async fn disconnect(&mut self) -> Result<(), TransportError> {
-		if let Some(state) = self.connected.take() {
+		if let Some(mut state) = self.connected.take() {
 			tracing::info!(slug = %state.slug, "[kick.connect] отключение");
-			// Дроп split()-каналов закроет WS; явный Close не обязателен.
+			// Task 11: явный WS Close — сервер видит штатный обрыв, а не
+			// RST (меньше поводов для WAF-триггеров Kick).
+			let _ = state.sink.send(WsMessage::Close(None)).await;
 		}
 		Ok(())
 	}

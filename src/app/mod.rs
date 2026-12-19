@@ -189,6 +189,62 @@ pub fn run() {
 			});
 			tracing::debug!("[app.init] хаб чата создан");
 
+			// 2.1. Graceful shutdown (Task 11): при закрытии приложения —
+			// штатный disconnect всех связей с общим таймаутом 2 c:
+			// WS close-фреймы (kick/vk/eventsub), IRC part (twitch).
+			// Abort задач (ConnectionCtl::drop) остаётся страховкой.
+			{
+				let hub = cx.global::<HubGlobal>().hub.clone();
+				let tokio_handle = cx.global::<TokioGlobal>().0.handle().clone();
+				let subscription = cx.on_app_quit(move |_cx| {
+					let hub = hub.clone();
+					let tokio_handle = tokio_handle.clone();
+					async move {
+						tracing::info!("[app.shutdown] graceful-закрытие связей");
+						let mut replies = Vec::new();
+						{
+							let mut guard = hub.lock().unwrap();
+							for key in guard.connections() {
+								match guard.disconnect_request(&key) {
+									Ok(reply) => replies.push((key, reply)),
+									Err(err) => tracing::warn!(
+										"[app.shutdown] связь {} уже не отвечает: {err}",
+										key.label()
+									),
+								}
+							}
+						}
+						let deadline =
+							std::time::Instant::now() + std::time::Duration::from_secs(2);
+						for (key, reply) in replies {
+							let remaining =
+								deadline.saturating_duration_since(std::time::Instant::now());
+							match tokio::time::timeout(remaining, reply).await {
+								Ok(Ok(Ok(()))) => {
+									tracing::info!("[app.shutdown] {} закрыта", key.label());
+								}
+								Ok(Ok(Err(err))) => tracing::warn!(
+									"[app.shutdown] {}: транспорт сообщил об ошибке: {err}",
+									key.label()
+								),
+								Ok(Err(_)) => tracing::warn!(
+									"[app.shutdown] {}: задача связи не ответила",
+									key.label()
+								),
+								Err(_elapsed) => tracing::warn!(
+									"[app.shutdown] {}: таймаут закрытия — обрываем",
+									key.label()
+								),
+							}
+						}
+						let _ = &tokio_handle; // контекст рантайма для oneshot/timeout
+						tracing::info!("[app.shutdown] связи закрыты (или оборваны по таймауту)");
+					}
+				});
+				// Подписка живёт до конца приложения — не отписываемся.
+				std::mem::forget(subscription);
+			}
+
 			// 3. Состояние приложения (демо-сообщения до первого подключения).
 			let state_entity = cx.new(|_| AppState::new().with_demo());
 			cx.set_global(StateGlobal {
@@ -199,6 +255,14 @@ pub fn run() {
 			// (Composition Root). Сама загрузка глобальных наборов —
 			// фоновая, в корневом view (ui/main.rs).
 			cx.set_global(emote_global(&shared_http));
+			// Task 9: чистка дискового кеша картинок при старте —
+			// блокирующая файловая работа в spawn_blocking, запуск не ждём.
+			let images = cx.global::<EmoteGlobal>().images.clone();
+			cx.global::<TokioGlobal>()
+				.0
+				.handle()
+				.clone()
+				.spawn_blocking(move || images.evict_disk(crate::emotes::images::DISK_CACHE_LIMIT));
 
 			// 3.2. Досье (Task 19): учётные данные Helix. Файла может не
 			// быть — это норма: карточка деградирует до локальной истории;

@@ -23,6 +23,11 @@ use crate::emotes::models::{EmoteError, EmoteScope, EmoteSet, Provider};
 /// (точечная инвалидация — по событиям провайдера, будущая фаза).
 pub const DEFAULT_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
+/// Верхняя граница записей памяти (Task 9): посещённых каналов ×
+/// провайдеров; при превышении вытесняются старейшие по времени
+/// загрузки (приближённый LRU — без касаний при get).
+const MAX_MEMORY_ENTRIES: usize = 1024;
+
 /// Ключ кеша: провайдер × область.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct CacheKey {
@@ -50,6 +55,8 @@ pub struct EmoteCache {
 	/// работает только память (деградация, не ошибка).
 	disk_root: Option<PathBuf>,
 	memory: Mutex<HashMap<CacheKey, MemoryEntry>>,
+	/// Лимит записей памяти (Task 9; инъекция для тестов).
+	max_entries: usize,
 }
 
 impl Default for EmoteCache {
@@ -73,6 +80,7 @@ impl EmoteCache {
 			ttl: DEFAULT_TTL,
 			disk_root,
 			memory: Mutex::new(HashMap::new()),
+			max_entries: MAX_MEMORY_ENTRIES,
 		}
 	}
 
@@ -87,6 +95,13 @@ impl EmoteCache {
 	/// расположения).
 	pub fn with_root(mut self, root: PathBuf) -> Self {
 		self.disk_root = Some(root);
+		self
+	}
+
+	/// Переопределить лимит записей памяти (тесты Task 9).
+	#[cfg(test)]
+	fn with_max_entries(mut self, max_entries: usize) -> Self {
+		self.max_entries = max_entries;
 		self
 	}
 
@@ -129,6 +144,7 @@ impl EmoteCache {
 					set: set.clone(),
 				},
 			);
+			self.enforce_memory_cap();
 			return Some(set);
 		}
 
@@ -159,6 +175,7 @@ impl EmoteCache {
 			count = set.len(),
 			"[emotes.cache] набор сохранён в память"
 		);
+		self.enforce_memory_cap();
 
 		let Some(root) = &self.disk_root else {
 			return;
@@ -340,6 +357,32 @@ impl EmoteCache {
 	fn lock_memory(&self) -> MutexGuard<'_, HashMap<CacheKey, MemoryEntry>> {
 		self.memory.lock().unwrap_or_else(PoisonError::into_inner)
 	}
+
+	/// Вытеснение по лимиту записей памяти (Task 9): старейшие по
+	/// времени загрузки удаляются первыми.
+	fn enforce_memory_cap(&self) {
+		let mut memory = self.lock_memory();
+		if memory.len() <= self.max_entries {
+			return;
+		}
+		let mut by_age: Vec<(CacheKey, Instant)> = memory
+			.iter()
+			.map(|(key, entry)| (key.clone(), entry.loaded_at))
+			.collect();
+		by_age.sort_by_key(|(_, loaded_at)| *loaded_at);
+		let excess = memory.len() - self.max_entries;
+		let mut removed = 0usize;
+		for (key, _) in by_age.into_iter().take(excess) {
+			if memory.remove(&key).is_some() {
+				removed += 1;
+			}
+		}
+		tracing::info!(
+			removed,
+			cap = self.max_entries,
+			"[emotes.cache] память вытеснена по лимиту: удалено {removed} записей"
+		);
+	}
 }
 
 /// Текущее время в секундах от UNIX epoch; `0`, если системные часы
@@ -414,7 +457,9 @@ mod tests {
 	#[test]
 	fn ttl_zero_marks_entry_stale() {
 		let root = temp_root("ttl");
-		let cache = EmoteCache::new().with_root(root.clone()).with_ttl(Duration::ZERO);
+		let cache = EmoteCache::new()
+			.with_root(root.clone())
+			.with_ttl(Duration::ZERO);
 		cache.put(Provider::Bttv, &test_set());
 
 		assert!(
@@ -463,6 +508,53 @@ mod tests {
 
 		assert!(cache.get(Provider::Bttv, &EmoteScope::Global).is_none());
 		assert!(!root.exists());
+
+		let _ = fs::remove_dir_all(&root);
+	}
+
+	#[test]
+	fn memory_cap_evicts_oldest_entries() {
+		// Task 9: превышение лимита записей вытесняет старейшие по
+		// времени загрузки, лимит соблюдается.
+		let root = temp_root("cap");
+		let cache = EmoteCache::new()
+			.with_root(root.clone())
+			.with_max_entries(2);
+		let set_for = |code: &str| {
+			let emote = Emote::new(
+				Provider::Bttv,
+				format!("id-{code}"),
+				code,
+				[(1, "https://cdn.test/x.png".to_owned())],
+			)
+			.expect("тестовый смайл валиден");
+			EmoteSet::new(EmoteScope::Channel(code.to_owned()), vec![emote])
+		};
+		cache.put(Provider::Bttv, &set_for("a"));
+		std::thread::sleep(Duration::from_millis(5));
+		cache.put(Provider::Bttv, &set_for("b"));
+		std::thread::sleep(Duration::from_millis(5));
+		cache.put(Provider::Bttv, &set_for("c"));
+		std::thread::sleep(Duration::from_millis(5));
+		cache.put(Provider::Bttv, &set_for("d"));
+
+		let memory = cache.lock_memory();
+		assert_eq!(memory.len(), 2, "лимит записей соблюдён");
+		let scopes: Vec<String> = memory
+			.keys()
+			.map(|key| match &key.scope {
+				EmoteScope::Channel(s) => s.clone(),
+				EmoteScope::Global => "global".to_owned(),
+			})
+			.collect();
+		assert!(scopes.contains(&"c".to_owned()), "свежие живы: {scopes:?}");
+		assert!(scopes.contains(&"d".to_owned()), "свежие живы: {scopes:?}");
+		assert!(!scopes.contains(&"a".to_owned()), "старейшая вытеснена");
+		assert!(
+			!scopes.contains(&"b".to_owned()),
+			"вторая старейшая вытеснена"
+		);
+		drop(memory);
 
 		let _ = fs::remove_dir_all(&root);
 	}

@@ -92,26 +92,41 @@ struct Connected {
 
 /// Транспорт VK Видео Live (экспериментальный).
 pub struct VkChatTransport {
-	http: reqwest::Client,
+	http: Option<reqwest::Client>,
+	/// Ошибка сборки клиента (Task 12): connect() сразу даёт Err.
+	init_error: Option<TransportError>,
 	connected: Option<Connected>,
 }
 
 impl VkChatTransport {
-	/// Клиент с браузерным UA и таймаутом на REST-запросы.
-	pub fn new() -> Result<Self, TransportError> {
-		let http = reqwest::Client::builder()
+	/// Клиент с браузерным UA и таймаутом на REST-запросы. Инфаллибельный
+	/// (Task 12): при неудаче сборки клиент транспорт уходит в состояние
+	/// ошибки вместо паники в tokio-задаче связи.
+	pub fn new() -> Self {
+		match reqwest::Client::builder()
 			.user_agent(BROWSER_UA)
 			.timeout(Duration::from_secs(15))
 			.build()
-			.map_err(|err| {
-				tracing::error!(%err, "[vk.transport] не удалось собрать reqwest::Client");
-				TransportError::Connection(format!("client: {err}"))
-			})?;
-		tracing::debug!("[vk.transport] транспорт создан");
-		Ok(Self {
-			http,
-			connected: None,
-		})
+		{
+			Ok(http) => {
+				tracing::debug!("[vk.transport] транспорт создан");
+				Self {
+					http: Some(http),
+					init_error: None,
+					connected: None,
+				}
+			}
+			Err(err) => {
+				tracing::error!(
+					"[vk.transport] клиент не собран — транспорт в состоянии ошибки: {err}"
+				);
+				Self {
+					http: None,
+					init_error: Some(TransportError::Connection(format!("client: {err}"))),
+					connected: None,
+				}
+			}
+		}
 	}
 
 	/// Клиент снаружи (переиспользование общего из Composition Root).
@@ -120,7 +135,8 @@ impl VkChatTransport {
 	pub fn with_client(http: reqwest::Client) -> Self {
 		tracing::debug!("[vk.transport] транспорт создан (общий HTTP-клиент)");
 		Self {
-			http,
+			http: Some(http),
+			init_error: None,
 			connected: None,
 		}
 	}
@@ -141,9 +157,12 @@ impl VkChatTransport {
 
 	/// `publicWebSocketChannel` из блога канала — хвост после `:`.
 	async fn blog_ws_channel(&self, slug: &str) -> Result<String, TransportError> {
-		let url = format!("{API_BASE}/blog/{slug}");
-		let response = self
+		let http = self
 			.http
+			.as_ref()
+			.expect("http-клиент есть при отсутствии init_error");
+		let url = format!("{API_BASE}/blog/{slug}");
+		let response = http
 			.get(&url)
 			.header("Origin", ORIGIN)
 			.header("Referer", format!("{ORIGIN}/{slug}/"))
@@ -182,9 +201,12 @@ impl VkChatTransport {
 
 	/// Анонимный токен connect-кадра из `/ws/connect`.
 	async fn ws_connect_token(&self) -> Result<String, TransportError> {
-		let url = format!("{API_BASE}/ws/connect");
-		let response = self
+		let http = self
 			.http
+			.as_ref()
+			.expect("http-клиент есть при отсутствии init_error");
+		let url = format!("{API_BASE}/ws/connect");
+		let response = http
 			.get(&url)
 			.header("Origin", ORIGIN)
 			.send()
@@ -562,6 +584,10 @@ fn map_message_v8(data: &VkMessageV8Data, slug: &str) -> Result<ChatEvent, Strin
 #[async_trait]
 impl ChatTransport for VkChatTransport {
 	async fn connect(&mut self, channel: &str) -> Result<(), TransportError> {
+		// Task 12: ошибка сборки клиента — Err, не паника.
+		if let Some(err) = &self.init_error {
+			return Err(TransportError::Connection(err.to_string()));
+		}
 		if self.connected.is_some() {
 			return Err(TransportError::AlreadyConnected(channel.to_owned()));
 		}
@@ -587,9 +613,10 @@ impl ChatTransport for VkChatTransport {
 	}
 
 	async fn disconnect(&mut self) -> Result<(), TransportError> {
-		if let Some(state) = self.connected.take() {
+		if let Some(mut state) = self.connected.take() {
 			tracing::info!(slug = %state.slug, "[vk.connect] отключение");
-			// Каналы split() закроют WS при дропе состояния.
+			// Task 11: явный WS Close — штатный обрыв вместо RST.
+			let _ = state.sink.send(WsMessage::Close(None)).await;
 		}
 		Ok(())
 	}
@@ -720,14 +747,6 @@ impl ChatTransport for VkChatTransport {
 	}
 }
 
-impl Default for VkChatTransport {
-	/// Default = `new()` с expect: сборка reqwest-клиента практически
-	/// не может упасть (TLS-инициализация) — паттерн youtube/kick.
-	fn default() -> Self {
-		Self::new().expect("reqwest::Client собран")
-	}
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -786,6 +805,21 @@ mod tests {
 		};
 		// ChatMessage::new тримит текст — хвостовой пробел блока отбрасывается.
 		assert_eq!(message.text(), "текст с");
+	}
+
+	#[test]
+	fn init_error_is_reported_without_panic() {
+		// Task 12: неудачная сборка клиента — состояние ошибки, не паника:
+		// connect даёт Err, next_event завершает поток (None).
+		let mut transport = VkChatTransport {
+			http: None,
+			init_error: Some(TransportError::Connection("тест-сборки".to_owned())),
+			connected: None,
+		};
+		let err = futures::executor::block_on(transport.connect("chan")).unwrap_err();
+		assert!(matches!(err, TransportError::Connection(_)));
+
+		assert!(futures::executor::block_on(transport.next_event()).is_none());
 	}
 
 	#[tokio::test]

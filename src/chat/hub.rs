@@ -251,6 +251,15 @@ impl ChatHub {
 /// Пейлоад паники (Task 1: паники адаптеров/фабрик не убивают задачу).
 type PanicPayload = Box<dyn std::any::Any + Send>;
 
+/// Jitter backoff (Task 10): ±20% случайного отклонения от номинала,
+/// чтобы N связей не реконнектились синхронно (thundering herd).
+/// Источник случайности — `RandomState` (сид из ОС, без внешних крейтов).
+fn with_jitter(delay_ms: u64) -> u64 {
+	use std::hash::{BuildHasher as _, Hasher as _};
+	let percent = 80 + (std::hash::RandomState::new().build_hasher().finish() % 41);
+	(delay_ms.saturating_mul(percent)) / 100
+}
+
 /// Await-вызов, устойчивый к панике: паника адаптера — это ошибка
 /// соединения, а не смерть задачи связи (Task 1).
 async fn caught<T>(fut: impl std::future::Future<Output = T>) -> Result<T, PanicPayload> {
@@ -334,8 +343,11 @@ async fn run_connection(
 
 		// Фаза «подключение»: первая попытка сразу, дальше — с задержкой.
 		if attempt > 0 {
+			// Task 10: jitter ±20% от номинала — связи не барабанят в
+			// сервер синхронно после общего обрыва.
+			let delay = with_jitter(delay_ms);
 			tracing::warn!(
-				"[chat.hub] {label}: переподключение через {delay_ms} мс (попытка {})",
+				"[chat.hub] {label}: переподключение через {delay} мс (попытка {})",
 				attempt + 1
 			);
 			tokio::select! {
@@ -345,7 +357,7 @@ async fn run_connection(
 					}
 					continue;
 				}
-				_ = tokio::time::sleep(std::time::Duration::from_millis(delay_ms)) => {}
+				_ = tokio::time::sleep(std::time::Duration::from_millis(delay)) => {}
 			}
 		}
 		attempt += 1;
@@ -840,5 +852,28 @@ mod tests {
 			next_event(&mut event_rx).await,
 			ChatEvent::Disconnected { .. }
 		));
+	}
+
+	#[test]
+	fn jitter_stays_within_twenty_percent_and_varies() {
+		// Task 10: отклонение в границах ±20% от номинала; на серии
+		// вызовов значения варьируются (не вырождается в константу).
+		for nominal in [1_000u64, 5_000, 30_000] {
+			let mut samples: Vec<u64> = (0..50).map(|_| with_jitter(nominal)).collect();
+			for actual in &samples {
+				assert!(
+					*actual >= nominal * 80 / 100 && *actual <= nominal * 120 / 100,
+					"jitter {actual} вне границ [{}, {}] для номинала {nominal}",
+					nominal * 80 / 100,
+					nominal * 120 / 100
+				);
+			}
+			samples.sort_unstable();
+			samples.dedup();
+			assert!(
+				samples.len() > 1,
+				"jitter вырожден в константу для {nominal}"
+			);
+		}
 	}
 }

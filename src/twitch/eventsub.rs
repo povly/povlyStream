@@ -452,16 +452,21 @@ impl EventSubClient {
 				}
 				IncomingFrame::Reconnect => {
 					tracing::info!("[twitch.eventsub] сервер просит reconnect — новая сессия");
+					// Task 11: штатный Close вместо RST.
+					let _ = sink.send(WsMessage::Close(None)).await;
 					return Ok(());
 				}
 				IncomingFrame::Revocation => {
 					// Подписки отозваны (например, потерян scope): пересоздадим
 					// их в следующей сессии — наружу как обычный разрыв.
 					tracing::warn!("[twitch.eventsub] подписка отозвана сервером");
+					let _ = sink.send(WsMessage::Close(None)).await;
 					return Ok(());
 				}
 				IncomingFrame::Disconnect(reason) => {
 					tracing::warn!("[twitch.eventsub] disconnect: {reason}");
+					// Task 11: вежливый Close навстречу закрывающемуся серверу.
+					let _ = sink.send(WsMessage::Close(None)).await;
 					return Ok(());
 				}
 				IncomingFrame::Other(kind) => {
@@ -565,7 +570,14 @@ impl EventSubClient {
 			.map_err(|err| EventSubError::Ws(format!("POST подписки: {err}")))?;
 
 		let status = response.status().as_u16();
-		let text = response.text().await.unwrap_or_default();
+		// Task 12: тело ошибки — диагностика 4xx/5xx подписки; не глотаем.
+		let text = match response.text().await {
+			Ok(text) => text,
+			Err(err) => {
+				tracing::warn!("[twitch.eventsub] тело ошибки подписки не прочитано: {err}");
+				String::new()
+			}
+		};
 
 		match status {
 			// Подписка создана; total_cost из тела не нужен (лимиты считаем грубо).

@@ -35,6 +35,10 @@ pub enum EmoteError {
 	Serialization(#[from] serde_json::Error),
 	#[error("ошибка провайдера смайлов: {0}")]
 	Provider(String),
+	#[error("ошибка HTTP: {0}")]
+	Http(#[from] reqwest::Error),
+	#[error("картинка слишком большая: {0} байт")]
+	TooLarge(u64),
 }
 
 /// Провайдер кастомных смайлов. Ключ кеша и логов; вариант `SevenTv`

@@ -182,8 +182,18 @@ impl HelixCredentials {
 			std::fs::create_dir_all(parent)?;
 			#[cfg(unix)]
 			{
+				// Task 12: широкий каталог с токеном — заметная дыра;
+				// не глотаем ошибку выставления 0700.
 				use std::os::unix::fs::PermissionsExt as _;
-				let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+				if let Err(err) =
+					std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))
+				{
+					tracing::warn!(
+						path = %parent.display(),
+						%err,
+						"[twitch.helix] не удалось выставить 0700 на каталог с токеном"
+					);
+				}
 			}
 		}
 
@@ -254,18 +264,11 @@ impl TwitchUser {
 		let candidate = self.created_at.get(..10).unwrap_or_default();
 		let bytes = candidate.as_bytes();
 		let looks_like_date = bytes.len() == 10
-			&& bytes
-				.iter()
-				.enumerate()
-				.all(|(index, byte)| match index {
-					4 | 7 => *byte == b'-',
-					_ => byte.is_ascii_digit(),
-				});
-		if looks_like_date {
-			candidate
-		} else {
-			""
-		}
+			&& bytes.iter().enumerate().all(|(index, byte)| match index {
+				4 | 7 => *byte == b'-',
+				_ => byte.is_ascii_digit(),
+			});
+		if looks_like_date { candidate } else { "" }
 	}
 }
 
@@ -478,10 +481,14 @@ impl HelixClient {
 	/// пользователя самого токена. Нужен как `moderator_user_id` в
 	/// подписках EventSub (Task 18).
 	pub async fn me(&self) -> Result<TwitchUser, HelixError> {
-		let users = self.get_json::<UsersResponse>("/helix/users", &[]).await?.data;
-		let user = users.into_iter().next().ok_or_else(|| {
-			HelixError::Parse("GET /helix/users: пустой data".to_owned())
-		})?;
+		let users = self
+			.get_json::<UsersResponse>("/helix/users", &[])
+			.await?
+			.data;
+		let user = users
+			.into_iter()
+			.next()
+			.ok_or_else(|| HelixError::Parse("GET /helix/users: пустой data".to_owned()))?;
 		tracing::debug!(login = %user.login, "[twitch.helix] владелец токена определён");
 		Ok(user)
 	}
@@ -536,7 +543,11 @@ mod tests {
 		assert_eq!(first.login, "twitchdev");
 		assert_eq!(first.display, "TwitchDev");
 		assert_eq!(first.created_at, "2016-12-14T20:32:28Z");
-		assert_eq!(first.created_date(), "2016-12-14", "первые 10 символов RFC3339");
+		assert_eq!(
+			first.created_date(),
+			"2016-12-14",
+			"первые 10 символов RFC3339"
+		);
 
 		// Необязательные поля могут быть пустыми; лишние поля API
 		// (view_count, broadcaster_type) serde молча отбрасывает.
