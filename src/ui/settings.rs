@@ -17,6 +17,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 
+use crate::infrastructure::updater;
 use crate::ui::theme;
 
 /// View окна настроек.
@@ -24,12 +25,20 @@ pub struct SettingsView {
 	/// Дублирует `ThemeMode` для состояния Switch (осознанно — читать
 	/// текущий режим темы напрямую gpui-kit не даёт).
 	dark: bool,
+	/// Тег новой версии, если найдена (появляется кнопка «Обновить до …»).
+	latest_version: Option<String>,
+	/// Идёт сетевая операция обновления — кнопки блокируются.
+	update_busy: bool,
 }
 
 impl SettingsView {
 	pub fn new() -> Self {
 		tracing::debug!("[ui.settings] окно настроек создано");
-		Self { dark: true }
+		Self {
+			dark: true,
+			latest_version: None,
+			update_busy: false,
+		}
 	}
 }
 
@@ -159,6 +168,418 @@ impl Render for SettingsView {
 			);
 		}
 
+		// Обновления (infrastructure/updater.rs): проверка по кнопке и
+		// установка с учётом способа установки — portable: самообновление,
+		// Windows: установщик, /usr/bin: подсказка + страница релизов.
+		let check_updates_button = {
+			let view = view.clone();
+			let busy = self.update_busy;
+			Button::new("check-updates")
+				.label(if busy {
+					"Проверяем…"
+				} else {
+					"Проверить обновления"
+				})
+				.on_click(move |_, window, cx| {
+					// Fn-замыкание: клонируем view на каждый вызов —
+					// внутренняя async-задача забирает свой клон.
+					let view = view.clone();
+					let http = cx.global::<crate::app::HelixGlobal>().http();
+					let tokio = cx.global::<crate::app::TokioGlobal>().0.handle().clone();
+					let window_handle = window.window_handle();
+					view.update(cx, |s, s_cx| {
+						s.update_busy = true;
+						s_cx.notify();
+					});
+					cx.spawn(async move |cx| {
+						let latest = tokio
+							.spawn(async move { updater::fetch_latest_tag(&http).await })
+							.await;
+						let latest = match latest {
+							Ok(Ok(tag)) => Some(tag),
+							Ok(Err(err)) => {
+								tracing::warn!("[ui.updates] проверка не удалась: {err:#}");
+								None
+							}
+							Err(err) => {
+								tracing::warn!("[ui.updates] задача проверки прервана: {err}");
+								None
+							}
+						};
+						let found = latest
+							.as_ref()
+							.map(|tag| updater::is_newer(tag, env!("CARGO_PKG_VERSION")))
+							.unwrap_or(false);
+						let has_any = latest.is_some();
+						cx.update(|app| {
+							view.update(app, |s, s_cx| {
+								s.update_busy = false;
+								s.latest_version = latest.filter(|tag| {
+									updater::is_newer(tag, env!("CARGO_PKG_VERSION"))
+								});
+								s_cx.notify();
+							});
+						});
+						if found {
+							notify_window(
+								window_handle,
+								cx,
+								NotificationType::Info,
+								"Найдена новая версия — кнопка «Обновить» здесь же",
+							);
+						} else if has_any {
+							notify_window(
+								window_handle,
+								cx,
+								NotificationType::Info,
+								"У вас последняя версия",
+							);
+						} else {
+							notify_window(
+								window_handle,
+								cx,
+								NotificationType::Error,
+								"Проверка не удалась (сеть?)",
+							);
+						}
+					})
+					.detach();
+				})
+		};
+		let mut updates_row = div().flex().flex_row().gap_2().child(check_updates_button);
+		if let Some(tag) = self.latest_version.clone() {
+			let view = view.clone();
+			let tag_label = tag.clone();
+			updates_row = updates_row.child(
+				Button::new("apply-update")
+					.label(format!("Обновить до {tag_label}"))
+					.on_click(move |_, window, cx| {
+						// Linux: канал доставки решает стратегию ДО скачивания.
+						// Приоритет — пакетный менеджер (pkexec GUI-пароль; при
+						// неудаче — терминал; если и там никак — подсказка с учётом
+						// канала: pacman/paru, apt, dnf, flatpak, install.sh).
+						if cfg!(target_os = "linux") {
+							let channel = updater::detect_channel();
+							match &channel {
+								updater::LinuxChannel::Flatpak => {
+									// Песочница: бинарник и терминалы хоста недоступны.
+									window.push_notification(
+										(
+											NotificationType::Warning,
+											"Установлено как Flatpak — обновляйте через центр приложений или flatpak update",
+										),
+										cx,
+									);
+									crate::infrastructure::opener::open_in_browser(&format!(
+										"https://github.com/{}/releases/latest",
+										updater::RELEASES_REPO
+									));
+									return;
+								}
+								updater::LinuxChannel::Pacman { package, helper } => {
+									// pacman/AUR требует TTY (интерактив paru + sudo).
+									match updater::spawn_channel_update_terminal(&channel) {
+										Ok(()) => {
+											window.push_notification(
+												(
+													NotificationType::Info,
+													format!(
+														"Открыл терминал: {} {} — введите пароль; после установки перезапустите приложение",
+														helper.as_deref().unwrap_or("sudo pacman"),
+														package
+													),
+												),
+												cx,
+											);
+										}
+										Err(err) => {
+											tracing::warn!(
+												"[ui.updates] терминал не открыт: {err:#}"
+											);
+											window.push_notification(
+												(
+													NotificationType::Warning,
+													format!(
+														"Не удалось открыть терминал ({err:#}) — страница релизов открыта"
+													),
+												),
+												cx,
+											);
+											crate::infrastructure::opener::open_in_browser(
+												&format!(
+													"https://github.com/{}/releases/latest",
+													updater::RELEASES_REPO
+												),
+											);
+										}
+									}
+									return;
+								}
+								updater::LinuxChannel::Unknown => {
+									window.push_notification(
+										(
+											NotificationType::Warning,
+											"Системная установка (/usr/bin) — обновите через install.sh --system",
+										),
+										cx,
+									);
+									crate::infrastructure::opener::open_in_browser(&format!(
+										"https://github.com/{}/releases/latest",
+										updater::RELEASES_REPO
+									));
+									return;
+								}
+								updater::LinuxChannel::Dpkg { .. }
+								| updater::LinuxChannel::Rpm { .. } => {
+									// pkexec GUI-пароль; при неудаче (нет агента polkit в
+									// Niri/Hyprland и т.п.) — откат в терминал.
+									let channel_task = channel.clone();
+									let view = view.clone();
+									let tokio =
+										cx.global::<crate::app::TokioGlobal>().0.handle().clone();
+									let window_handle = window.window_handle();
+									view.update(cx, |s, s_cx| {
+										s.update_busy = true;
+										s_cx.notify();
+									});
+									window.push_notification(
+										(
+											NotificationType::Info,
+											"Обновляем через пакетный менеджер — polkit запросит пароль…",
+										),
+										cx,
+									);
+									cx.spawn(async move |cx| {
+										let result = tokio
+											.spawn_blocking(move || {
+												updater::run_channel_update(&channel_task)
+											})
+											.await;
+										match result {
+											Ok(Ok(_)) => {
+												notify_window(
+													window_handle,
+													cx,
+													NotificationType::Success,
+													"Обновлено через пакетный менеджер — перезапустите povly-stream",
+												);
+												let _ = cx.update(|app| {
+													view.update(app, |s, s_cx| {
+														s.update_busy = false;
+														s.latest_version = None;
+														s_cx.notify();
+													})
+												});
+											}
+											Ok(Err(err)) => {
+												// polkit мог быть не настроен (Niri/Hyprland)
+												// — откат: терминал с той же командой.
+												tracing::warn!(
+													"[ui.updates] pkexec не сработал: {err:#}"
+												);
+												match updater::spawn_channel_update_terminal(
+													&channel,
+												) {
+													Ok(()) => {
+														notify_window(
+															window_handle,
+															cx,
+															NotificationType::Info,
+															"polkit недоступен — открыл терминал с командой обновления; введите пароль",
+														);
+													}
+													Err(term_err) => {
+														tracing::warn!(
+															"[ui.updates] терминал не открыт: {term_err:#}"
+														);
+														notify_window(
+															window_handle,
+															cx,
+															NotificationType::Error,
+															format!(
+																"Обновление не удалось: {err:#} — страница релизов открыта"
+															),
+														);
+														crate::infrastructure::opener::open_in_browser(&format!(
+															"https://github.com/{}/releases/latest",
+															updater::RELEASES_REPO
+														));
+													}
+												}
+												let _ = cx.update(|app| {
+													view.update(app, |s, s_cx| {
+														s.update_busy = false;
+														s_cx.notify();
+													})
+												});
+											}
+											Err(join_err) => {
+												notify_window(
+													window_handle,
+													cx,
+													NotificationType::Error,
+													format!(
+														"Задача обновления прервана: {join_err}"
+													),
+												);
+												let _ = cx.update(|app| {
+													view.update(app, |s, s_cx| {
+														s.update_busy = false;
+														s_cx.notify();
+													})
+												});
+											}
+										}
+									})
+									.detach();
+									return;
+								}
+								updater::LinuxChannel::Portable => {}
+							}
+						}
+						// Fn-замыкание: клонируем view на каждый вызов.
+						let view = view.clone();
+						let http = cx.global::<crate::app::HelixGlobal>().http();
+						let tokio = cx.global::<crate::app::TokioGlobal>().0.handle().clone();
+						let window_handle = window.window_handle();
+						let tag = tag_label.clone();
+						view.update(cx, |s, s_cx| {
+							s.update_busy = true;
+							s_cx.notify();
+						});
+						window.push_notification(
+							(NotificationType::Info, format!("Скачиваем {tag}…")),
+							cx,
+						);
+						cx.spawn(async move |cx| {
+							let downloaded = tokio
+								.spawn(async move { updater::download_update(&http, &tag).await })
+								.await;
+							let archive = match downloaded {
+								Ok(Ok(path)) => path,
+								Ok(Err(err)) => {
+									tracing::warn!("[ui.updates] скачивание не удалось: {err:#}");
+									notify_window(
+										window_handle,
+										cx,
+										NotificationType::Error,
+										format!("Обновление не удалось: {err:#}"),
+									);
+									let _ = cx.update(|app| {
+										view.update(app, |s, s_cx| {
+											s.update_busy = false;
+											s_cx.notify();
+										})
+									});
+									return;
+								}
+								Err(err) => {
+									tracing::warn!(
+										"[ui.updates] задача скачивания прервана: {err}"
+									);
+									notify_window(
+										window_handle,
+										cx,
+										NotificationType::Error,
+										"Задача скачивания прервана",
+									);
+									let _ = cx.update(|app| {
+										view.update(app, |s, s_cx| {
+											s.update_busy = false;
+											s_cx.notify();
+										})
+									});
+									return;
+								}
+							};
+
+							// Установка по платформе/способу (updater.rs).
+							if cfg!(target_os = "windows") {
+								let installed = tokio
+									.spawn_blocking(move || updater::run_installer(&archive))
+									.await;
+								match installed {
+									Ok(Ok(())) => {
+										notify_window(
+											window_handle,
+											cx,
+											NotificationType::Success,
+											"Установщик запущен — приложение закроется",
+										);
+										let _ = cx.update(|app| app.quit());
+									}
+									_ => {
+										notify_window(
+											window_handle,
+											cx,
+											NotificationType::Error,
+											"Не удалось запустить установщик",
+										);
+										let _ = cx.update(|app| {
+											view.update(app, |s, s_cx| {
+												s.update_busy = false;
+												s_cx.notify();
+											})
+										});
+									}
+								}
+								return;
+							}
+
+							{
+								// Linux portable / macOS: распаковать и заменить бинарник.
+								let applied = tokio
+									.spawn_blocking(move || updater::apply_archive(&archive))
+									.await;
+								match applied {
+									Ok(Ok(())) => {
+										notify_window(
+											window_handle,
+											cx,
+											NotificationType::Success,
+											"Обновлено — перезапустите povly-stream",
+										);
+										let _ = cx.update(|app| app.quit());
+									}
+									Ok(Err(err)) => {
+										tracing::warn!(
+											"[ui.updates] установка не удалась: {err:#}"
+										);
+										notify_window(
+											window_handle,
+											cx,
+											NotificationType::Error,
+											format!("Установка не удалась: {err:#}"),
+										);
+										let _ = cx.update(|app| {
+											view.update(app, |s, s_cx| {
+												s.update_busy = false;
+												s_cx.notify();
+											})
+										});
+									}
+									Err(err) => {
+										notify_window(
+											window_handle,
+											cx,
+											NotificationType::Error,
+											format!("Задача установки прервана: {err}"),
+										);
+										let _ = cx.update(|app| {
+											view.update(app, |s, s_cx| {
+												s.update_busy = false;
+												s_cx.notify();
+											})
+										});
+									}
+								}
+							}
+						})
+						.detach();
+					}),
+			);
+		}
+
 		div()
 			.flex()
 			.flex_col()
@@ -195,6 +616,11 @@ impl Render for SettingsView {
 							.overflow_y_scroll()
 							.child(grid),
 					)
+					.child(div().text_color(muted).child(format!(
+						"Обновления — текущая версия {} (проверка при старте и по кнопке)",
+						env!("CARGO_PKG_VERSION")
+					)))
+					.child(updates_row)
 					.child(
 						div()
 							.text_color(muted)
@@ -221,8 +647,22 @@ impl Render for SettingsView {
 /// Открыть отдельное окно настроек (можно несколько — каждое независимо).
 pub fn open_settings_window(cx: &mut App) {
 	tracing::info!("[ui.settings] открытие окна настроек");
-	open_window(TitleBar::window_options(), cx, |_, cx| {
-		cx.new(|_| SettingsView::new())
-	})
-	.detach_and_log_err(cx);
+	let mut options = TitleBar::window_options();
+	// Тот же app_id, что у главного окна: таскбар группирует все окна
+	// приложения под одной иконкой (см. app/mod.rs).
+	options.app_id = Some("povly-stream".into());
+	open_window(options, cx, |_, cx| cx.new(|_| SettingsView::new())).detach_and_log_err(cx);
+}
+
+/// Уведомление в конкретное окно из фоновой задачи обновления.
+fn notify_window(
+	window_handle: gpui_kit::AnyWindowHandle,
+	cx: &mut gpui_kit::AsyncApp,
+	kind: NotificationType,
+	text: impl Into<String>,
+) {
+	use gpui_kit::AppContext as _;
+	let _ = cx.update_window(window_handle, |_, window, cx| {
+		window.push_notification((kind, text.into()), cx);
+	});
 }

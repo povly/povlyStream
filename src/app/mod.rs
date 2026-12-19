@@ -117,6 +117,10 @@ pub fn run() {
 		.run(|cx| {
 			init(cx);
 
+			// Отложенная замена бинарника от прошлого обновления (.old):
+			// запущенный exe нельзя перезаписать — updater переименовывает.
+			crate::infrastructure::updater::cleanup_old_binary();
+
 			// 0. Темы: bootstrap из поставки themes/ (рядом с бинарником,
 			// она же в релизных архивах) в каталог пользователя + слежение
 			// за каталогом + восстановление последней выбранной темы.
@@ -267,10 +271,47 @@ pub fn run() {
 				titlebar.title = Some("PovlyStream".into());
 			}
 			window_options.inactive_frame_interval = None;
+			// Идентичность окна для таскбара: app_id (Wayland: xdg_toplevel,
+			// X11: WM_CLASS) обязан совпадать со StartupWMClass в
+			// packaging/linux/povly-stream.desktop — иначе композитор не
+			// сопоставит окно с иконкой povly-stream из hicolor (2026-12-19).
+			window_options.app_id = Some("povly-stream".into());
 			open_window(window_options, cx, |window, cx| {
 				cx.new(|cx| BaseRender::new(event_rx, window.window_handle(), cx))
 			})
 			.detach_and_log_err(cx);
+
+			// CI/профилирование: POVLY_AUTOQUIT_SECS=N — штатный авто-выход
+			// через N секунд. Нужен headless-сбору PGO-профиля
+			// (.github/workflows/pgo.yml: Xvfb-прогон, profraw пишется только
+			// при корректном завершении) и smoke-проверкам сборок.
+			// Без переменной — не активна.
+			if let Ok(secs) = std::env::var("POVLY_AUTOQUIT_SECS")
+				&& let Ok(secs) = secs.parse::<u64>()
+				&& secs > 0
+			{
+				tracing::info!("[app.init] авто-выход через {secs} c (POVLY_AUTOQUIT_SECS)");
+				cx.spawn(async move |cx| {
+					let executor = cx.update(|app| app.background_executor().clone());
+					executor.timer(Duration::from_secs(secs)).await;
+					cx.update(|app| app.quit());
+					tracing::info!("[app.quit] авто-выход выполнен");
+				})
+				.detach();
+			}
+
+			// Проверка обновлений: тихо, раз за запуск; уведомление в
+			// главное окно при новой версии. Самообновления нет — обновление
+			// штатным способом платформы (infrastructure/update_check.rs,
+			// docs/packaging.md).
+			if let Some(main_window) = cx.windows().pop() {
+				crate::infrastructure::update_check::spawn(
+					cx,
+					shared_http.clone(),
+					cx.global::<TokioGlobal>().0.handle().clone(),
+					main_window,
+				);
+			}
 		});
 }
 

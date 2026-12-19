@@ -609,7 +609,7 @@ impl Render for BaseRender {
 		// 9. TitleBar: заголовок + тумблер «только чат» (иконка меняется)
 		// + кнопка настроек. Контролы окна (закрыть/растянуть) рисует gpui-kit.
 		let view_toggle = view.clone();
-		let title_bar = TitleBar::new()
+		let mut title_bar = TitleBar::new()
 			// Логотип + имя приложения. Иконка вшита rust-embed'ом
 			// (assets/ целиком), путь — от корня каталога assets.
 			// Свой flex-контейнер: у TitleBar нет gap между детьми.
@@ -629,6 +629,11 @@ impl Render for BaseRender {
 					} else {
 						IconName::PanelRightClose
 					})
+					.tooltip(if self.chat_only {
+						"Показать весь интерфейс"
+					} else {
+						"Только чат"
+					})
 					.on_click(move |_, _window, cx| {
 						view_toggle.update(cx, |root, rcx| {
 							root.chat_only = !root.chat_only;
@@ -636,14 +641,34 @@ impl Render for BaseRender {
 							rcx.notify();
 						});
 					}),
-			)
-			.child(
-				Button::new("open-settings")
-					.icon(IconName::Settings)
+			);
+
+		// Индикатор обновления: появляется, когда проверка при старте
+		// нашла новую версию (infrastructure/update_check.rs). Клик —
+		// открывает настройки, раздел «Обновления».
+		if let Some(tag) = cx
+			.try_global::<crate::infrastructure::updater::UpdateGlobal>()
+			.and_then(|state| state.latest.clone())
+		{
+			title_bar = title_bar.child(
+				Button::new("open-updates")
+					.label(format!("⬆ {tag}"))
+					.tooltip(format!(
+						"Доступна новая версия {tag} — открыть настройки обновления"
+					))
 					.on_click(move |_, _window, cx| {
 						crate::ui::settings::open_settings_window(cx);
 					}),
 			);
+		}
+		title_bar = title_bar.child(
+			Button::new("open-settings")
+				.icon(IconName::Settings)
+				.tooltip("Настройки")
+				.on_click(move |_, _window, cx| {
+					crate::ui::settings::open_settings_window(cx);
+				}),
+		);
 
 		// 10. Корень: TitleBar → (сайдбар? + чат-область).
 		let body = div()

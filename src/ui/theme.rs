@@ -46,17 +46,18 @@ pub fn init_themes(cx: &mut App) {
 		);
 	}
 
-	match seed_themes_dir() {
-		Some(seed) => {
-			let copied = bootstrap_seed(&seed, &user_dir);
-			tracing::info!(
-				"[ui.theme] поставка тем: {} (новых наборов скопировано: {copied})",
-				seed.display()
-			);
-		}
-		None => tracing::warn!(
-			"[ui.theme] каталог поставки themes/ не найден — темы только из каталога пользователя"
-		),
+	let seeds = seed_themes_dirs();
+	if seeds.is_empty() {
+		tracing::warn!(
+			"[ui.theme] каталоги поставки themes/ не найдены — темы только из каталога пользователя"
+		);
+	}
+	for seed in seeds {
+		let copied = bootstrap_seed(&seed, &user_dir);
+		tracing::info!(
+			"[ui.theme] поставка тем: {} (новых наборов скопировано: {copied})",
+			seed.display()
+		);
 	}
 
 	// Реестр смотрит каталог пользователя: новые/изменённые JSON
@@ -113,7 +114,7 @@ fn restore_theme(cx: &mut App) {
 /// Каталог поставки тем: cwd/themes → рядом с бинарником → корень
 /// проекта из target/… → системный /usr/share (в релизных архивах
 /// themes/ рядом; в пакетах .deb/.rpm — /usr/share/povly-stream/themes).
-fn seed_themes_dir() -> Option<PathBuf> {
+fn seed_themes_dirs() -> Vec<PathBuf> {
 	let mut candidates = vec![PathBuf::from("themes")];
 	if let Ok(exe) = std::env::current_exe()
 		&& let Some(dir) = exe.parent()
@@ -121,10 +122,16 @@ fn seed_themes_dir() -> Option<PathBuf> {
 		candidates.push(dir.join("themes"));
 		candidates.push(dir.join("../../themes"));
 	}
+	if let Some(data) = dirs::data_dir() {
+		candidates.push(data.join("povly-stream").join("themes"));
+	}
 	// FHS-пакеты (.deb/.rpm): бинарник в /usr/bin, темы в /usr/share.
 	// На Windows/macOS путь не существует — кандидат тихо пропускается.
 	candidates.push(PathBuf::from("/usr/share/povly-stream/themes"));
-	candidates.into_iter().find(|path| path.is_dir())
+	candidates
+		.into_iter()
+		.filter(|path| path.is_dir())
+		.collect()
 }
 
 /// Каталог тем пользователя: `<config_dir>/povly-stream/themes` —
