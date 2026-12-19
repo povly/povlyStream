@@ -24,13 +24,15 @@ povly-stream/
 │   ├── chat/             # ядро чата (фича): модели, порт ChatTransport, хаб
 │   ├── emotes/           # смайлы BTTV/7TV/FFZ: модели, порт EmoteProvider, кеш (память+диск)
 │   ├── infrastructure/   # кросс-модульная инфраструктура: логирование, HTTP-мост gpui→reqwest
+│   ├── kick/             # адаптер Kick: публичный API канала + Pusher-транспорт чата, фикстуры
 │   ├── state/            # AppState: сообщения + статусы связей (Entity)
-│   ├── twitch/           # адаптер Twitch (IRC, twitch-irc) — единственный знающий крейт
+│   ├── twitch/           # адаптер Twitch (IRC twitch-irc, Helix REST, EventSub WS) — единственный знающий API Twitch
+│   ├── youtube/          # адаптер YouTube (innertube без токена): bootstrap, модели live_chat, транспорт + фикстуры
 │   └── ui/               # UI-модуль (gpui-kit / gpui-component)
 │       ├── main.rs       # корневой view: сайдбар, вкладки, чат, подключения
 │       ├── platforms.rs  # реэкспорт доменного Platform + цвета/подсказки, LinkState
 │       ├── view_models.rs# вкладки-фильтры (Tab)
-│       ├── views/        # chat_panel: рендер списка сообщений
+│       ├── views/        # chat_panel + user_card: рендер чата и карточки зрителя
 │       ├── chat.rs       # заготовка (пустой файл)
 │       └── theme.rs      # заготовка акцентов (пустой файл)
 ├── docs/                 # документация (integrations.md и др.)
@@ -53,6 +55,8 @@ povly-stream/
 | `src/app/mod.rs` | Запуск GPUI-платформы, окно, корневой view |
 | `src/chat/` | Ядро чата: модели (`models.rs`), порт `ChatTransport` + `MockTransport` (`transport.rs`) |
 | `src/emotes/` | Смайлы: модели (`models.rs`), порт `EmoteProvider` (`provider.rs`), кеш память+диск (`cache.rs`) |
+| `src/youtube/` | YouTube-чат (innertube, без токена): `bootstrap.rs` → `transport.rs` (порт `ChatTransport`), модели, фикстуры |
+| `src/kick/` | Kick-чат: `api.rs` (публичный API канала) → Pusher-транспорт `transport.rs` |
 | `src/infrastructure/logging.rs` | Инициализация логов: tracing + мост `log` (gpui) |
 | `Cargo.toml` | Манифест пакета: имя, версия, зависимости |
 | `opencode.json` | Конфигурация MCP-серверов проекта |

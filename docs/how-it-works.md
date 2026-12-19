@@ -143,17 +143,33 @@ GitHub и filesystem MCP для агента. Ключ — **плейсхолд�
 разобрано в `docs/ui.md` §6 (актор на связь, backoff, парные Connected/Disconnected),
 поэлементный разбор — `docs/src-reference.md`.
 
-**Уже в коде (фазы 1–2 плана):**
+**Уже в коде:**
 1. **Ядро** — домен с валидацией, порт `ChatTransport`, хаб с backoff, `AppState`.
 2. **Twitch** — `TwitchIrcTransport`: анонимный вход (чтение без токена), маппинг
-   PRIVMSG/Notice/UserNotice, служебные IRC-сообщения отфильтрованы.
+   PRIVMSG/Notice/UserNotice, служебные IRC-сообщения отфильтрованы; досье
+   зрителя — Helix REST + EventSub WS (`src/twitch/`), карточка в `ui/views/user_card.rs`.
 3. **UI чата** — подключения из сайдбара, вкладки, «только чат», уведомления,
    темы (каталог `themes/`), окно настроек.
+4. **Смайлы** — `src/emotes/`: BTTV/7TV/FFZ, двухуровневый кеш, токенизация
+   сообщений с нативными смайлами (URL-картинки для YouTube/Kick).
+5. **YouTube** — `src/youtube/` (разбор ниже).
+6. **Kick** — `src/kick/`: публичный API канала (`api.rs`) + Pusher-транспорт чата.
 
-**Дальше по плану:** `emotes/` (BTTV/7TV/FFZ + кеш, фаза 3), досье зрителя
-(Helix + EventSub, фаза 4), YouTube innertube (фаза 5), Kick Pusher (фаза 6),
-VK (фаза 7). Токены — файл 0600 или keyring, в логах только маски. Отправка
-сообщений и бот povlyBot — будущая фаза авторизации (Backlog плана).
+**YouTube-модуль (`src/youtube/`):** подключение начинается с `bootstrap` —
+`GET youtube.com/watch?v=<id>` или `GET /@<handle>/live` (редирект на активный
+стрим), UA как у браузера, cookie `CONSENT=YES+` (EU) и `PREF=tz=`; из HTML
+`ytInitialData` и `ytcfg` (`INNERTUBE_API_KEY`, `INNERTUBE_CONTEXT`) достаются
+аккуратным сканом сбалансированных `{...}` с подсчётом скобок (не жадный regex).
+Транспорт (`transport.rs`) поллит `POST youtubei/v1/live_chat/get_live_chat`,
+пейсинг — пауза **ровно `timeoutMs`** из ответа: дедлайн сохраняется между
+вызовами `next_event`, поэтому интервал не может стать быстрее. Суперчат,
+стикеры и мембершип становятся системными сообщениями; пустой `continuations`
+— конец стрима (`None`, хаб перезапускает транспорт с backoff); `send` даёт
+`Unsupported` — MVP читает чат, без отправки.
+
+**Дальше по плану:** VK Video Live (фаза 7, экспериментально). Токены — файл
+0600 или keyring, в логах только маски. Отправка сообщений и бот povlyBot —
+будущая фаза авторизации (Backlog плана).
 
 ## 8. FAQ
 

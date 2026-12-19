@@ -14,7 +14,8 @@
 | UI-фреймворк | gpui-kit (экосистема GPUI / Zed) | 1.0.0 |
 | Интеграция | twitch-irc (клиент IRC-чата Twitch) | 6.2.0 |
 | Кеш путей | dirs (`cache_dir` для кеша смайлов) | 6 |
-| HTTP gpui-мост | http_client (`gpui-pre-http-client`) + http + bytes | 0.3 / 1 / 1 |
+| HTTP gpui-мост | http_client (алиас `gpui_http_client`) + http + bytes | 0.3 / 1 / 1 |
+| WS-клиент | tokio-tungstenite (rustls) — EventSub Twitch, Pusher Kick | 0.28 |
 | Сборка | Cargo | — |
 
 ## Структура
