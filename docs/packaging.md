@@ -1,6 +1,6 @@
 # Пакетные менеджеры: интеграция по дистрибутивам
 
-> Модель «два репозитория»: исходники приватные (`povlyStream`), релизы
+> Модель «два репозитория»: исходники публичные (`povlyStream`, с 2026-12-20), релизы
 > публичные (`povly-stream-releases`). Каналы потребляют **готовые
 > артефакты** — исходники нигде не нужны. Автоматизация после первой
 > (ручной) подачи: `.github/workflows/package-managers.yml` срабатывает
@@ -42,7 +42,7 @@ manifest, metainfo и ревью — см. `packaging/flathub/README.md`.
 ### Шаг 0. Релизный репозиторий и первый релиз (база для всего)
 
 1. Создать **публичный** репозиторий `povly-stream-releases` (пустой).
-2. В приватном `povlyStream`: **Settings → Secrets and variables → Actions**:
+2. В `povly/povly-stream`: **Settings → Secrets and variables → Actions**:
    - Variable `POVLY_RELEASES_REPO` = `povly/povly-stream-releases`;
    - Secret `POVLY_RELEASES_TOKEN` — PAT (classic) со скоупом `repo`,
      владелец = аккаунт, который может пушить в релизный репо.
@@ -253,7 +253,7 @@ appimage.github.io) — подача отдельным PR, отложена д�
 ### Fedora — COPR (опционально)
 
 SRPM собирает `packaging/rpm/build_srpm.sh` (docker fedora); `Source0`
-spec'а — публичный URL релиза, поэтому приватные исходники не мешают.
+spec'а — публичный URL релиза; исходники тоже публичны, так что COPR без ограничений.
 Загрузка SRPM в COPR — вручную (автоматизации нет).
 
 ## Flatpak и Snap — статус
