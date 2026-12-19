@@ -592,8 +592,15 @@ impl Render for BaseRender {
 		let title_bar = TitleBar::new()
 			// Логотип + имя приложения. Иконка вшита rust-embed'ом
 			// (assets/ целиком), путь — от корня каталога assets.
-			.child(img("icon/povly-stream-128.png").size(px(16.)))
-			.child(Label::new("PovlyStream"))
+			// Свой flex-контейнер: у TitleBar нет gap между детьми.
+			.child(
+				div()
+					.flex()
+					.items_center()
+					.gap_2()
+					.child(img("icon/povly-stream-128.png").size(px(16.)))
+					.child(Label::new("PovlyStream")),
+			)
 			.child(div().flex_1())
 			.child(
 				Button::new("toggle-chat-only")
