@@ -11,6 +11,8 @@ use std::time::Duration;
 
 use gpui_kit::{component::ThemeRegistry, component::TitleBar, component::init, *};
 
+use futures::FutureExt as _;
+
 use crate::chat::hub::{Backoff, ChatHub};
 use crate::emotes::bttv::BttvProvider;
 use crate::emotes::cache::EmoteCache;
@@ -195,10 +197,11 @@ pub fn run() {
 			// Abort задач (ConnectionCtl::drop) остаётся страховкой.
 			{
 				let hub = cx.global::<HubGlobal>().hub.clone();
-				let tokio_handle = cx.global::<TokioGlobal>().0.handle().clone();
-				let subscription = cx.on_app_quit(move |_cx| {
+				let subscription = cx.on_app_quit(move |app| {
 					let hub = hub.clone();
-					let tokio_handle = tokio_handle.clone();
+					// Таймер — исполнителя gpui (Task 4-фикс: tokio::time
+					// в gpui-задаче паникует «no reactor running»).
+					let bg = app.background_executor().clone();
 					async move {
 						tracing::info!("[app.shutdown] graceful-закрытие связей");
 						let mut replies = Vec::new();
@@ -219,25 +222,30 @@ pub fn run() {
 						for (key, reply) in replies {
 							let remaining =
 								deadline.saturating_duration_since(std::time::Instant::now());
-							match tokio::time::timeout(remaining, reply).await {
-								Ok(Ok(Ok(()))) => {
-									tracing::info!("[app.shutdown] {} закрыта", key.label());
+							let mut timer = bg.timer(remaining).fuse();
+							let mut reply = reply.fuse();
+							futures::select! {
+								res = reply => match res {
+									Ok(Ok(())) => {
+										tracing::info!("[app.shutdown] {} закрыта", key.label());
+									}
+									Ok(Err(err)) => tracing::warn!(
+										"[app.shutdown] {}: транспорт сообщил об ошибке: {err}",
+										key.label()
+									),
+									Err(_) => tracing::warn!(
+										"[app.shutdown] {}: задача связи не ответила",
+										key.label()
+									),
+								},
+								() = timer => {
+									tracing::warn!(
+										"[app.shutdown] {}: таймаут закрытия — обрываем",
+										key.label()
+									);
 								}
-								Ok(Ok(Err(err))) => tracing::warn!(
-									"[app.shutdown] {}: транспорт сообщил об ошибке: {err}",
-									key.label()
-								),
-								Ok(Err(_)) => tracing::warn!(
-									"[app.shutdown] {}: задача связи не ответила",
-									key.label()
-								),
-								Err(_elapsed) => tracing::warn!(
-									"[app.shutdown] {}: таймаут закрытия — обрываем",
-									key.label()
-								),
 							}
 						}
-						let _ = &tokio_handle; // контекст рантайма для oneshot/timeout
 						tracing::info!("[app.shutdown] связи закрыты (или оборваны по таймауту)");
 					}
 				});

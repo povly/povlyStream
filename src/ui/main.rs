@@ -16,6 +16,8 @@ use gpui_kit::component::{
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use futures::FutureExt as _;
+
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 
@@ -596,19 +598,27 @@ fn connect_button(
 						let view = view.clone();
 						let window_handle = window.window_handle();
 						cx.spawn(async move |cx| {
-							let result = match tokio::time::timeout(
-								std::time::Duration::from_secs(5),
-								reply,
-							)
-							.await
-							{
-								Ok(Ok(res)) => res,
-								Ok(Err(_)) => {
-									Err(crate::chat::transport::TransportError::Connection(
-										"задача связи не ответила".to_owned(),
-									))
-								}
-								Err(_elapsed) => {
+							// Фикс-регрессии (репорт 2026-12-19): tokio::time::timeout
+							// требует tokio-контекст, которого в gpui-задаче нет —
+							// паника «there is no reactor running». Таймер —
+							// исполнителя gpui (как в helix-контроллере app/mod.rs).
+							let mut timer = cx
+								.update(|app| {
+									app.background_executor()
+										.timer(std::time::Duration::from_secs(5))
+								})
+								.fuse();
+							let mut reply = reply.fuse();
+							let result = futures::select! {
+								res = reply => match res {
+									Ok(res) => res,
+									Err(_) => {
+										Err(crate::chat::transport::TransportError::Connection(
+											"задача связи не ответила".to_owned(),
+										))
+									}
+								},
+								() = timer => {
 									Err(crate::chat::transport::TransportError::Connection(
 										"таймаут отключения (5 с)".to_owned(),
 									))
@@ -684,20 +694,25 @@ fn connect_button(
 					Ok(reply) => {
 						cx.spawn(async move |_cx| {
 							// Offline уже поставлен; ответ ждём с таймаутом 5 c,
-							// чтобы gpui-задача не висела вечно.
-							let result = match tokio::time::timeout(
-								std::time::Duration::from_secs(5),
-								reply,
-							)
-							.await
-							{
-								Ok(Ok(res)) => res,
-								Ok(Err(_)) => {
-									Err(crate::chat::transport::TransportError::Connection(
-										"задача связи не ответила".to_owned(),
-									))
-								}
-								Err(_elapsed) => {
+							// чтобы gpui-задача не висела вечно. Таймер — gpui
+							// (tokio::time::timeout в gpui-задаче паникует).
+							let mut timer = _cx
+								.update(|app| {
+									app.background_executor()
+										.timer(std::time::Duration::from_secs(5))
+								})
+								.fuse();
+							let mut reply = reply.fuse();
+							let result = futures::select! {
+								res = reply => match res {
+									Ok(res) => res,
+									Err(_) => {
+										Err(crate::chat::transport::TransportError::Connection(
+											"задача связи не ответила".to_owned(),
+										))
+									}
+								},
+								() = timer => {
 									Err(crate::chat::transport::TransportError::Connection(
 										"таймаут отключения (5 с)".to_owned(),
 									))
