@@ -242,6 +242,9 @@ jobs:
           $version = $env:GITHUB_REF_NAME.TrimStart('v')
           $staging = "povly-stream-${{ matrix.target }}"
           & $iscc "/DAppVersion=$version" "/DStagingDir=$staging" "/DOutBase=$staging-setup" packaging\windows\installer.iss
+          # Inno кладёт результат в windows/ (OutputDir) — поднимаем в
+          # корень, чтобы попало в артефакт релиза.
+          Copy-Item "windows/$staging-setup.exe" -Destination .
 
       - uses: actions/upload-artifact@v4
         with:
