@@ -23,7 +23,7 @@ use futures::{SinkExt, StreamExt};
 use serde::Deserialize;
 use tokio_tungstenite::{
 	connect_async,
-	tungstenite::{client::IntoClientRequest, http::HeaderValue, Message as WsMessage},
+	tungstenite::{Message as WsMessage, client::IntoClientRequest, http::HeaderValue},
 };
 
 use crate::chat::models::{Author, ChatEvent, ChatMessage, Platform};
@@ -628,20 +628,25 @@ impl ChatTransport for VkChatTransport {
 				continue;
 			};
 			match event_type {
-				"message" => match serde_json::from_value::<VkMessageData>(event.clone()) {
-					Ok(data) => match map_message(&data, &state.slug) {
-						Ok(chat_event) => {
-							tracing::debug!("[vk.transport] сообщение чата");
-							return Some(chat_event);
+				// payload завёрнут в поле data: {type, data:{author, data:[blocks], isPrivate}}
+				// (наблюдение 2026-12-19, живой лог) — распаковываем.
+				"message" => {
+					let payload = event.get("data").cloned().unwrap_or_default();
+					match serde_json::from_value::<VkMessageData>(payload) {
+						Ok(data) => match map_message(&data, &state.slug) {
+							Ok(chat_event) => {
+								tracing::debug!("[vk.transport] сообщение чата");
+								return Some(chat_event);
+							}
+							Err(reason) => {
+								tracing::debug!(%reason, "[vk.transport] сообщение отбраковано")
+							}
+						},
+						Err(err) => {
+							tracing::warn!(%err, "[vk.transport] v1-сообщение не разобрано — смена контракта?")
 						}
-						Err(reason) => {
-							tracing::debug!(%reason, "[vk.transport] сообщение отбраковано")
-						}
-					},
-					Err(err) => {
-						tracing::warn!(%err, "[vk.transport] сообщение не разобрано — смена контракта?")
 					}
-				},
+				}
 				"message_v8" => match serde_json::from_value::<VkMessageV8Data>(event.clone()) {
 					Ok(data) => match map_message_v8(&data, &state.slug) {
 						Ok(chat_event) => {
