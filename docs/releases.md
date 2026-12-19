@@ -190,8 +190,9 @@ cargo build --release
 (`packaging/windows/installer.iss`, UTF-8 с BOM!). Версия тега прокидывается
 в оба (PKG_VERSION / /DAppVersion). VERSIONINFO в
 `packaging/windows/povly-stream.rc` (FILEVERSION и строки) обновляется руками.
-Иконка: мастер `assets/icon/povly-stream.svg` → PNG/ICO рендерит ImageMagick
-(`magick -background none … -resize …`; для .ico — `-define icon:auto-resize=…`).
+Иконка: мастер `assets/icon/povly-stream.png` — логотип 1024×1024
+(скруглённый квадрат, углы прозрачные). Размеры и .ico рендерит ImageMagick
+(`magick … -resize …`; для .ico — `-define icon:auto-resize=…`).
 OpenSSL в depends не указан: имя пакета (libssl3/libssl3t64) различается между
 релизами дистрибутивов, а библиотека есть везде из коробки.
 
