@@ -364,12 +364,18 @@ impl Render for BaseRender {
 			foreground: theme_colors.foreground,
 		};
 
-		// 4. Сайдбар: карточки платформ (точка статуса + поле канала + кнопка).
-		let mut sidebar = div().flex().flex_col().gap_2().p_2().child(
-			div()
-				.text_color(panel.foreground)
-				.child(self.online_counter(cx)),
-		);
+		// 4. Сайдбар: счётчик + ПРОКРУЧИВАЕМЫЙ список карточек платформ.
+		// Платформы будут добавляться (мультиплатформенный мультичат) —
+		// список обязан скроллиться, а не растягивать окно. Скролл-контейнер
+		// в gpui требует .id() (docs/gpui-kit.md §7) и цепочку flex_1/min_h_0.
+		let mut platform_list = div()
+			.id("platform-list")
+			.flex()
+			.flex_col()
+			.gap_2()
+			.flex_1()
+			.min_h_0()
+			.overflow_y_scroll();
 
 		for (idx, platform) in Platform::ALL.iter().enumerate() {
 			let link = self.state.read(cx).links[idx];
@@ -405,7 +411,7 @@ impl Render for BaseRender {
 
 			let connect = connect_button(view.clone(), idx, *platform, link, input.clone());
 
-			sidebar = sidebar.child(
+			platform_list = platform_list.child(
 				div()
 					.flex()
 					.flex_col()
@@ -419,6 +425,20 @@ impl Render for BaseRender {
 					.child(connect),
 			);
 		}
+
+		let sidebar = div()
+			.flex()
+			.flex_col()
+			.gap_2()
+			.p_2()
+			.h_full()
+			.min_h_0()
+			.child(
+				div()
+					.text_color(panel.foreground)
+					.child(self.online_counter(cx)),
+			)
+			.child(platform_list);
 
 		// 5. Вкладки: «Все» + по платформе; активная — с подчёркиванием.
 		// В режиме «только чат» вкладки скрыты.
