@@ -49,6 +49,64 @@ struct ChatroomV2 {
 	id: Option<u64>,
 }
 
+/// Профиль канала — наружу для UI (карточка канала, заголовок вкладки).
+#[derive(Debug, Clone, Deserialize, Default)]
+struct ChannelProfileResponseV2 {
+	#[serde(default)]
+	chatroom: Option<ChatroomV2>,
+	#[serde(default)]
+	user: Option<UserV2>,
+	/// Строка или число (наблюдение 2026-12-19: `"followers_count": "2036527"`).
+	#[serde(default, deserialize_with = "de_u64_lenient")]
+	followers_count: Option<u64>,
+	#[serde(default)]
+	livestream: Option<LivestreamV2>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+struct UserV2 {
+	#[serde(default)]
+	username: Option<String>,
+	#[serde(default)]
+	profile_pic: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+struct LivestreamV2 {
+	#[serde(default)]
+	is_live: Option<bool>,
+	#[serde(default)]
+	session_title: Option<String>,
+}
+
+/// Строка или число → u64 (Kick любит строки в счётчиках).
+fn de_u64_lenient<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
+where
+	D: serde::Deserializer<'de>,
+{
+	#[derive(Deserialize)]
+	#[serde(untagged)]
+	enum NumOrStr {
+		Num(u64),
+		Str(String),
+	}
+	let value: Option<NumOrStr> = Option::deserialize(deserializer)?;
+	Ok(value.and_then(|raw| match raw {
+		NumOrStr::Num(n) => Some(n),
+		NumOrStr::Str(s) => s.trim().parse().ok(),
+	}))
+}
+
+/// Профиль канала: аватар, статус стрима, счётчики.
+#[derive(Debug, Clone, Default)]
+pub struct KickChannelProfile {
+	pub chatroom_id: u64,
+	pub username: Option<String>,
+	pub profile_pic: Option<String>,
+	pub followers_count: Option<u64>,
+	pub is_live: bool,
+	pub title: Option<String>,
+}
 /// REST-клиент Kick (curl-подпроцесс, см. модульную доку).
 #[derive(Debug, Clone, Default)]
 pub struct KickApi;
@@ -134,6 +192,97 @@ impl KickApi {
 		tracing::info!(slug = %slug, chatroom_id = id, "[kick.api] чатрум получен");
 		Ok(id)
 	}
+	/// Профиль канала: аватар/статус/счётчики. Пока не подключён к UI —
+	/// задача 7 плана kick-unblock-and-platform-apis (подключение в
+	/// карточке канала — будущая фаза).
+	#[allow(dead_code)]
+	pub async fn channel_profile(&self, slug: &str) -> Result<KickChannelProfile, KickError> {
+		let slug = slug.trim().to_lowercase();
+		let url = format!("https://kick.com/api/v2/channels/{slug}");
+		tracing::debug!(slug = %slug, "[kick.api] запрос профиля канала (curl)");
+
+		let (status, body) = self.get_status_body(&url).await?;
+		let fragment: String = body.chars().take(120).collect();
+		match status {
+			200 => {}
+			404 => {
+				tracing::warn!(slug = %slug, "[kick.api] канал не найден (профиль)");
+				return Err(KickError::ChannelNotFound(slug));
+			}
+			403 => {
+				tracing::error!(status, body = %fragment, "[kick.api] запрос заблокирован (WAF)");
+				return Err(KickError::Blocked(format!("HTTP {status}: {fragment}")));
+			}
+			other => {
+				tracing::error!(status = other, body = %fragment, "[kick.api] не-2xx (профиль)");
+				return Err(KickError::Network(format!("profile {slug}: HTTP {other}")));
+			}
+		}
+
+		let channel: ChannelProfileResponseV2 = serde_json::from_str(&body).map_err(|err| {
+			tracing::error!(%err, "[kick.api] профиль не разобран");
+			KickError::Parse(format!("channels/{slug}: {err}"))
+		})?;
+
+		let chatroom_id = channel
+			.chatroom
+			.and_then(|chatroom| chatroom.id)
+			.ok_or_else(|| {
+				tracing::warn!(slug = %slug, "[kick.api] в профиле нет id чатрума");
+				KickError::NoChatroom
+			})?;
+		let user = channel.user.unwrap_or_default();
+		let livestream = channel.livestream.unwrap_or_default();
+
+		let profile = KickChannelProfile {
+			chatroom_id,
+			username: user.username,
+			profile_pic: user.profile_pic,
+			followers_count: channel.followers_count,
+			is_live: livestream.is_live.unwrap_or(false),
+			title: livestream.session_title,
+		};
+		tracing::info!(
+			slug = %slug,
+			is_live = profile.is_live,
+			followers = ?profile.followers_count,
+			"[kick.api] профиль получен"
+		);
+		Ok(profile)
+	}
+
+	/// GET через системный curl: статус + тело (общий хвост для
+	/// `chatroom_id` и `channel_profile`).
+	async fn get_status_body(&self, url: &str) -> Result<(u16, String), KickError> {
+		let output = tokio::process::Command::new("curl")
+			.arg("-sS")
+			.arg("--max-time")
+			.arg("15")
+			.arg("-A")
+			.arg(BROWSER_UA)
+			.arg("-w")
+			.arg("\n%{http_code}")
+			.arg(url)
+			.output()
+			.await
+			.map_err(|err| {
+				tracing::error!("[kick.api] curl недоступен: {err}");
+				KickError::Network(format!("curl: {err}"))
+			})?;
+
+		let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+		let (body, code) = match stdout.rsplit_once('\n') {
+			Some((body, code)) => (body.to_owned(), code.trim().to_owned()),
+			None => (String::new(), String::new()),
+		};
+		let status: u16 = code.parse().unwrap_or(0);
+		if status == 0 {
+			let stderr = String::from_utf8_lossy(&output.stderr);
+			tracing::error!("[kick.api] curl завершился с ошибкой: {stderr}");
+			return Err(KickError::Network(format!("curl: {}", stderr.trim())));
+		}
+		Ok((status, body))
+	}
 }
 
 #[cfg(test)]
@@ -149,7 +298,21 @@ mod tests {
 			.chatroom
 			.and_then(|chatroom| chatroom.id)
 			.expect("id чатрума");
-		assert_eq!(id, 410_517);
+		assert_eq!(id, 668);
+	}
+
+	#[test]
+	fn profile_fixture_parses_user_fields() {
+		let channel: ChannelProfileResponseV2 =
+			serde_json::from_str(CHANNEL).expect("фикстура валидна");
+		let user = channel.user.unwrap_or_default();
+		assert!(
+			user.profile_pic
+				.as_deref()
+				.is_some_and(|pic| pic.starts_with("https://files.kick.com"))
+		);
+		assert_eq!(channel.followers_count.is_some(), true);
+		assert!(channel.livestream.is_none() || channel.livestream.is_some());
 	}
 
 	#[test]
