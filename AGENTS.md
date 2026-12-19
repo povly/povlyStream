@@ -27,6 +27,7 @@ povly-stream/
 │   ├── kick/             # адаптер Kick: публичный API канала + Pusher-транспорт чата, фикстуры
 │   ├── state/            # AppState: сообщения + статусы связей (Entity)
 │   ├── twitch/           # адаптер Twitch (IRC twitch-irc, Helix REST, EventSub WS) — единственный знающий API Twitch
+│   ├── vk/               # адаптер VK Видео Live (экспериментально): Centrifugo v2, чтение анонимно
 │   ├── youtube/          # адаптер YouTube (innertube без токена): bootstrap, модели live_chat, транспорт + фикстуры
 │   └── ui/               # UI-модуль (gpui-kit / gpui-component)
 │       ├── main.rs       # корневой view: сайдбар, вкладки, чат, подключения
@@ -57,6 +58,7 @@ povly-stream/
 | `src/emotes/` | Смайлы: модели (`models.rs`), порт `EmoteProvider` (`provider.rs`), кеш память+диск (`cache.rs`) |
 | `src/youtube/` | YouTube-чат (innertube, без токена): `bootstrap.rs` → `transport.rs` (порт `ChatTransport`), модели, фикстуры |
 | `src/kick/` | Kick-чат: `api.rs` (публичный API канала) → Pusher-транспорт `transport.rs` |
+| `src/vk/` | VK Видео Live (экспериментально): `transport.rs` — Centrifugo v2, чтение анонимно |
 | `src/infrastructure/logging.rs` | Инициализация логов: tracing + мост `log` (gpui) |
 | `Cargo.toml` | Манифест пакета: имя, версия, зависимости |
 | `opencode.json` | Конфигурация MCP-серверов проекта |
@@ -65,7 +67,8 @@ povly-stream/
 
 | Документ | Путь | Описание |
 |----------|------|----------|
-| README | — | Отсутствует; можно создать через `/aif-docs` |
+| README | `README.md` | Лендинг: что это, сборка/запуск, `RUST_LOG`, токены, ссылки на доки |
+| Ресёрч API | `docs/research/` | заметки исследований: чужие чат-API (Twitch GQL, Kick, VK) |
 | Интеграции | `docs/integrations.md` | API платформ (Twitch/YouTube/Kick/VK), смайлы, пакеты |
 | Смайлы | `docs/emotes.md` | Архитектура модуля смайлов, вендор-патчи gpui, CPU/RAM-оптимизации |
 | Устройство UI | `docs/ui.md` | Разбор кода интерфейса для разработчика |

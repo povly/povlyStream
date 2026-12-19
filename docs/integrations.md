@@ -82,6 +82,8 @@
 
 ## 4. Kick
 
+> **Статус (2026-12-19): REST реализован — но через системный curl**: WAF Kick блокирует reqwest целиком по TLS-отпечатку (эмпирика: curl → 200, reqwest при любом TLS-стеке → 403). **WS-чат по схеме ниже заблокирован самой Kick** — миграция на Centrifugo (`wss://websockets.kick.com/viewer/v1/connect`), Pusher-ключ отозван на всех кластерах; чужие клиенты читают чат только браузерным контекстом (детали — `docs/research/api-notes.md`). `src/kick/transport.rs` реализован по схеме ниже и стартует при открытии доступа. Официальный API (`dev.kick.com`) анонимного чтения чата не даёт.
+
 Всё неофициально: API прикрыт Cloudflare — нужен реалистичный браузерный `User-Agent`; иногда помечают запросы как бот-трафик. Контракт менять не обещали, но и не гарантируют.
 
 1. Канал: `GET https://kick.com/api/v2/channels/<slug>` → `chatroom.id`, `livestream` (онлайн?), `user` (аватар и пр.).
@@ -91,15 +93,16 @@
 
 Крейт: `tokio-tungstenite` (rustls). Ребут/реконнект с экспоненциальным backoff. Альтернатива на будущее: у Kick заявлялся официальный публичный API — проверить на kick.com/dev на момент реализации.
 
-## 5. VK Play Live (VK Видео Live) — экспериментально
+## 5. VK Play Live (VK Видео Live) — реализовано, экспериментально
 
-Полностью неофициально, контракт нестабильный. Известная схема (проверить актуальность на момент реализации — сервис переехал под VK Видео):
+> **Статус (2026-12-19): реализовано** — `src/vk/transport.rs`. Официальный DevAPI (`dev.live.vkvideo.ru`) анонимное чтение чужого чата не покрывает: hook-события без сообщений чата, обязательная регистрация VK ID. Ниже — актуальная неофициальная схема (старая схема `hello`/`message`/`subscribe` + `chatToken` из страницы устарела); полный справочник — `docs/research/vk-live-chat-api.md`.
 
-1. `GET https://live.vkplay.ru/<channel>/` — в HTML/JSON-конфиге страницы искать `config`/`cdnData` → адрес чат-сервера (`ws://...`/`wss://...`) и `chatToken`.
-2. Подключиться к WebSocket чата (протокол JSON-сообщений: types `hello`/`message`/`subscribe`), подписаться на канал чата `channel_id`.
-3. Сообщения: type `message` с полем `data` (текст, автор, смайлы платформы).
+1. `GET https://api.live.vkvideo.ru/v1/blog/<channel>` → `publicWebSocketChannel` (формат `"...:<id>"`, брать хвост после `:`).
+2. `GET https://api.live.vkvideo.ru/v1/ws/connect` → `{token}` — анонимно, без Authorization.
+3. WebSocket `wss://pubsub.live.vkvideo.ru/connection/websocket?cf_protocol_version=v2`, заголовок `Origin: https://live.vkvideo.ru`; `connect{token, name:"js"}` → `subscribe{channel:"public-chat:<id>"}` (без токена); ping/pong — пустые кадры `{}`.
+4. Сообщения: `push.pub.data.type == "message"` — блоки `text`/`smile`/`mention`/`link`; чат живёт и без активного стрима.
 
-Референсы: JS-библиотеки `vkplay-live` / `@vbots/vkplay-live` (посмотреть их протокол). Вся логика — за feature-флагом, сломаться может в любой момент.
+Референс-реализация: `vklive-message-client@5.3.2` (github.com/thearturca). Отправка сообщений — только с пользовательским токеном (вне MVP). Контракт неофициальный, сломаться может в любой момент — модуль деградирует тихо (WARN).
 
 ## 6. Кастомные смайлы
 
