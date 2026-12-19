@@ -5,9 +5,11 @@ mod assets;
 mod chat;
 mod emotes;
 mod infrastructure;
+mod kick;
 mod state;
 mod twitch;
 mod ui;
+mod youtube;
 
 fn main() {
 	infrastructure::logging::init();

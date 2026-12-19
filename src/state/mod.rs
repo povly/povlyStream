@@ -8,6 +8,7 @@ use gpui_kit::{Entity, Global};
 
 use crate::chat::models::{ChatEvent, NativeEmote};
 use crate::emotes::tokenize::{EmoteDictionary, MessageSegment, segment_with_native};
+use crate::twitch::eventsub::SuspiciousStatus;
 use crate::ui::platforms::{LinkState, Platform};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -32,6 +33,10 @@ pub struct ChatMessageView {
 	pub id: usize,
 	pub platform: Platform,
 	pub author: String,
+	/// Логин автора (Twitch) — поиск профиля и истории в карточке (Task 19).
+	pub author_login: String,
+	/// user id автора — ключ статуса suspicious и точной истории карточки.
+	pub author_id: Option<String>,
 	/// Цвет автора от платформы (hex-строка "#RRGGBB"), если есть.
 	pub color: Option<String>,
 	pub text: String,
@@ -87,6 +92,10 @@ pub struct AppState {
 	/// Каналы, чей user id узнан впервые и ещё не загружен (drain-очередь
 	/// для pump'а, Task 15.7).
 	pending_channel_ids: Vec<String>,
+	/// Статусы «подозрительных» зрителей Twitch из EventSub (Task 18):
+	/// флаги Twitch (low-trust, ban evasion, bans в связанных каналах).
+	/// Ключ — Twitch user id; заполняется pump'ом EventSub-задачи.
+	suspicious: HashMap<String, SuspiciousStatus>,
 }
 
 impl AppState {
@@ -101,6 +110,7 @@ impl AppState {
 			pruned_total: 0,
 			twitch_channel_ids: HashMap::new(),
 			pending_channel_ids: Vec::new(),
+			suspicious: HashMap::new(),
 		}
 	}
 
@@ -139,6 +149,8 @@ impl AppState {
 		&mut self,
 		platform: Platform,
 		author: String,
+		author_login: String,
+		author_id: Option<String>,
 		color: Option<String>,
 		text: String,
 		system: bool,
@@ -153,6 +165,8 @@ impl AppState {
 			id,
 			platform,
 			author,
+			author_login,
+			author_id,
 			color,
 			text,
 			native_emotes,
@@ -187,6 +201,30 @@ impl AppState {
 		std::mem::take(&mut self.pending_channel_ids)
 	}
 
+	/// Обновить статус suspicious зрителя (событие EventSub, Task 18).
+	/// Вызывается из pump-задачи; notify делает вызывающий.
+	pub fn set_suspicious(&mut self, status: SuspiciousStatus) {
+		tracing::debug!(
+			user = %status.user_login,
+			shared_bans = status.shared_ban_channels,
+			"[app.state] статус suspicious обновлён"
+		);
+		self.suspicious.insert(status.user_id.clone(), status);
+	}
+
+	/// Статус suspicious по Twitch user id — карточка зрителя (Task 19).
+	pub fn suspicious_for(&self, user_id: &str) -> Option<&SuspiciousStatus> {
+		self.suspicious.get(user_id)
+	}
+
+	/// Известные Twitch user id каналов (значения карты Task 15.7) —
+	/// контроллер досье подписывает EventSub по ним (Task 18/19).
+	pub fn twitch_channel_ids(&self) -> Vec<String> {
+		let mut ids: Vec<String> = self.twitch_channel_ids.values().cloned().collect();
+		ids.sort();
+		ids
+	}
+
 	/// Применить событие хаба к состоянию. Логи отбраковки — WARN.
 	pub fn apply(&mut self, event: &ChatEvent) {
 		match event {
@@ -217,6 +255,8 @@ impl AppState {
 				self.push_view(
 					m.platform(),
 					m.author().display_name().to_owned(),
+					m.author().login.clone(),
+					Some(m.author().id.clone()),
 					m.author().color.clone(),
 					m.text().to_owned(),
 					false,
@@ -227,6 +267,8 @@ impl AppState {
 				self.push_view(
 					*platform,
 					String::new(),
+					String::new(),
+					None,
 					None,
 					text.clone(),
 					true,
@@ -256,6 +298,8 @@ impl AppState {
 			self.push_view(
 				platform,
 				author.to_owned(),
+				author.to_owned(),
+				None,
 				color.map(|c| c.to_owned()),
 				text.to_owned(),
 				false,

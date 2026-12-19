@@ -6,14 +6,19 @@
 
 use gpui_kit::component::{
 	button::Button,
+	input::{Input, InputState},
 	label::Label,
+	notification::NotificationType,
 	switch::Switch,
 	Theme, ThemeMode,
 	TitleBar,
+	WindowExt,
 };
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 
+use crate::app::HelixGlobal;
+use crate::twitch::helix::HelixCredentials;
 use crate::ui::theme;
 
 /// View окна настроек.
@@ -21,12 +26,20 @@ pub struct SettingsView {
 	/// Дублирует `ThemeMode` для состояния Switch (осознанно — читать
 	/// текущий режим темы напрямую gpui-kit не даёт).
 	dark: bool,
+	/// Поле Client-Id Helix (ленивое: нужен window) — Task 19.
+	client_id_input: Option<Entity<InputState>>,
+	/// Поле OAuth-токена Helix (ленивое). Значение никогда не логируется.
+	token_input: Option<Entity<InputState>>,
 }
 
 impl SettingsView {
 	pub fn new() -> Self {
 		tracing::debug!("[ui.settings] окно настроек создано");
-		Self { dark: true }
+		Self {
+			dark: true,
+			client_id_input: None,
+			token_input: None,
+		}
 	}
 }
 
@@ -37,10 +50,22 @@ impl Default for SettingsView {
 }
 
 impl Render for SettingsView {
-	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let theme_colors = &cx.theme().colors;
 		let (background, foreground, border) =
 			(theme_colors.background, theme_colors.foreground, theme_colors.border);
+
+		// Ленивые инпуты токена (InputState требует window) — Task 19.
+		if self.client_id_input.is_none() {
+			self.client_id_input = Some(cx.new(|cx| {
+				InputState::new(window, cx).placeholder("Client-Id приложения Twitch")
+			}));
+		}
+		if self.token_input.is_none() {
+			self.token_input = Some(cx.new(|cx| {
+				InputState::new(window, cx).placeholder("OAuth-токен (никогда не логируется)")
+			}));
+		}
 
 		let view = cx.entity();
 
@@ -75,6 +100,51 @@ impl Render for SettingsView {
 			);
 		}
 
+		// Twitch API (Task 19): сохранение учётных данных Helix. Токен
+		// пишется в файл 0600 и никогда не логируется.
+		let client_id_input = self.client_id_input.clone().expect("инпуты созданы выше");
+		let token_input = self.token_input.clone().expect("инпуты созданы выше");
+		let save_credentials = {
+			// Entity не Copy: клонируем в замыкание отдельно — сами поля
+			// ещё нужны render'у для Input::new.
+			let client_id_input = client_id_input.clone();
+			let token_input = token_input.clone();
+			Button::new("save-helix-credentials")
+			.label("Сохранить токен")
+			.on_click(move |_, window, cx| {
+				let client_id = client_id_input.read(cx).value().trim().to_string();
+				let token = token_input.read(cx).value().trim().to_string();
+				if client_id.is_empty() || token.is_empty() {
+					window.push_notification(
+						(NotificationType::Warning, "Заполните Client-Id и токен"),
+						cx,
+					);
+					return;
+				}
+				let credentials = HelixCredentials::new(client_id, token);
+				match credentials.save() {
+					Ok(path) => {
+						cx.global::<HelixGlobal>().set_credentials(credentials);
+						tracing::info!(
+							"[ui.settings] токен Helix сохранён в {} (0600)",
+							path.display()
+						);
+						window.push_notification(
+							(NotificationType::Success, "Токен сохранён — карточка зрителя подгрузит профиль"),
+							cx,
+						);
+					}
+					Err(err) => {
+						tracing::error!("[ui.settings] сохранение токена не удалось: {err}");
+						window.push_notification(
+							(NotificationType::Error, format!("Не удалось сохранить токен: {err}")),
+							cx,
+						);
+					}
+				}
+			})
+		};
+
 		div()
 			.flex()
 			.flex_col()
@@ -108,7 +178,11 @@ impl Render for SettingsView {
 							.flex_1()
 							.overflow_y_scroll()
 							.child(grid),
-					),
+					)
+					.child(div().text_color(border).child("Twitch API — карточка зрителя (досье); токен хранится локально, файл 0600"))
+					.child(Input::new(&client_id_input))
+					.child(Input::new(&token_input))
+					.child(save_credentials),
 			)
 	}
 }

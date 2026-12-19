@@ -20,6 +20,8 @@ use crate::emotes::provider::EmoteProvider;
 use crate::emotes::seventv::SevenTvProvider;
 use crate::infrastructure::http_client::ReqwestHttpClient;
 use crate::state::{AppState, StateGlobal};
+use crate::twitch::eventsub::{discover as eventsub_discover, EventSubClient, SuspiciousStatus};
+use crate::twitch::helix::{HelixCredentials, HelixError};
 use crate::ui::main::BaseRender;
 
 /// Глобальный tokio-рантайм для транспортов (Runtime: Send + Sync).
@@ -47,6 +49,39 @@ pub struct EmoteGlobal {
 }
 
 impl Global for EmoteGlobal {}
+
+/// Глобал досье (Task 19): общий HTTP-клиент + учётные данные Helix.
+/// `credentials: None` — токен не настроен: карточка зрителя работает
+/// в режиме деградации (только локальная история). Меняется из окна
+/// настроек; контроллер досье подхватывает замену за один тик.
+pub struct HelixGlobal {
+	http: reqwest::Client,
+	credentials: std::sync::RwLock<Option<Arc<HelixCredentials>>>,
+}
+
+impl Global for HelixGlobal {}
+
+impl HelixGlobal {
+	pub fn new(http: reqwest::Client) -> Self {
+		Self {
+			http,
+			credentials: std::sync::RwLock::new(None),
+		}
+	}
+
+	/// Клон общего HTTP-клиента (reqwest::Client — дешёвый Arc-клон).
+	pub fn http(&self) -> reqwest::Client {
+		self.http.clone()
+	}
+
+	pub fn credentials(&self) -> Option<Arc<HelixCredentials>> {
+		self.credentials.read().unwrap().clone()
+	}
+
+	pub fn set_credentials(&self, credentials: HelixCredentials) {
+		*self.credentials.write().unwrap() = Some(Arc::new(credentials));
+	}
+}
 
 /// Сборка смайлового слоя: кеш, дисковый кеш картинок и провайдеры на
 /// общем HTTP-клиенте. Клиент нужен и gpui (загрузка `img(url)`), и
@@ -162,6 +197,24 @@ pub fn run() {
 			// фоновая, в корневом view (ui/main.rs).
 			cx.set_global(emote_global(&shared_http));
 
+			// 3.2. Досье (Task 19): учётные данные Helix. Файла может не
+			// быть — это норма: карточка деградирует до локальной истории;
+			// токен, сохранённый из окна настроек, подхватывается на ходу.
+			let helix_global = HelixGlobal::new(shared_http.clone());
+			match HelixCredentials::load() {
+				Ok(credentials) => {
+					tracing::info!("[app.init] учётные данные Helix загружены — досье активно");
+					helix_global.set_credentials(credentials);
+				}
+				Err(err) => {
+					tracing::info!(
+						"[app.init] токен Twitch не настроен ({err}) — карточка зрителя без профиля"
+					);
+				}
+			}
+			cx.set_global(helix_global);
+			spawn_helix_controller(cx);
+
 			tracing::info!("[app.init] зависимости собраны, открываем окно");
 
 			// 4. Окно: корневой view получает приёмник событий хаба
@@ -176,4 +229,140 @@ pub fn run() {
 			})
 			.detach_and_log_err(cx);
 		});
+}
+
+/// Контроллер досье (Task 18/19): EventSub-подписки по известным
+/// Twitch-каналам + перекачка событий suspicious в состояние.
+///
+/// Живёт в gpui-исполнителе: состояние трогает через `cx.update`,
+/// сеть — только через tokio-рантайм (`tokio_handle.spawn`: reqwest и
+/// WS требуют tokio-контекст), таймер — исполнителя gpui
+/// (`tokio::time::sleep` в этой задаче недоступен). События дренируются
+/// каждые 2с; тяжёлая секция (перечитывание каналов, пересборка
+/// подписок) — раз в 10 тиков (~20с). Токен меняют из окна настроек —
+/// контроллер замечает замену по Arc::ptr_eq и пересобирает клиента.
+fn spawn_helix_controller(cx: &mut App) {
+	cx.spawn(async move |cx| {
+		// AsyncApp::update в этой сборке gpui инфоллабелен: возвращает
+		// значение замыкания напрямую (см. pump в ui/main.rs).
+		let tokio_handle = cx.update(|app| app.global::<TokioGlobal>().0.handle().clone());
+
+		let (events_tx, mut events_rx) =
+			tokio::sync::mpsc::channel::<SuspiciousStatus>(64);
+		let mut runner: Option<tokio::task::JoinHandle<()>> = None;
+		let mut subscribed_ids: Vec<String> = Vec::new();
+		let mut eventsub_client: Option<Arc<EventSubClient>> = None;
+		// Токен последней попытки сборки клиента: чтобы 401 не зацикливал
+		// пересборки на каждом тяжёлом тике.
+		let mut last_attempted: Option<Arc<HelixCredentials>> = None;
+		let mut tick: u64 = 0;
+
+		loop {
+			cx.background_executor().timer(Duration::from_secs(2)).await;
+			tick = tick.wrapping_add(1);
+
+			// 1. Дренаж событий suspicious → состояние (каждый тик).
+			loop {
+				match events_rx.try_recv() {
+					Ok(status) => {
+						cx.update(|app| {
+							let state = app.global::<StateGlobal>().state.clone();
+							state.update(app, |s, s_cx| {
+								s.set_suspicious(status.clone());
+								s_cx.notify();
+							});
+						});
+					}
+					Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
+					Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => break,
+				}
+			}
+
+			// 2. Тяжёлая секция — раз в 10 тиков (~20с).
+			if tick % 10 != 0 {
+				continue;
+			}
+
+			// 2.1. Учётные данные.
+			let Some(credentials) = cx.update(|app| app.global::<HelixGlobal>().credentials())
+			else {
+				continue;
+			};
+
+			// 2.2. Известные Twitch-каналы (user id — карта Task 15.7).
+			let channel_ids = cx.update(|app| {
+				app.global::<StateGlobal>()
+					.state
+					.read(app)
+					.twitch_channel_ids()
+			});
+
+			// 2.3. Пересборка подписок: сменился токен или набор каналов.
+			let creds_changed = last_attempted
+				.as_ref()
+				.map(|built| !Arc::ptr_eq(built, &credentials))
+				.unwrap_or(true);
+			if !creds_changed && channel_ids == subscribed_ids {
+				continue;
+			}
+
+			if let Some(handle) = runner.take() {
+				handle.abort();
+			}
+			subscribed_ids = channel_ids.clone();
+
+			if channel_ids.is_empty() {
+				tracing::debug!(
+					"[app.helix] известных Twitch-каналов нет — подписки отложены"
+				);
+				continue;
+			}
+
+			// Клиент EventSub: строится под новый токен либо переиспользуется.
+			let client = if creds_changed {
+				last_attempted = Some(credentials.clone());
+				let http = cx.update(|app| app.global::<HelixGlobal>().http());
+				let http_for_discover = http.clone();
+				let creds_for_discover = (*credentials).clone();
+				match tokio_handle
+					.spawn(async move {
+						eventsub_discover(http_for_discover, creds_for_discover).await
+					})
+					.await
+				{
+					Ok(Ok(client)) => Some(Arc::new(client)),
+					Ok(Err(HelixError::Unauthorized)) => {
+						tracing::warn!(
+							"[app.helix] токен отклонён (401) — досье отключено до смены токена"
+						);
+						None
+					}
+					Ok(Err(err)) => {
+						tracing::warn!("[app.helix] EventSub недоступен: {err}");
+						None
+					}
+					Err(err) => {
+						tracing::error!("[app.helix] задача discover прервана: {err}");
+						None
+					}
+				}
+			} else {
+				eventsub_client.clone()
+			};
+
+			let Some(client) = client else {
+				continue;
+			};
+			eventsub_client = Some(client.clone());
+
+			let tx = events_tx.clone();
+			let ids = channel_ids.clone();
+			runner = Some(tokio_handle.spawn(async move { client.run(ids, tx).await }));
+			tracing::info!(
+				channels = subscribed_ids.len(),
+				"[app.helix] подписки EventSub обновлены"
+			);
+		}
+	})
+	.detach();
 }

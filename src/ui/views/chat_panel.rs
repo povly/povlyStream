@@ -103,6 +103,41 @@ fn message_row(
 		.map(|hex| Hsla::from(rgb(hex)))
 		.unwrap_or(colors.foreground);
 
+	// Ник зрителя: клик открывает карточку (Task 19). Системные строки (⚙)
+	// не кликабельны — автора у них нет.
+	let author_text = if message.system {
+		"⚙ система".to_owned()
+	} else {
+		message.author.clone()
+	};
+	let author_color_line = if message.system { colors.border } else { author_color };
+	let author_line: AnyElement = if message.system {
+		div()
+			.text_color(author_color_line)
+			.child(author_text)
+			.into_any_element()
+	} else {
+		let card_login = message.author_login.clone();
+		let card_display = message.author.clone();
+		let card_user_id = message.author_id.clone();
+		let card_platform = message.platform;
+		div()
+			.text_color(author_color_line)
+			.child(author_text)
+			.id(format!("author-{}", message.id))
+			.on_click(move |_, _window, cx| {
+				tracing::info!(login = %card_login, "[ui.user_card] клик по нику зрителя");
+				crate::ui::views::user_card::open_user_card_window(
+					cx,
+					card_login.clone(),
+					card_display.clone(),
+					card_user_id.clone(),
+					card_platform,
+				);
+			})
+			.into_any_element()
+	};
+
 	let head = div()
 		.flex()
 		.flex_row()
@@ -115,15 +150,7 @@ fn message_row(
 				.text_color(rgb(message.platform.color()))
 				.size(px(14.)),
 		)
-		.child(
-			div()
-				.text_color(if message.system { colors.border } else { author_color })
-				.child(if message.system {
-					"⚙ система".to_owned()
-				} else {
-					message.author.clone()
-				}),
-		)
+		.child(author_line)
 		.child(div().text_color(colors.border).child(message.time.clone()));
 
 	// Тело: готовые сегменты Text/Emote из состояния (токенизация —

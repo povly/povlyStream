@@ -48,6 +48,10 @@ pub enum Provider {
 	Bttv,
 	SevenTv,
 	Ffz,
+	/// Платформенные эмодзи с прямым URL (YouTube runs, Kick emotes) —
+	/// без REST-провайдера; URL приходит в аннотации сообщения
+	/// (решение пользователя 2026-12-18: «смайлики в сообщениях»).
+	Native,
 }
 
 impl Provider {
@@ -58,6 +62,7 @@ impl Provider {
 			Self::Bttv => "bttv",
 			Self::SevenTv => "7tv",
 			Self::Ffz => "ffz",
+			Self::Native => "native",
 		}
 	}
 }

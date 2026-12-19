@@ -105,12 +105,17 @@ pub struct NativeEmote {
 	pub id: String,
 	pub start: usize,
 	pub end: usize,
+	/// Прямой URL картинки (платформы без CDN-шаблона: YouTube emoji-runs,
+	/// Kick files.kick.com). `None` — URL собирает токенизатор по шаблону
+	/// платформы (Twitch). Решение 2026-12-18: смайлы в сообщениях всех
+	/// платформ.
+	pub url: Option<String>,
 }
 
 impl NativeEmote {
 	/// Создание с валидацией: id не пустой, `start < end` (DEBUG-лог
 	/// количества — у [`ChatMessage::with_native_emotes`], WARN отбраковки
-	/// здесь — требования логирования Task 15.1).
+	/// здесь — требования логирования Task 15.1). URL — [`Self::with_url`].
 	pub fn new(id: impl Into<String>, start: usize, end: usize) -> Result<Self, MessageError> {
 		let id = id.into();
 		if id.trim().is_empty() {
@@ -126,7 +131,19 @@ impl NativeEmote {
 			);
 			return Err(MessageError::BadRange { start, end });
 		}
-		Ok(Self { id, start, end })
+		Ok(Self {
+			id,
+			start,
+			end,
+			url: None,
+		})
+	}
+
+	/// Прямой URL картинки (builder): URL-шаблона платформы нет —
+	/// ссылку даёт само событие (YouTube emoji-runs, Kick `emotes[]`).
+	pub fn with_url(mut self, url: impl Into<String>) -> Self {
+		self.url = Some(url.into());
+		self
 	}
 }
 

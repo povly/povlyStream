@@ -1,0 +1,13 @@
+{
+  "metadata": {
+    "message_id": "01",
+    "message_type": "session_welcome",
+    "message_timestamp": "2026-12-18T10:00:00Z"
+  },
+  "payload": {
+    "session": {
+      "id": "AQoquFH8S1GmQ8EXAMPLE",
+      "keepalive_timeout_seconds": 30
+    }
+  }
+}

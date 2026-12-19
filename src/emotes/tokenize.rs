@@ -15,6 +15,9 @@ use std::collections::HashMap;
 use crate::chat::models::NativeEmote;
 use crate::emotes::models::{Emote, EmoteSet, Provider};
 
+/// CDN эмодзи Kick: картинка по id (анонимный доступ).
+const KICK_CDN_TEMPLATE: &str = "https://files.kick.com/emotes";
+
 /// CDN родных смайлов Twitch (анонимный доступ; масштабы 1.0–3.0).
 const TWITCH_CDN_TEMPLATE: &str = "https://static-cdn.jtvnw.net/emoticons/v2";
 
@@ -200,7 +203,7 @@ pub fn segment_with_native(
 			segments.extend(dictionary.segment(&gap));
 		}
 		let code: String = chars[emote.start..emote.end].iter().collect();
-		match native_emote_segment(&emote.id, &code) {
+		match native_emote_segment(emote, &code) {
 			Some(segment) => segments.push(segment),
 			// Не собрали картинку — код останется текстом.
 			None => segments.push(MessageSegment::Text(code)),
@@ -220,17 +223,24 @@ pub fn segment_with_native(
 	segments
 }
 
-/// Сегмент родного смайла Twitch: картинка с CDN платформы по id
-/// (масштабы 1.0–3.0). Битый код — WARN и None (требования логирования
-/// Task 15.1: WARN битая позиция/пустой id).
-fn native_emote_segment(id: &str, code: &str) -> Option<MessageSegment> {
-	let urls = (1..=3)
-		.map(|scale| (scale, format!("{TWITCH_CDN_TEMPLATE}/{id}/default/dark/{scale}.0")));
-	match Emote::new(Provider::Twitch, id.to_owned(), code.to_owned(), urls) {
+/// Сегмент родного смайла платформы:
+/// - URL в аннотации → картинка напрямую (YouTube runs, Kick emotes);
+/// - без URL → шаблон CDN Twitch по id (масштабы 1.0–3.0).
+/// Битый код — WARN и None (требования логирования Task 15.1).
+fn native_emote_segment(native: &NativeEmote, code: &str) -> Option<MessageSegment> {
+	let built = if let Some(url) = &native.url {
+		Emote::new(Provider::Native, native.id.clone(), code.to_owned(), [(1, url.clone())])
+	} else {
+		let urls = (1..=3).map(|scale| {
+			(scale, format!("{TWITCH_CDN_TEMPLATE}/{}/default/dark/{scale}.0", native.id))
+		});
+		Emote::new(Provider::Twitch, native.id.clone(), code.to_owned(), urls)
+	};
+	match built {
 		Ok(emote) => Some(MessageSegment::Emote(emote)),
 		Err(err) => {
 			tracing::warn!(
-				id = id,
+				id = %native.id,
 				%err,
 				"[emotes.tokenize] родной смайл не собран — останется текстом"
 			);
@@ -352,6 +362,27 @@ mod tests {
 				assert_eq!(emote.provider(), Provider::Twitch);
 				assert_eq!(emote.id(), "555");
 				assert!(emote.url(3).unwrap().contains("static-cdn.jtvnw.net"));
+			}
+			other => panic!("ожидали Emote-сегмент, получили {other:?}"),
+		}
+	}
+
+	#[test]
+	fn url_annotation_uses_direct_provider() {
+		// Платформенный эмодзи с прямым URL (YouTube/Kick): картинка ровно
+		// та, что в аннотации; провайдер — Native.
+		let dict = EmoteDictionary::empty();
+		let native = [NativeEmote::new("emoji-1", 0, 7)
+			.expect("диапазон валиден")
+			.with_url("https://yt3.ggpht.com/emoji.png")];
+		let segments = segment_with_native(&dict, ":party: конец", &native);
+
+		assert_eq!(codes(&segments), [":party:", " конец"]);
+		match &segments[0] {
+			MessageSegment::Emote(emote) => {
+				assert_eq!(emote.provider(), Provider::Native);
+				assert_eq!(emote.url(1), Some("https://yt3.ggpht.com/emoji.png"));
+				assert_eq!(emote.best_url(), Some("https://yt3.ggpht.com/emoji.png"));
 			}
 			other => panic!("ожидали Emote-сегмент, получили {other:?}"),
 		}

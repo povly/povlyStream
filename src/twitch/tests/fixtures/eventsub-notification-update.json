@@ -1,0 +1,27 @@
+{
+  "metadata": {
+    "message_id": "04",
+    "message_type": "notification",
+    "message_timestamp": "2026-12-18T10:01:00Z"
+  },
+  "payload": {
+    "subscription": {
+      "id": "sub-2",
+      "status": "enabled",
+      "type": "channel.suspicious_user.update",
+      "version": "1"
+    },
+    "event": {
+      "broadcaster_user_id": "111",
+      "broadcaster_user_login": "povly",
+      "broadcaster_user_name": "Povly",
+      "moderator_user_id": "7",
+      "moderator_user_name": "Povly",
+      "moderator_user_login": "povly",
+      "user_id": "42",
+      "user_login": "viewer42",
+      "user_name": "Viewer42",
+      "low_trust_status": "restricted"
+    }
+  }
+}

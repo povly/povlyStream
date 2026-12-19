@@ -1,0 +1,22 @@
+{
+  "data": [
+    {
+      "id": "141981764",
+      "login": "twitchdev",
+      "display_name": "TwitchDev",
+      "description": "Служебный аккаунт разработчиков Twitch",
+      "profile_image_url": "https://static-cdn.jtvnw.net/jtv_user_pictures/twitchdev.png",
+      "created_at": "2016-12-14T20:32:28Z",
+      "view_count": 123456,
+      "broadcaster_type": "partner"
+    },
+    {
+      "id": "7",
+      "login": "povly",
+      "display_name": "Povly",
+      "description": "",
+      "profile_image_url": "",
+      "created_at": "2020-01-01T00:00:00Z"
+    }
+  ]
+}

@@ -385,7 +385,7 @@ impl Render for BaseRender {
 							Tab::All => Platform::Twitch,
 						};
 						root.state.update(rcx, |s, s_cx| {
-							s.push_view(echo_platform, author.to_owned(), None, text.clone(), false, Vec::new());
+							s.push_view(echo_platform, author.to_owned(), String::new(), None, None, text.clone(), false, Vec::new());
 							s_cx.notify();
 						});
 					});
@@ -508,15 +508,40 @@ fn connect_button(
 					}
 				}
 			}),
+		// Отмена подключения (запрос пользователя 2026-12-18): во время
+		// Connecting кнопка — «Отключить» с disconnect-логикой. Хаб
+		// поддерживает Disconnect в offline-фазе (handle_cmd_while_offline):
+		// задача связи обработает команду в очереди и закроется сама.
+		LinkState::Connecting => Button::new(format!("connect-{idx}"))
+			.danger()
+			.label("Отключить")
+			.on_click(move |_, window, cx| {
+				let key = ConnectionKey::new(platform, input.read(cx).value().trim());
+				tracing::info!("[app] отмена подключения {}", key.label());
+				let handle = cx.global::<TokioGlobal>().0.handle().clone();
+				let mut hub = cx.global::<HubGlobal>().hub.lock().unwrap();
+				let result = handle.block_on(async { hub.disconnect(&key).await });
+				drop(hub);
+				// Точка в Offline независимо от ответа: задача связи
+				// закроется по команде; парный Disconnected придёт из хаба.
+				view.update(cx, |root, rcx| {
+					root.state.update(rcx, |s, s_cx| {
+						s.links[idx] = LinkState::Offline;
+						s_cx.notify();
+					});
+				});
+				if let Err(err) = result {
+					tracing::warn!("[app] отмена подключения: {err}");
+					window.push_notification(
+						(NotificationType::Warning, format!("Остановка: {err}")),
+						cx,
+					);
+				}
+			}),
+		LinkState::Disconnecting => Button::new(format!("connect-{idx}")).label("Отключение…"),
 		_ => Button::new(format!("connect-{idx}"))
 			.primary()
-			.label(if link == LinkState::Connecting {
-				"Подключение…"
-			} else if link == LinkState::Disconnecting {
-				"Отключение…"
-			} else {
-				"Подключить"
-			})
+			.label("Подключить")
 			.on_click(move |_, window, cx| {
 				let channel = input.read(cx).value().trim().to_string();
 				if channel.is_empty() {
@@ -599,6 +624,16 @@ fn tab_button(view: Entity<BaseRender>, tab: Tab, active: Tab) -> Div {
 fn transport_factory(platform: Platform, channel: &str) -> TransportFactory {
 	match platform {
 		Platform::Twitch => Box::new(|| Box::new(TwitchIrcTransport::new())),
+		Platform::YouTube => {
+			tracing::debug!("[app.ui] фабрика: реальный innertube-транспорт YouTube");
+			// Default = new() с expect: сборка reqwest-клиента практически
+			// не может упасть (TLS-инициализация).
+			Box::new(|| Box::new(crate::youtube::transport::YouTubeChatTransport::default()))
+		}
+		Platform::Kick => {
+			tracing::debug!("[app.ui] фабрика: реальный Pusher-транспорт Kick");
+			Box::new(|| Box::new(crate::kick::transport::KickChatTransport::new()))
+		}
 		other => {
 			let channel = channel.to_owned();
 			Box::new(move || {

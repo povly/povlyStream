@@ -1,0 +1,31 @@
+{
+  "metadata": {
+    "message_id": "02",
+    "message_type": "notification",
+    "message_timestamp": "2026-12-18T10:00:05Z"
+  },
+  "payload": {
+    "subscription": {
+      "id": "sub-1",
+      "status": "enabled",
+      "type": "channel.suspicious_user.message",
+      "version": "1"
+    },
+    "event": {
+      "broadcaster_user_id": "111",
+      "broadcaster_user_login": "povly",
+      "broadcaster_user_name": "Povly",
+      "user_id": "42",
+      "user_login": "viewer42",
+      "user_name": "Viewer42",
+      "low_trust_status": "active_monitoring",
+      "shared_ban_channel_ids": ["333", "444", "555"],
+      "types": ["ban_evader", "banned_in_shared_channel"],
+      "ban_evasion_evaluation": "likely",
+      "message": {
+        "message_id": "m1",
+        "text": "привет чат"
+      }
+    }
+  }
+}
