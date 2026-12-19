@@ -1,7 +1,7 @@
 name: PGO (linux-amd64)
 
-# Профильно-оптимизированная сборка Linux (PGO) — РУЧНОЙ запуск
-# (Actions → «PGO (linux-amd64)» → Run workflow).
+# Профильно-оптимизированная сборка Linux (PGO) — автоматически по тегу
+# релиза (тот же тег, что и основная матрица) + ручной запуск из Actions.
 #
 # 1) инструментированная сборка (-Cprofile-generate);
 # 2) прогон приложения под Xvfb: демо-чат AppState::with_demo() прокатывает
@@ -10,14 +10,17 @@ name: PGO (linux-amd64)
 # 3) llvm-profdata merge (тулчейн-бинарник — версия совпадает с rustc);
 # 4) сборка с -Cprofile-use.
 #
-# Артефакт povly-stream-linux-amd64-pgo.tar.gz (бинарник + themes/) в
-# релиз не публикуется автоматически — прикрепляйте вручную. Флаги
+# Артефакт povly-stream-linux-amd64-pgo.tar.gz (бинарник + themes/)
+# прикрепляется к релизу автоматически. Флаги
 # совместимы с уровнями x86-64: добавьте -C target-cpu=x86-64-vN
 # в RUSTFLAGS обоих шагов сборки (получится vN+PGO).
 # Выигрыш обычно 5–15%; первый запуск может потребовать докинуть
 # системные зависимости для headless-GL (см. шаг Install).
 
 on:
+  push:
+    tags:
+      - "v*"
   workflow_dispatch:
 
 permissions:
@@ -75,6 +78,18 @@ jobs:
           cp target/release/povly-stream "$staging/"
           cp themes/*.json "$staging/themes/"
           tar -czf "$staging.tar.gz" "$staging"
+
+      # По тегу релиза — прикрепить PGO-сборку к релизу автоматически
+      # (могла создаваться параллельно основным workflow — gh-release
+      # добавляет ассет к существующему релизу).
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: ${{ vars.POVLY_RELEASES_REPO }}
+          tag_name: ${{ github.ref_name }}
+          files: povly-stream-linux-amd64-pgo.tar.gz
+          token: ${{ secrets.POVLY_RELEASES_TOKEN }}
 
       - uses: actions/upload-artifact@v4
         with:

@@ -218,7 +218,7 @@ cargo build --release
 | `…-windows-amd64.zip` | portable: распаковать, запустить `povly-stream.exe` |
 | `…-windows-amd64-setup.exe` | Inno Setup: per-user в `%LOCALAPPDATA%\Programs\povly-stream`, ярлыки, деинсталлятор |
 | `…-amd64.tar.gz` / `…-setup.exe` с суффиксом `-v2/-v3/-v4` | те же форматы под `-C target-cpu=x86-64-vN` — только для соответствующих CPU (см. «Варианты x86-64») |
-| `…-linux-amd64-pgo.tar.gz` | PGO-сборка Linux (ручной workflow `pgo.yml`; к релизу прикрепляется вручную) |
+| `…-linux-amd64-pgo.tar.gz` | PGO-сборка Linux (workflow `pgo.yml` — тем же тегом, прикрепляется к релизу автоматически) |
 | `install.sh` | авто-установка Linux: определяет уровень CPU и ставит v4/v3/v2/базовый (`docs/packaging.md`) |
 | `checksums.txt` | sha256 всех файлов релиза (проверка целостности, используется install.sh) |
 | `…-macos-arm64.tar.gz` | portable (Apple Silicon) |
@@ -274,11 +274,12 @@ RUSTFLAGS="-C target-cpu=native" cargo build --release
 Как на CachyOS определить свой уровень и выбрать вариант установки —
 отдельный раздел в `docs/packaging.md` («CachyOS: как настроить v1–v4»).
 
-**PGO** — ручной workflow `pgo.yml` (Actions → «PGO (linux-amd64)» →
-Run workflow): инструментированная сборка → прогон под Xvfb с демо-чатом
-и авто-выходом (`POVLY_AUTOQUIT_SECS`, см. `src/app/mod.rs`) →
-`llvm-profdata merge` → сборка с `-Cprofile-use`. Артефакт
-`povly-stream-linux-amd64-pgo.tar.gz` прикрепляется к релизу вручную.
+**PGO** — workflow `pgo.yml`, запускается автоматически тем же тегом
+релиза (и вручную из Actions): инструментированная сборка → прогон под
+Xvfb с демо-чатом и авто-выходом (`POVLY_AUTOQUIT_SECS`, см.
+`src/app/mod.rs`) → `llvm-profdata merge` → сборка с
+`-Cprofile-use`. Артефакт `povly-stream-linux-amd64-pgo.tar.gz`
+прикрепляется к релизу автоматически.
 Выигрыш обычно 5–15%.
 
 ## Напоминания
