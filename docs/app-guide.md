@@ -65,10 +65,10 @@ Kick и VK Video Live в одном окне, с вкладками-фильтр
 
 | Платформа | Транспорт | Отправка |
 |-----------|-----------|----------|
-| Twitch | IRC (twitch-irc) | да |
-| YouTube | innertube live_chat, без токена | нет (MVP) |
-| Kick | публичный API + Pusher | нет (MVP) |
-| VK Video Live | Centrifugo v2, анонимно | нет (MVP) |
+| Twitch | IRC (twitch-irc) | 🔜 в планах (нужна OAuth-авторизация) |
+| YouTube | innertube live_chat, без токена | 🔜 в планах |
+| Kick | публичный API + Pusher | 🔜 в планах |
+| VK Video Live | Centrifugo v2, анонимно | 🔜 в планах |
 
 Подключение: поле канала в сайдбаре → «Подключить». Статусы: Offline →
 Connecting → Online (точка + подпись), отключение с таймаутом 5 с.
