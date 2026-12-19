@@ -1,0 +1,7 @@
+Origin: Povly
+Label: povly-stream
+Codename: stable
+Architectures: amd64
+Components: main
+Description: povly-stream deb repository (GitHub Pages)
+SignWith: yes
