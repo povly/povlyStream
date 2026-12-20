@@ -261,6 +261,12 @@ impl DerefMut for Stateful<Img> {
     }
 }
 
+/// PATCH(povly-stream): кадры с нулевой/сверхкороткой задержкой (бывают в
+/// оптимизированных gif/webp) иначе превращаются в цикл `timer(0) → refresh`
+/// на скорости executor'а — vsync их раньше сдерживал. 10 мс — потолок
+/// 100 fps, невидимо для глаза, CPU не горит.
+const MIN_ANIM_FRAME: Duration = Duration::from_millis(10);
+
 /// The image state between frames
 struct ImgState {
     frame_index: usize,
@@ -351,8 +357,10 @@ impl Element for Img {
                                     let current_time = Instant::now();
                                     if let Some(last_frame_time) = state.last_frame_time {
                                         let elapsed = current_time - last_frame_time;
-                                        let frame_duration =
-                                            Duration::from(data.delay(state.frame_index));
+                                        let frame_duration = Duration::from(
+                                            data.delay(state.frame_index),
+                                        )
+                                        .max(MIN_ANIM_FRAME);
 
                                         if elapsed >= frame_duration {
                                             state.frame_index =
@@ -387,7 +395,8 @@ impl Element for Img {
                                     } else {
                                         state.last_frame_time = Some(current_time);
                                         wake_due_in = Some((
-                                            Duration::from(data.delay(state.frame_index)),
+                                            Duration::from(data.delay(state.frame_index))
+                                                .max(MIN_ANIM_FRAME),
                                             state.wake_pending.clone(),
                                         ));
 
@@ -460,6 +469,12 @@ impl Element for Img {
                                 && !cx.reduce_motion()
                             {
                                 if let Some((due_in, wake_flag)) = wake_due_in {
+                                    // Relaxed достаточен: решение по флагу
+                                    // принимается только в layout'ах основного
+                                    // потока, а layout после wake'а случается
+                                    // строго после store(false) (dispatch через
+                                    // executor даёт sync-грань). Ошибка в худшем
+                                    // случае — один лишний refresh, не шторм.
                                     if !wake_flag.swap(true, Ordering::Relaxed) {
                                         let handle = window.window_handle();
                                         cx.spawn(async move |cx| {
