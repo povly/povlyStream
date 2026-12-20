@@ -2,7 +2,7 @@
 # publish_pages.sh — выгрузка каталога в GitHub Pages релизного репо (ветка gh-pages).
 # Используется apt/rpm-публикацией (packaging/apt, packaging/rpm).
 #
-# Токен POVLY_RELEASES_TOKEN обязателен (PAT с push в релизный репо).
+# Токен: env POVLY_RELEASES_TOKEN — в CI это встроенный GITHUB_TOKEN povly/povlyStream (contents: write).
 #
 # Использование: publish_pages.sh --dir КОНТЕНТ --prefix ПОДКАТАЛОГ
 #                --message COMMIT [--dry-run] [--keep-temp]

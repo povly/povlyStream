@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# release_meta.sh — метаданные релиза povly-stream из публичного релизного репо.
+# release_meta.sh — метаданные релиза povly-stream из povly/povlyStream.
 #
 # Единая точка получения версии/URL/sha256 для publish-скриптов каналов
 # (AUR, winget, Homebrew, Scoop, apt, rpm, nix). Источник: GitHub API репо
