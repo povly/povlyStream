@@ -49,7 +49,7 @@ povly-stream/
 ├── assets/icon/          # иконка приложения: PNG-мастер (логотип) + PNG/ICO
 ├── Cargo.toml            # манифест: пакет, зависимости, [patch] вендора gpui-pre-linux (+ build-deps embed-resource)
 ├── Cargo.lock            # зафиксированные версии зависимостей
-├── vendor/               # вендорные gpui + gpui_platform_linux с патчами (GIF-анимация, LRU-кеш) + patches/ с диффами
+├── vendor/               # вендорные gpui + gpui_platform_linux/windows с патчами (GIF-анимация, LRU-кеш, клики шапки) + patches/ с диффами
 ├── opencode.json         # MCP-конфигурация (github, filesystem)
 └── .ai-factory.json      # реестр установленных скиллов AI Factory
 ```

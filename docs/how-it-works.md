@@ -59,13 +59,14 @@ GPUI — это UI-фреймворк Zed (Rust, immediate-retention гибри�
 
 ### 3.1. Вендорные патчи gpui (`vendor/`) и рецепт обновления
 
-Два крейта экосистемы вендорятся с нашими правками (маркеры `PATCH(povly-stream)`,
+Три крейта экосистемы вендорятся с нашими правками (маркеры `PATCH(povly-stream)`,
 диффы в `vendor/patches/`, включение — секция `[patch.crates-io]` в `Cargo.toml`):
 
 | Вендор | Источник | Что патчится |
 |--------|----------|--------------|
-| `vendor/gpui` | crates.io `gpui 0.3.0` (движок) | `elements/img.rs` — GIF-анимация без гейта активности окна + wake-таймер по длительности кадра; `elements/image_cache.rs` — LRU-выгрузка по бюджету 96 МБ декодированных кадров |
+| `vendor/gpui` | crates.io `gpui 0.3.0` (движок) | `elements/img.rs` — GIF-анимация без гейта активности окна, wake-таймер по длительности кадра, **один активный таймер на картинку** (`wake_pending`, фикс шторма таймеров — §3.2); `elements/image_cache.rs` — LRU-выгрузка по бюджету 96 МБ декодированных кадров |
 | `vendor/gpui_platform_linux` | crates.io `gpui_platform_linux 0.3.0` (платформа) | `linux/x11/client.rs` — refresh-луп для скрытых окон; `linux/wayland/window.rs` — локальный retry кадров для перекрытых окон |
+| `vendor/gpui_platform_windows` | crates.io `gpui_platform_windows 0.3.0` (платформа) | `events.rs` — press на `HTCAPTION` с `prevent_default()` считается handled: кнопки шапки получали клик со второго раза (апстрим #865, фикс PR #868 не вышел в 0.3.0) |
 
 **Обновление на следующую версию gpui-kit:**
 
@@ -88,20 +89,93 @@ git apply -p1 ../patches/gpui-*.diff
 # если apply отказался совсем — правки переносятся руками, diff и маркеры служат картой
 cd ../..
 
-# 5. То же для платформы, если она менялась в новой версии
+# 5. То же для платформ, если они менялись в новой версии
 rm -rf vendor/gpui_platform_linux
 cp -r ~/.cargo/registry/src/index.crates.io-*/gpui_platform_linux-<версия> vendor/gpui_platform_linux
 cd vendor/gpui_platform_linux
 git apply -p1 ../patches/gpui_platform_linux-*.diff
 cd ../..
 
-# 6. Проверка: 13 маркеров (3 img + 7 image_cache + 2 x11 + 1 wayland) и сборка
-grep -rc 'PATCH(povly-stream)' vendor
+# 5b. То же для windows-платформы (вендорится целиком, как linux):
+rm -rf vendor/gpui_platform_windows
+cp -r ~/.cargo/registry/src/index.crates.io-*/gpui_platform_windows-<версия> vendor/gpui_platform_windows
+cd vendor/gpui_platform_windows
+git apply -p1 ../patches/gpui_platform_windows-*.diff
+cd ../..
+
+# 6. Проверка: 16 маркеров (5 img + 7 image_cache + 2 x11 + 1 wayland + 1 windows)
+grep -rc 'PATCH(povly-stream)' vendor --include='*.rs'
 cargo check
+cargo check -p gpui_platform_windows --target x86_64-pc-windows-msvc  # вин-патч компилируем отдельно на линуксе
 ```
 
 Semver-совместимые обновления (`0.3.x`) обычно накатываются без правок;
 скачки минорной части апстрима могут потребовать переноса руками.
+
+### 3.2. Разбор: гифки не анимируются и кнопки шапки (2026-12-20)
+
+Три независимые проблемы, найденные и исправленные за одну сессию. Замеры и
+воспроизведение — на Linux (niri), выводы по win/mac — из кода платформенных
+крейтов 0.3.0 и апстрима.
+
+**1. Шторм таймеров (все ОС; наш патч img.rs от 16.12).** Каждый layout
+анимированной картинки взводил НОВЫЙ wake-таймер — и в ветке «кадр ещё не
+дозрел» тоже. Перерисовки чата перемножались с таймерами: 7 видимых гифок
+порождая ~7 задач на каждый draw, всплески срабатывали одновременно и
+экспоненциально росли. Замер: ~2500 `refresh` за 3 с (дельты между
+срабатываниями — 0 мс), executor захлёбывается, main-loop замирает
+(собственный quit-таймер примера не срабатывал вовсе) — гифки «замерзают».
+Фикс: `ImgState::wake_pending` (Arc<AtomicBool>) — максимум один висящий
+таймер на картинку; флаг снимает само пробуждение, поэтому следующий
+layout перевооружает таймер только если нужно.
+
+**2. Системный reduce-motion глушит анимацию эмодзи (все ОС; поведение
+gpui-kit 1.0).** `gpui_base::init` (вызывается из `gpui_component::init`)
+читает настройку ОС «уменьшить движение» и пишет её в `App::reduce_motion`:
+Linux — XDG-портал `org.freedesktop.appearance` → `reduced-motion`
+(у пользователя `enable-animations=false` в DE), Windows —
+`SPI_GETCLIENTAREAANIMATION`, macOS — `NSWorkspace.accessibilityDisplay
+ShouldReduceMotion`. Апстримный img.rs гейтит продвижение кадров на
+`!cx.reduce_motion()` — все гифки стоят на первом кадре. Диагностика:
+лог `rm=` на каждом layout (59× `true` против 1× `false` на старте — портал
+отвечает асинхронно). Фикс: приложение после `init` зовёт
+`gpui_kit::base::set_reduce_motion_preference(Allow)` — смоулы это контент
+чата, а не декорация интерфейса; решение ОС их не замораживает.
+
+**3. Windows: кнопки шапки срабатывали со второго клика (апстрим #865).**
+Шапка помечена `WindowControlArea::Drag` → клики в ней идут как
+не-клиентские (`WM_NCLBUTTONDOWN`, `HTCAPTION`). Кнопка при нажатии делает
+только `prevent_default()` — платформа считала press «необработанным» →
+`DefWindowProc` стартовал modal move-loop → loop съедал mouse-up → `on_click`
+не вызывался; второй быстрый клик приходил как double-click и разворачивал
+окно. Фикс — апстрим PR #868: на `HTCAPTION` предотвращённый дефолт считается
+handled (вендорный патч `gpui_platform_windows`, см. таблицу выше). На macOS
+клики шапки шли напрямую через `mouseDown` (NC-слоя нет) — симптом
+«второго клика» там, если оставался, связан со штормом таймеров (исполнителя
+догонял очередь ввода с задержкой) и уходит вместе с фиксом 1.
+
+### 3.3. Совместимость: композиторы, DE, дистрибутивы (аудит 2026-12-20)
+
+Аудит вендорной платформы и приложения по окружениям. Проверено на Linux
+(niri + DMS, NVIDIA/Vulkan); остальное — по коду платформенных крейтов 0.3.0.
+
+| Окружение | Статус | Механика / примечания |
+|-----------|--------|----------------------|
+| niri, sway, Hyprland (wlroots) | ✅ проверено/ожидаемо | CSD (niri не даёт SSD — платформа просит ClientSide явно), `WmCapabilities` уважаются, старт окна без портала деградирует мягко |
+| KDE KWin Wayland | ✅ | Платформа **просит** `ClientSide` (window.rs:2239), так что двойной шапки быть не должно; если пользователь форсирует SSD в KWin — появится системная рамка поверх нашей (косметика) |
+| GNOME Mutter Wayland | ✅ | SSD не даёт → CSD; `button_layout()` платформа 0.3.0 не отдаёт → gpui-component берёт linux-default (кнопки справа), позицию кнопок GNOME не зеркалит — косметика |
+| X11 (i3, любые WM) | ✅ | Наш патч refresh-лупа; appearance через XSETTINGS; reduce-motion — через тот же портал (X11-сессии с запущенным DE-порталом) |
+| Wayland без xdg-desktop-portal | ✅ | `Settings::new()` в reduce_motion.rs возвращает `None` → флаг не трогается (и мы всё равно ставим Allow); color-scheme — дефолт, тема выбирается в приложении |
+| Фракционное масштабирование | ✅ | `wp_fractional_scale` опционально биндится; смешанные DPI — per-display scale платформы |
+| Старые GPU / VM / софтрендер | ✅ | wgpu: Vulkan → GL fallback (видно в логах выбора адаптера); llvmpipe — медленно, но работает |
+| Дистрибутивы (updater) | ✅ | `LinuxChannel`: AppImage ($APPIMAGE), Flatpak (FLATPAK_ID), Dpkg/Rpm/Arch — обновление через пакетный менеджер, Portable — замена бинарника + `.old` |
+| Темы | ✅ | Seeds: `themes/` рядом с бинарником + `/usr/share/povly-stream/themes` (deb/rpm) → копия в XDG-конфиг пользователя |
+| app_id / таскбар | ✅ | `app_id = "povly-stream"` (Wayland) + StartupWMClass в .desktop |
+| Открытие ссылок | ⚠️ мелочь | Только `xdg-open`: на голых WM без xdg-utils клик по ссылке молча не сработает (ошибка — только в лог). Можно добавить фолбэк `gio open` / `kde-open` |
+| Раскладки (RU и пр.) | ✅ | platform keyboard + RU-текст в чате проверены использованием |
+
+Известных блокеров для других окружений не найдено; два «мелочи» выше —
+кандидаты на низкоприоритетные улучшения.
 
 ## 4. Конфиги вокруг кода
 
