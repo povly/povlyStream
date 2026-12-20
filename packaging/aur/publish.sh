@@ -106,8 +106,12 @@ log_debug "PKGBUILD обновлён"
 command -v docker >/dev/null 2>&1 \
 	|| die "docker недоступен — сгенерируйте .SRCINFO вручную: makepkg --printsrcinfo"
 log_info "генерация .SRCINFO (docker archlinux)"
-docker run --rm -v "$CLONE:/work:ro" -w /work archlinux:base \
-	su builder -c 'makepkg --printsrcinfo' > .SRCINFO \
+# В официальном archlinux:base пользователя builder нет — создаём в
+# контейнере (makepkg отказывается работать от root). Монтирование rw:
+# клон временный, права внутри не важны.
+docker run --rm -v "$CLONE:/work" -w /work archlinux:base bash -c \
+	'useradd -m builder && chown -R builder:builder /work && su builder -c "makepkg --printsrcinfo"' \
+	> .SRCINFO \
 	|| die "makepkg --printsrcinfo завершился с ошибкой (docker archlinux:base)"
 grep -q "^pkgver = $VERSION$" .SRCINFO || die ".SRCINFO не содержит pkgver = $VERSION"
 log_debug ".SRCINFO регенерирован"
