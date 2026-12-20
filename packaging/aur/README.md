@@ -46,6 +46,17 @@
 + job в @T@package-managers.yml@T@, секрет @T@AUR_SSH_PRIVATE_KEY@T@).
 Публичный SSH-ключ из шага 2 остаётся привязанным к аккаунту.
 
+## Варианты уровней CPU (v3/v4, CachyOS-стиль)
+
+Кроме baseline-пакета публикуются варианты под уровни x86-64-v3 (AVX2) и
+v4 (AVX-512): pkgbase `povly-stream-v3-bin` / `povly-stream-v4-bin` —
+шаблоны `PKGBUILD-v3` / `PKGBUILD-v4` в этом каталоге. Пакеты конфликтуют
+с `povly-stream-bin` (устанавливается один), `provides povly-stream`.
+
+Первая подача варианта — вручную, как у base (клон, копия шаблона,
+версия/sha256 через `release_meta.sh --artifact povly-stream-linux-amd64-v3.tar.gz`),
+далее CI обновляет все три пакета в одном прогоне.
+
 ## Проверки
 
 - [ ] @T@makepkg --printsrcinfo@T@ генерирует корректный .SRCINFO (в CI — docker-образ archlinux).

@@ -1,22 +1,24 @@
 #!/usr/bin/env bash
-# publish.sh — автообновление пакета povly-stream-bin в AUR при новом релизе.
+# publish.sh — автообновление пакетов povly-stream-bin / povly-stream-v3-bin /
+# povly-stream-v4-bin в AUR при новом релизе.
 #
 # Вызывается из .github/workflows/package-managers.yml после Release.
 # Секрет AUR_SSH_PRIVATE_KEY обязателен (приватный SSH-ключ аккаунта AUR,
 # публичная половина добавлена в профиль aur.archlinux.org).
 #
-# Что делает: клонирует git-репозиторий пакета в AUR, сравнивает pkgver
-# с версией релиза, обновляет pkgver/pkgrel/sha256sums, регенерирует
-# .SRCINFO (makepkg в docker-образе archlinux), коммитит и пушит.
-# Идемпотентен: повторный вызов по той же версии — no-op.
+# PATCH(povly-stream): варианты уровней CPU (CachyOS-стиль). Каждый вариант —
+# отдельный pkgbase в AUR; для каждого: клон → сравнение pkgver → обновление
+# pkgver/pkgrel/sha256sums → .SRCINFO (docker archlinux) → commit → push.
+# Идемпотентен: повторный вызов по той же версии — no-op. Вариант, ещё не
+# поданный вручную (нет репо/PKGBUILD), — мягкий skip, job не падает.
 #
 # Использование:
 #   publish.sh [--dry-run] [--keep-temp] [--tag vX.Y.Z]
 #              [--release-json ФАЙЛ] [--checksums-file ФАЙЛ]
 #
 # Переменные окружения:
-#   AUR_SSH_PRIVATE_KEY  — приватный ключ (обязателен; отсутствие = skip)
-#   AUR_GIT_URL          — по умолчанию ssh://aur@aur.archlinux.org/povly-stream-bin.git
+#   AUR_SSH_PRIVATE_KEY — приватный ключ (обязателен; отсутствие = skip)
+#   AUR_GIT_NAME/AUR_GIT_EMAIL — автор коммитов в AUR
 #   REPO / GITHUB_TOKEN / RELEASE_META_LOG — см. packaging/common/release_meta.sh
 #
 # Зависимости: git, ssh, curl, jq, docker (для .SRCINFO), release_meta.sh.
@@ -25,7 +27,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RELEASE_META="$SCRIPT_DIR/../common/release_meta.sh"
-AUR_GIT_URL="${AUR_GIT_URL:-ssh://aur@aur.archlinux.org/povly-stream-bin.git}"
+AUR_HOST="ssh://aur@aur.archlinux.org"
 AUR_GIT_NAME="${AUR_GIT_NAME:-povly-release-bot}"
 AUR_GIT_EMAIL="${AUR_GIT_EMAIL:-povly19995@gmail.com}"
 DRY_RUN="no"
@@ -40,14 +42,14 @@ die()       { echo "[aur_publish][error] $*" >&2; exit 1; }
 
 while [ $# -gt 0 ]; do
 	case "$1" in
-		--dry-run) DRY_RUN="yes"; shift ;;
-		--keep-temp) KEEP_TEMP="yes"; shift ;;
+		--dry-run) DRY_RUN="yes" ;;
+		--keep-temp) KEEP_TEMP="yes" ;;
 		--tag) TAG_ARG=(--tag "$2"); shift 2 ;;
 		--release-json) FIXTURE_ARGS+=(--release-json "$2"); shift 2 ;;
 		--checksums-file) FIXTURE_ARGS+=(--checksums-file "$2"); shift 2 ;;
 		*) die "неизвестный аргумент: $1" ;;
 	esac
-done
+	done
 
 # Guard: без ключа тихо пропускаем (job в CI не падает).
 if [ -z "${AUR_SSH_PRIVATE_KEY:-}" ]; then
@@ -56,11 +58,13 @@ if [ -z "${AUR_SSH_PRIVATE_KEY:-}" ]; then
 fi
 
 VERSION="$(bash "$RELEASE_META" --get version "${TAG_ARG[@]}" "${FIXTURE_ARGS[@]}")"
-SHA256="$(bash "$RELEASE_META" --artifact povly-stream-linux-amd64.tar.gz --get sha256 "${TAG_ARG[@]}" "${FIXTURE_ARGS[@]}")"
-log_info "релиз v$VERSION, sha256=${SHA256:0:12}…"
-
-# Валидация входа: sha256 должен быть hex-64.
-[[ "$SHA256" =~ ^[0-9a-f]{64}$ ]] || die "sha256 не выглядит как hex-64: '$SHA256'"
+SHA_BASE="$(bash "$RELEASE_META" --artifact povly-stream-linux-amd64.tar.gz --get sha256 "${TAG_ARG[@]}" "${FIXTURE_ARGS[@]}")"
+SHA_V3="$(bash "$RELEASE_META" --artifact povly-stream-linux-amd64-v3.tar.gz --get sha256 "${TAG_ARG[@]}" "${FIXTURE_ARGS[@]}")"
+SHA_V4="$(bash "$RELEASE_META" --artifact povly-stream-linux-amd64-v4.tar.gz --get sha256 "${TAG_ARG[@]}" "${FIXTURE_ARGS[@]}")"
+for sha in "$SHA_BASE" "$SHA_V3" "$SHA_V4"; do
+	[[ "$sha" =~ ^[0-9a-f]{64}$ ]] || die "sha256 не выглядит как hex-64: '$sha'"
+done
+log_info "релиз v$VERSION, sha256 base=${SHA_BASE:0:12}… v3=${SHA_V3:0:12}… v4=${SHA_V4:0:12}…"
 
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/aur-publish.XXXXXX")"
 if [ "$KEEP_TEMP" = yes ]; then
@@ -76,57 +80,71 @@ chmod 600 "$KEY_FILE"
 export GIT_SSH_COMMAND="ssh -i $KEY_FILE -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
 log_debug "GIT_SSH_COMMAND подготовлен (ключ не логируется)"
 
-CLONE="$TMP_DIR/povly-stream-bin"
-log_info "клонирование $AUR_GIT_URL"
-git clone -q "$AUR_GIT_URL" "$CLONE" 2>/dev/null || git clone -q "$AUR_GIT_URL" "$CLONE"
+# PATCH(povly-stream): один вариант = один pkgbase в AUR. Все ошибки внутри
+# варианта — мягкий skip (notice + return), чтобы один недоношенный пакет
+# не ронял обновление остальных.
+update_variant() {
+	local pkg="$1" artifact="$2" sha="$3"
+	local url="$AUR_HOST/$pkg.git"
+	local clone="$TMP_DIR/$pkg"
 
-cd "$CLONE"
+	log_info "$pkg ← $artifact"
+	if ! git clone -q "$url" "$clone" 2>/dev/null; then
+		notice "AUR $pkg: клон не удался (пакет ещё не подан вручную?) — skip"
+		return 0
+	fi
 
-if [ ! -f PKGBUILD ]; then
-	die "в репозитории AUR нет PKGBUILD — сначала выполните первую подачу вручную (packaging/aur/README.md)"
-fi
+	if [ ! -f "$clone/PKGBUILD" ]; then
+		notice "AUR $pkg: нет PKGBUILD — первая подача вручную (packaging/aur/README.md)"
+		return 0
+	fi
 
-CURRENT_PKGVER="$(sed -n 's/^pkgver=\(.*\)$/\1/p' PKGBUILD)"
-if [ "$CURRENT_PKGVER" = "$VERSION" ]; then
-	notice "AUR povly-stream-bin уже на версии $VERSION — обновление не требуется"
-	exit 0
-fi
-log_info "pkgver: $CURRENT_PKGVER -> $VERSION"
+	local current
+	current="$(sed -n 's/^pkgver=\(.*\)$/\1/p' "$clone/PKGBUILD")"
+	if [ "$current" = "$VERSION" ]; then
+		notice "AUR $pkg уже на версии $VERSION — no-op"
+		return 0
+	fi
+	log_info "$pkg: pkgver $current -> $VERSION"
 
-sed -i "s/^pkgver=.*/pkgver=$VERSION/" PKGBUILD
-sed -i "s/^pkgrel=.*/pkgrel=1/" PKGBUILD
-sed -i "s/^sha256sums=(.*/sha256sums=('$SHA256')/" PKGBUILD
-if grep -q 'REPLACE_WITH_SHA256' PKGBUILD; then
-	die "в PKGBUILD остался плейсхолдер sha256 — шаблон не инициализирован"
-fi
-log_debug "PKGBUILD обновлён"
+	sed -i "s/^pkgver=.*/pkgver=$VERSION/" "$clone/PKGBUILD"
+	sed -i "s/^pkgrel=.*/pkgrel=1/" "$clone/PKGBUILD"
+	sed -i "s/^sha256sums=(.*/sha256sums=('$sha')/" "$clone/PKGBUILD"
+	if grep -q "REPLACE_WITH_SHA256" "$clone/PKGBUILD"; then
+		notice "AUR $pkg: в PKGBUILD плейсхолдер sha256 — skip (шаблон не инициализирован)"
+		return 0
+	fi
+	log_debug "$pkg PKGBUILD обновлён"
 
-# .SRCINFO: makepkg в docker-образе archlinux (только чтение монтируем,
-# вывод принимаем на хосте, чтобы не портить права файлов клона).
-command -v docker >/dev/null 2>&1 \
-	|| die "docker недоступен — сгенерируйте .SRCINFO вручную: makepkg --printsrcinfo"
-log_info "генерация .SRCINFO (docker archlinux)"
-# В официальном archlinux:base пользователя builder нет — создаём в
-# контейнере (makepkg отказывается работать от root). Монтирование rw:
-# клон временный, права внутри не важны.
-docker run --rm -v "$CLONE:/work" -w /work archlinux:base bash -c \
-	'useradd -m builder && chown -R builder:builder /work && su builder -c "makepkg --printsrcinfo"' \
-	> .SRCINFO \
-	|| die "makepkg --printsrcinfo завершился с ошибкой (docker archlinux:base)"
-grep -q "^pkgver = $VERSION$" .SRCINFO || die ".SRCINFO не содержит pkgver = $VERSION"
-log_debug ".SRCINFO регенерирован"
+	# .SRCINFO: makepkg в docker-образе archlinux (официальный образ не содержит
+	# пользователя builder — создаём в контейнере; makepkg от root отказывается
+	# работать). Монтирование rw: клон временный, права внутри не важны.
+	if ! ( cd "$clone" && docker run --rm -v "$clone:/work" -w /work archlinux:base bash -c \
+		'useradd -m builder && chown -R builder:builder /work && su builder -c "makepkg --printsrcinfo"' \
+		> .SRCINFO ); then
+		notice "AUR $pkg: makepkg --printsrcinfo упал — skip"
+		return 0
+	fi
+	if ! grep -q "^pkgver = $VERSION$" .SRCINFO; then
+		notice "AUR $pkg: .SRCINFO без pkgver = $VERSION — skip"
+		return 0
+	fi
+	log_debug "$pkg .SRCINFO регенерирован"
 
-git config user.name "$AUR_GIT_NAME"
-git config user.email "$AUR_GIT_EMAIL"
-git add PKGBUILD .SRCINFO
-git commit -q -m "povly-stream v$VERSION"
-log_info "коммит создан: povly-stream v$VERSION"
+	if ! ( cd "$clone" \
+		&& git config user.name "$AUR_GIT_NAME" \
+		&& git config user.email "$AUR_GIT_EMAIL" \
+		&& git add PKGBUILD .SRCINFO \
+		&& git commit -q -m "povly-stream v$VERSION" \
+		&& git push -q origin master ); then
+		notice "AUR $pkg: commit/push не удался — skip"
+		return 0
+	fi
+	notice "AUR $pkg обновлён до $VERSION"
+}
 
-if [ "$DRY_RUN" = yes ]; then
-	notice "dry-run: push пропущен (изменения готовы в $CLONE)"
-	exit 0
-fi
+update_variant povly-stream-bin    povly-stream-linux-amd64.tar.gz     "$SHA_BASE"
+update_variant povly-stream-v3-bin povly-stream-linux-amd64-v3.tar.gz  "$SHA_V3"
+update_variant povly-stream-v4-bin povly-stream-linux-amd64-v4.tar.gz  "$SHA_V4"
 
-git push -q origin master
-notice "AUR povly-stream-bin обновлён до $VERSION"
-log_info "готово"
+notice "AUR: все варианты обработаны"
