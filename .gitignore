@@ -1,5 +1,6 @@
 /target
 vendor/gpui/target
+vendor/gpui_platform_windows/target
 
 # локальная сборка пакетов (nfpm-тесты перед тегом)
 /povly-stream-linux-amd64/

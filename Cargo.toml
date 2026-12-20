@@ -39,6 +39,7 @@ native-tls = "0.2"
 log = "0.4.35"
 tracing-log = "0.2.0"
 
+
 [build-dependencies]
 # Windows: иконка + VERSIONINFO в exe (build.rs → packaging/windows/*.rc).
 # На прочих целях хук уходит в no-op.
@@ -59,6 +60,11 @@ strip = "symbols"
 #     (без гейта `window.is_window_active()`); wake-таймер на длительность
 #     GIF-кадра (`window.refresh()`) вместо vsync — экономит CPU; после сна
 #     дольше 3 кадров — продолжение с места остановки, без бёрст-промотки;
+#     и ОДИН активный wake-таймер на картинку (ImgState::wake_pending):
+#     наивный таймер на каждый layout плодил их экспоненциально вместе с
+#     перерисовками — шторм ~800 refresh/с топил executor, main-loop вис и
+#     анимация замирала (воспроизведено и замерено 2026-12-20, пример с
+#     7 гифками; это же было «гифка замерла» на win/mac);
 #   - src/elements/image_cache.rs: RetainAllImageCache получил реальный
 #     LRU — бюджет 96 МБ декодированных кадров, выгрузка по возрасту с
 #     освобождением GPU-текстур (cx.drop_image).
@@ -73,8 +79,17 @@ strip = "symbols"
 #     перекрытых поверхностей не приходит никогда.
 #   Патчи-диффы: vendor/patches/gpui_platform_linux-*.diff
 #
-# При обновлении gpui / gpui_platform_linux патчи нужно перенести в новые
-# вендорные копии заново (пометки `PATCH(povly-stream)`, см. рецепт в
-# docs/how-it-works.md).
+# vendor/gpui_platform_windows (платформенный слой, копия gpui_platform_windows-0.3.0):
+#   - src/events.rs: handle_nc_mouse_down_msg — press на HTCAPTION с
+#     prevent_default() от кнопки шапки считается handled: раньше он уходил в
+#     DefWindowProc как клик по заголовку, запускал move-loop, тот съедал
+#     mouse-up — и кнопки шапки не получали on_click (upstream
+#     zed-industries/gpui#865, фикс PR #868, в релиз 0.3.0 ещё не вышел).
+#   Патчи-диффы: vendor/patches/gpui_platform_windows-*.diff
+#
+# При обновлении gpui / gpui_platform_linux / gpui_platform_windows патчи
+# нужно перенести в новые вендорные копии заново (пометки
+# `PATCH(povly-stream)`, см. рецепт в docs/how-it-works.md).
 gpui = { path = "vendor/gpui" }
 gpui_platform_linux = { path = "vendor/gpui_platform_linux" }
+gpui_platform_windows = { path = "vendor/gpui_platform_windows" }

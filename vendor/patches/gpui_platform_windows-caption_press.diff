@@ -1,0 +1,23 @@
+--- a/src/events.rs	2006-07-24 04:21:28.000000000 +0300
++++ b/src/events.rs	2026-12-20 20:43:06.863424882 +0300
+@@ -1090,7 +1090,19 @@
+                 click_count,
+                 first_mouse: false,
+             });
+-            let handled = !func(input).propagate;
++            // PATCH(povly-stream): a prevented press on the caption must not
++            // become a window move. A button inside a custom title bar's drag
++            // area only calls window.prevent_default() on mouse down; with the
++            // plain propagate check that press still reached DefWindowProc as
++            // a caption press, started the move loop, the loop swallowed the
++            // release and the button never got its click (upstream
++            // zed-industries/gpui#865, fixed by PR #868). On HTCAPTION a
++            // prevented default counts as handled, like a right-click already
++            // does; this also keeps a prevented double-click on a title-bar
++            // button from zooming the window.
++            let result = func(input);
++            let handled = !result.propagate
++                || (result.default_prevented && wparam.0 == HTCAPTION as usize);
+             self.state.callbacks.input.set(Some(func));
+ 
+             if handled {
