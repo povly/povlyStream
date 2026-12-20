@@ -1,7 +1,7 @@
 name: Release
 
-# Сборка дистрибутивов по тегу (v0.1.0, v0.2.0, …) и публикация в
-# ПУБЛИЧНЫЙ релизный репозиторий (код закрыт).
+# Сборка дистрибутивов по тегу (v0.1.0, v0.2.0, …) и публикация релиза
+# в этом же публичном репозитории (povly/povlyStream).
 #
 # Уровни x86-64 (как пакеты CachyOS): базовый (v1, любой CPU) + v2/v3/v4
 # через -C target-cpu=x86-64-vN. Бинарник уровня vN на CPU без нужных
@@ -10,10 +10,9 @@ name: Release
 # deb/rpm всегда базовые: системные пакеты должны ставиться везде.
 # PGO-сборка Linux — отдельный workflow pgo.yml (ручной запуск).
 #
-# Требуется разовая настройка (см. docs/releases.md):
-#   - secret  POVLY_RELEASES_TOKEN  — токен с правом записи в публичный
-#     релизный репозиторий;
-#   - variable POVLY_RELEASES_REPO  — «owner/name» публичного репозитория.
+# Настройка не требуется: публикация — встроенным GITHUB_TOKEN
+# (permissions: contents: write); секреты и variables не используются
+# (см. docs/releases.md).
 
 on:
   push:
@@ -119,6 +118,9 @@ jobs:
           mkdir -p "$staging/themes"
           cp target/${{ matrix.triple }}/release/povly-stream "$staging/"
           cp themes/*.json "$staging/themes/"
+          # GPL-3.0: текст лицензии едет вместе с бинарником (GPL §4);
+          # нужен и пакетным менеджерам (AUR/Nix/rpm).
+          cp LICENSE "$staging/"
           # Linux-варианты: .desktop и иконки в комплекте — их используют
           # пакетные менеджеры (AUR/Nix/репо), см. docs/packaging.md.
           if [[ "${{ matrix.target }}" != macos* ]]; then
@@ -222,6 +224,8 @@ jobs:
           New-Item -ItemType Directory -Force -Path "$staging/themes" | Out-Null
           Copy-Item target/${{ matrix.triple }}/release/povly-stream.exe "$staging/"
           Copy-Item themes/*.json "$staging/themes/"
+          # GPL-3.0: текст лицензии обязателен в дистрибутиве.
+          Copy-Item LICENSE "$staging/"
           Compress-Archive -Path "$staging" -DestinationPath "$staging.zip"
 
       - name: Install Inno Setup

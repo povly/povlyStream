@@ -45,8 +45,8 @@ install -Dm644 povly-stream-128.png %{buildroot}%{_datadir}/icons/hicolor/128x12
 %{_datadir}/metainfo/io.github.PovlyStream.PovlyStream.metainfo.xml
 %{_datadir}/icons/hicolor/256x256/apps/povly-stream.png
 %{_datadir}/icons/hicolor/128x128/apps/povly-stream.png
-# Текст лицензии приложения в артефакте отсутствует (проприетарное ПО):
-# spec-файл лицензируется по 0BSD, см. packaging/aur/LICENSE — README поясняет.
+# Лицензия GPL-3.0: текст LICENSE входит в релизные архивы (release.yml,
+# tar.gz/zip) — в rpm отдельно не дублируем.
 
 %changelog
 * Sat Dec 19 2026 Anatoly Porshnyov <povly19995@gmail.com> - 0.1.0-1

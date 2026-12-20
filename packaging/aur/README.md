@@ -2,8 +2,8 @@
 
 > Шаблон PKGBUILD для AUR. Имя с суффиксом @T@-bin@T@ обязательно: пакет
 > ставит готовый бинарник из релиза (правило ArchWiki — AUR submission
-> guidelines, «Rules of submission»). Приложение проприетарное, сам
-> PKGBUILD лицензируется как 0BSD (файл @T@LICENSE@T@) — так рекомендует ArchWiki.
+> guidelines, «Rules of submission»). Приложение — GPL-3.0:
+> @T@license=('GPL3')@T@, файл @T@LICENSE@T@ — текст GPL-3.0 для репо AUR.
 
 ## Первая подача (вручную, один раз)
 

@@ -1,4 +1,4 @@
-﻿; Установщик povly-stream (Inno Setup 6). Файл в UTF-8 с BOM — без BOM
+; Установщик povly-stream (Inno Setup 6). Файл в UTF-8 с BOM — без BOM
 ; ISCC читает русские строки как ANSI и портит их.
 ; Локально: ISCC /DAppVersion=0.1.0 packaging\windows\installer.iss
 ; В CI: .github/workflows/release.yml (Package (installer)).
@@ -33,6 +33,8 @@ ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
 SetupIconFile=assets\icon\povly-stream.ico
 UninstallDisplayIcon={app}\povly-stream.exe
+; GPL-3.0: страница лицензии при установке (SourceDir = корень репо).
+LicenseFile=LICENSE
 
 [Languages]
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
@@ -41,6 +43,7 @@ Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 Name: "desktopicon"; Description: "Создать ярлык на рабочем столе"; Flags: unchecked
 
 [Files]
+Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagingDir}\povly-stream.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagingDir}\themes\*.json"; DestDir: "{app}\themes"; Flags: ignoreversion
 
