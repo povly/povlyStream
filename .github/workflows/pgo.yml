@@ -92,7 +92,6 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           files: povly-stream-linux-amd64-pgo.tar.gz
-          token: ${{ secrets.POVLY_RELEASES_TOKEN }}
 
       - uses: actions/upload-artifact@v4
         with:
