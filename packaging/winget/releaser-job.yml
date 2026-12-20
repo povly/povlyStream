@@ -16,7 +16,7 @@ winget:
       id: guard
       env:
         HAS_TOKEN: ${{ secrets.WINGET_TOKEN != '' }}
-        GH_TOKEN: ${{ secrets.POVLY_RELEASES_TOKEN }}
+        GH_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
         if [ "$HAS_TOKEN" != "true" ]; then

@@ -6,7 +6,7 @@
 
 ## Канонический инвентарь ассетов релиза v<VER>
 
-Публикатор: job `publish` → `vars.POVLY_RELEASES_REPO` (публичный репо), секрет `POVLY_RELEASES_TOKEN`.
+Публикатор: job `publish` → встроенный `GITHUB_TOKEN` (`contents: write`) — публикация в этот же репозиторий `povly/povlyStream`.
 
 | Файл | Откуда в release.yml | Потребители |
 |---|---|---|
@@ -19,7 +19,7 @@
 | `povly-stream-windows-amd64.zip` (+-v2/-v3/-v4) | matrix windows (zip) | Scoop, portable |
 | `povly-stream-windows-amd64{,-v2,-v3,-v4}-setup.exe` | шаг Package (installer), `installer: true` у всех windows-вариантов | winget, прямая установка |
 | `povly-stream-macos-arm64.tar.gz` | matrix macos-arm64 (`target-cpu=apple-m1`) | Homebrew cask, portable |
-| `install.sh` | publish-джоба: sed подстановки `vars.POVLY_RELEASES_REPO` в `packaging/linux/install.sh` | автоустановка Linux |
+| `install.sh` | publish-джоба: копирование `packaging/linux/install.sh` — репо зашит по умолчанию, подстановки не нужны | автоустановка Linux |
 | `checksums.txt` | publish-джоба: `sha256sum *` по всем файлам dist/ | ВСЕ каналы — обязательная проверка перед публикацией |
 
 ## Формат checksums.txt
