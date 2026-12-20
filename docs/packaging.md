@@ -28,8 +28,8 @@
 
 ¹ COPR требует публичный **рецепт сборки** (SRPM), а не исходники: `Source0`
 указывает на публичный артефакт релиза (`packaging/rpm/povly-stream.spec`).
-² Flathub допускает проприетарные приложения (case-by-case): нужен публичный
-manifest, metainfo и ревью — см. `packaging/flathub/README.md`.
+² Flathub: приложение GPL-3.0 — стандартная FOSS-подача (публичный manifest,
+metainfo, ревью) — см. `packaging/flathub/README.md`.
 
 ---
 
@@ -255,7 +255,7 @@ spec'а — публичный URL релиза; исходники тоже п�
 
 ## Flatpak и Snap — статус
 
-- **Flathub** проприетарные приложения допускает (case-by-case): нужен
+- **Flathub** принимает GPL-3.0 приложение по стандартной FOSS-процедуре:
   публичный manifest, metainfo (готов), линтер и ревью permissions.
   Отложено — см. `packaging/flathub/README.md` (критерии старта).
 - **Snap** — аккаунт издателя + snapcraft-манифест; бинарный repack

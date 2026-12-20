@@ -18,8 +18,8 @@
 | `src/chat/hub.rs` | Хаб-агрегатор: актор на каждую связь, backoff, единый поток событий |
 | `src/twitch/` | `transport.rs` (IRC) + `helix.rs` (досье) + `eventsub.rs` (suspicious WS) |
 | `src/youtube/` | `bootstrap.rs` + `models.rs` + `transport.rs` (innertube, пейсинг `timeoutMs`) |
-| `src/kick/` | `api.rs` (REST через curl — WAF) + `transport.rs` (Pusher; WS заблокирован Kick — статус в api-notes) |
-| `src/vk/` | `transport.rs` — экспериментальный Centrifugo v2, чтение анонимно |
+| `src/kick/` | `api.rs` + `realtime.rs` (REST, guest-JWT) + `transport.rs` (Centrifugo-WS через native-tls) |
+| `src/vk/` | `transport.rs` — Centrifugo v2, чтение анонимно |
 | `src/emotes/` | Провайдеры BTTV/7TV/FFZ, кеш (память+диск), токенизация сообщений |
 | `src/infrastructure/logging.rs` | tracing-subscriber + мост `log` (gpui пишет в `log`) |
 | `src/infrastructure/http_client.rs` | мост gpui `http_client` → reqwest (один клиент на всё) |
@@ -114,8 +114,8 @@ main()
 |---|---|---|
 | Twitch | `TwitchIrcTransport` (twitch-irc, анонимный justinfan) | работает |
 | YouTube | `YouTubeChatTransport::default()` (innertube) | работает |
-| Kick | `KickChatTransport::new()` (REST curl + Pusher-WS) | REST работает; **WS заблокирован Kick** (Centrifugo/TLS-отпечатки) — статус в `docs/research/api-notes.md` |
-| VkLive | `VkChatTransport::default()` (Centrifugo v2) | **экспериментально**, работает; контракт неофициальный |
+| Kick | `KickChatTransport::new()` (REST + Centrifugo-WS, гостевой JWT) | работает |
+| VkLive | `VkChatTransport::default()` (Centrifugo v2) | работает; контракт неофициальный |
 
 Мок-ветки в фабрике больше нет — у всех платформ реальные адаптеры.
 

@@ -9,7 +9,7 @@
 | Twitch | IRC over WSS | Не нужна (аноним) / OAuth | ✅ официально | `twitch-irc` 6.2 |
 | YouTube | HTTP polling (innertube) | Не нужна (неофиц.) или OAuth (офиц.) | ⚠️ два пути | `reqwest` |
 | Kick | WebSocket (Centrifugo, guest-JWT) | Не нужна (гостевой токен) | ❌ неофиц. realtime | `tokio-tungstenite` (native-tls) + `reqwest` |
-| VK Play Live | WebSocket | Не нужна | ❌ неофиц. API | `tokio-tungstenite` |
+| VK Видео Live | WebSocket | Не нужна | ❌ неофиц. API | `tokio-tungstenite` |
 | Смайлы BTTV / 7TV | REST + CDN | Не нужна | полуофиц. | `reqwest` |
 | Досье зрителя (Twitch) | REST Helix + EventSub WS | OAuth user token | ✅ официально | `reqwest` / `twitch_api` |
 
@@ -102,7 +102,7 @@
 
 Канонический протокольный справочник: `docs/KICK.md` в `AnisAbdellatif/kicksdk` (MIT OR Apache-2.0) + `docs/research/api-notes.md`.
 
-## 5. VK Play Live (VK Видео Live) — реализовано, экспериментально
+## 5. VK Видео Live — реализовано
 
 > **Статус (2026-12-19): реализовано + сверено живыми пробами** — `src/vk/transport.rs`. Официальный DevAPI (`dev.live.vkvideo.ru`) анонимное чтение чужого чата не покрывает: hook-события без сообщений чата, обязательная регистрация VK ID. Схема `hello`/`message`/`subscribe` + `chatToken` из страницы устарела давно; полный справочник — `docs/research/vk-live-chat-api.md`, дрейф-заметки — `docs/research/api-notes.md`.
 
@@ -161,9 +161,9 @@
 | `serde`, `serde_json` | все JSON-контракты | ✅ |
 | `async-trait`, `thiserror`, `anyhow` | порт `ChatTransport`, ошибки | ✅ |
 | `tracing` + `tracing-subscriber` (env-filter) | verbose-логи через `RUST_LOG` | ✅ |
-| `tokio-tungstenite` (rustls) | Kick (Pusher), VK Play, 7TV EventAPI, Twitch EventSub | ⬜ добавить |
-| `image` (+webp) | декод картинок смайлов | ⬜ добавить |
-| `dirs` | пути кеша/конфига | ⬜ добавить |
+| `tokio-tungstenite` (native-tls для Kick) | Kick и VK Видео Live (чат-WS), Twitch EventSub | ✅ |
+| `image` (+webp) | декод картинок смайлов | ✅ |
+| `dirs` | пути кеша/конфига | ✅ |
 | `twitch_api` + `twitch_oauth2` | опционально: готовый Helix/OAuth | ⬜ по желанию |
 | `keyring` | опционально: токены в системном хранилище | ⬜ по желанию |
 

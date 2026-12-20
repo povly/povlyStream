@@ -4,13 +4,13 @@
 
 ## Обзор проекта
 
-**povly-stream** — десктоп-приложение на Rust для работы со стримами Twitch: UI на gpui-kit (экосистема GPUI/Zed) и чат через twitch-irc. Проект на ранней стадии (каркас).
+**povly-stream** — десктоп-мультичат для стримеров на Rust (UI на gpui-kit / GPUI): чаты Twitch, YouTube, Kick и VK Видео Live в одном окне, смайлы BTTV/7TV/FFZ, досье зрителя Twitch. MVP (только чтение) реализован и работает; отправка сообщений и бот povlyBot — будущая фаза авторизации.
 
 ## Технологический стек
 
 - **Язык:** Rust (edition 2024)
 - **UI-фреймворк:** gpui-kit 1.0.0 (движок gpui 0.3.0 и платформа gpui_platform_linux 0.3.0 вендорятся с патчами — см. `vendor/patches`)
-- **Интеграция:** twitch-irc 6.2.0
+- **Интеграции:** twitch-irc 6.2.0 (IRC Twitch); Kick и VK Видео Live — WS-адаптеры на tokio-tungstenite (Centrifugo); YouTube — innertube через reqwest
 - **База данных:** нет
 - **ORM:** нет
 
@@ -20,22 +20,24 @@
 povly-stream/
 ├── src/                  # исходный код
 │   ├── main.rs           # точка входа: логирование → app (Composition Root)
+│   ├── assets.rs         # встраивание ресурсов (rust-embed): иконки платформ и gpui-kit (Lucide)
 │   ├── app/              # каркас приложения: tokio-рантайм, хаб, окно (глобалы GPUI)
 │   ├── chat/             # ядро чата (фича): модели, порт ChatTransport, хаб
 │   ├── emotes/           # смайлы BTTV/7TV/FFZ: модели, порт EmoteProvider, кеш (память+диск)
-│   ├── infrastructure/   # кросс-модульная инфраструктура: логирование, HTTP-мост gpui→reqwest
-│   ├── kick/             # адаптер Kick: публичный API канала + Pusher-транспорт чата, фикстуры
+│   ├── infrastructure/   # кросс-модульная инфраструктура: логирование, HTTP-мост gpui→reqwest, открытие ссылок, проверка/установка обновлений
+│   ├── kick/             # адаптер Kick: публичный API канала + Centrifugo-транспорт чата (гостевой JWT), фикстуры
 │   ├── state/            # AppState: сообщения + статусы связей (Entity)
 │   ├── twitch/           # адаптер Twitch (IRC twitch-irc, Helix REST, EventSub WS) — единственный знающий API Twitch
-│   ├── vk/               # адаптер VK Видео Live (экспериментально): Centrifugo v2, чтение анонимно
+│   ├── vk/               # адаптер VK Видео Live: Centrifugo v2, чтение анонимно
 │   ├── youtube/          # адаптер YouTube (innertube без токена): bootstrap, модели live_chat, транспорт + фикстуры
-│   └── ui/               # UI-модуль (gpui-kit / gpui-component)
-│       ├── main.rs       # корневой view: сайдбар, вкладки, чат, подключения
+│   └── ui/               # UI-модуль (gpui-kit); корень модуля — src/ui.rs
+│       ├── main.rs       # корневой view: сайдбар, вкладки, чат, подключения, фабрика транспортов
 │       ├── platforms.rs  # реэкспорт доменного Platform + цвета/подсказки, LinkState
+│       ├── settings.rs   # окно настроек: темы, Helix-токен, обновление, диагностика
 │       ├── view_models.rs# вкладки-фильтры (Tab)
 │       ├── views/        # chat_panel + user_card: рендер чата и карточки зрителя
-│       ├── chat.rs       # заготовка (пустой файл)
-│       └── theme.rs      # заготовка акцентов (пустой файл)
+│       ├── chat.rs       # пустая заготовка (объявлена в ui.rs, содержимого нет)
+│       └── theme.rs      # темы gpui-kit: поставка + каталог пользователя, выбор в theme.json
 ├── docs/                 # документация (integrations.md и др.)
 ├── target/               # артефакты сборки Cargo (не редактировать)
 ├── .ai-factory/          # контекст AI Factory: описание, правила, планы
@@ -61,9 +63,9 @@ povly-stream/
 | `src/chat/` | Ядро чата: модели (`models.rs`), порт `ChatTransport` + `MockTransport` (`transport.rs`) |
 | `src/emotes/` | Смайлы: модели (`models.rs`), порт `EmoteProvider` (`provider.rs`), кеш память+диск (`cache.rs`) |
 | `src/youtube/` | YouTube-чат (innertube, без токена): `bootstrap.rs` → `transport.rs` (порт `ChatTransport`), модели, фикстуры |
-| `src/kick/` | Kick-чат: `api.rs` (публичный API канала) → Pusher-транспорт `transport.rs` |
-| `src/vk/` | VK Видео Live (экспериментально): `transport.rs` — Centrifugo v2, чтение анонимно |
-| `src/infrastructure/logging.rs` | Инициализация логов: tracing + мост `log` (gpui) |
+| `src/kick/` | Kick-чат: `api.rs` + `realtime.rs` (публичный API, guest-JWT) → Centrifugo-транспорт `transport.rs` |
+| `src/vk/` | VK Видео Live: `transport.rs` — Centrifugo v2, чтение анонимно |
+| `src/infrastructure/` | `logging.rs` — логи (tracing + мост `log`); `http_client.rs` — HTTP-мост gpui→reqwest; `opener.rs` — открытие ссылок; `update_check.rs`/`updater.rs` — проверка и установка обновлений |
 | `Cargo.toml` | Манифест пакета: имя, версия, зависимости |
 | `opencode.json` | Конфигурация MCP-серверов проекта |
 
@@ -75,6 +77,7 @@ povly-stream/
 | Ресёрч API | `docs/research/` | заметки исследований: чужие чат-API (Twitch GQL, Kick, VK) |
 | Интеграции | `docs/integrations.md` | API платформ (Twitch/YouTube/Kick/VK), смайлы, пакеты |
 | Смайлы | `docs/emotes.md` | Архитектура модуля смайлов, вендор-патчи gpui, CPU/RAM-оптимизации |
+| Справочник gpui-kit | `docs/gpui-kit.md` | API и возможности gpui-kit (сверено с 1.0.0) |
 | Устройство UI | `docs/ui.md` | Разбор кода интерфейса для разработчика |
 | Референс `src/` | `docs/src-reference.md` | Каждый файл, тип и функция — что делает и почему |
 | Как всё работает | `docs/how-it-works.md` | Запуск, сборка, зависимости, конфиги, git — с обоснованиями |

@@ -1,5 +1,5 @@
-//! `VkChatTransport` — ЭКСПЕРИМЕНТАЛЬНЫЙ адаптер порта `ChatTransport`
-//! на Centrifugo-WS VK Видео Live (Task 25; протокол —
+//! `VkChatTransport` — адаптер порта `ChatTransport` на Centrifugo-WS
+//! VK Видео Live (сверено живыми пробами 2026-12-19; протокол —
 //! `docs/research/vk-live-chat-api.md`).
 //!
 //! Подключение: `GET /v1/blog/<channel>` → `publicWebSocketChannel` →
@@ -94,7 +94,7 @@ struct Connected {
 /// Лимит памяти дедупликации: последних N id сообщений.
 const SEEN_IDS_CAP: usize = 512;
 
-/// Транспорт VK Видео Live (экспериментальный).
+/// Транспорт VK Видео Live (Centrifugo v2, анонимно).
 pub struct VkChatTransport {
 	http: Option<reqwest::Client>,
 	/// Ошибка сборки клиента (Task 12): connect() сразу даёт Err.
@@ -712,7 +712,7 @@ impl ChatTransport for VkChatTransport {
 		if self.connected.is_some() {
 			return Err(TransportError::AlreadyConnected(channel.to_owned()));
 		}
-		tracing::info!(channel = %channel, "[vk.connect] запрос подключения (экспериментально)");
+		tracing::info!(channel = %channel, "[vk.connect] запрос подключения");
 
 		let slug = Self::normalize_input(channel);
 		if slug.is_empty() {

@@ -23,8 +23,9 @@ src/
 │   └── transport.rs       — polling get_live_chat, пейсинг timeoutMs
 ├── kick/                  — адаптер Kick (REST + Centrifugo-WS, гостевой токен)
 │   ├── api.rs             — KickApi: REST через системный curl (WAF)
-│   └── transport.rs       — Pusher-подписка chatrooms.<id>.v2
-├── vk/                    — адаптер VK Видео Live (экспериментально)
+│   ├── realtime.rs        — KickRealtimeApi: WS-URL + guest-JWT
+│   └── transport.rs       — Centrifugo-подписка chatrooms.<id>.v2
+├── vk/                    — адаптер VK Видео Live
 │   └── transport.rs       — Centrifugo v2: /ws/connect → public-chat:<id>
 ├── emotes/                — смайлы BTTV/7TV/FFZ + токенизация
 │   ├── models.rs          — Emote, EmoteSet, EmoteScope
@@ -127,7 +128,7 @@ src/
 | `realtime.rs::KickRealtimeApi` | `resolve_connection` (WS-URL) + `guest_token` (JWT 45 мин) — `web.kick.com/api/v1/realtime/*`; reqwest-основной, curl-fallback; uuid client_id без зависимостей; JWT не логируется | web.kick.com reqwest пропускает (проба 2026-12-19); full-протокол — `docs/research/api-notes.md` |
 | `transport.rs::KickChatTransport` | Centrifugo-WS: connect/subscribe `chatrooms.<id>.v2` + `channel.<id>` (live) + `chatroom_<id>` (подарки/награды, Task 19), ping `{}`↔`{}`, refresh JWT, коды закрытия; `ChatMessageEvent`/`MessageDeleted`/`Subscription`/`UserBanned` + подарки/пины → System с акцентом (lenient-парсеры); emote-токены `[emote:<id>:<name>]` → `fullsize`; Origin+UA на handshake | гостевой протокол без аккаунта (KICK.md §6.1, живая проба 2026-12-19); native-tls для WS (kickterino) |
 
-## `src/vk/` — VK Видео Live (экспериментально)
+## `src/vk/` — VK Видео Live
 
 | Элемент | Что делает | Почему так |
 |---------|-----------|------------|
@@ -169,7 +170,7 @@ src/
 |---------|-----------|------------|
 | `BaseRender` (`state`, `tab`, `chat_only`, `window_handle`, ленивые инпуты) | корень; pump `cx.spawn`: recv → `apply` → notify; Connected/Disconnected → toast через `update_window` | render — чистая функция; клоны entity уходят в замыкания |
 | `connect_button` | Offline/Connecting/Online/Disconnecting: «Подключить» (пустой канал → Warning), во время Connecting — красная «Отключить» (запрос 2026-12-18), «Отключение…» | hub.disconnect работает и в offline-фазе хаба |
-| `transport_factory` | Twitch → irc; YouTube → innertube (`default()`); Kick → Pusher; VkLive → Centrifugo (экспериментальный) | конкретные типы — в Composition Root ветки фабрики |
+| `transport_factory` | Twitch → irc; YouTube → innertube (`default()`); Kick → Centrifugo; VkLive → Centrifugo | конкретные типы — в Composition Root ветки фабрики |
 | `tab_button` | вкладки `Tab::All` + по платформе | активная подчёркивается цветом платформы |
 | `chat_only` | сайдбар/вкладки исключаются из дерева | state-driven вёрстка |
 

@@ -31,7 +31,8 @@ RUST_LOG=info ./target/release/povly-stream
   суперчат/стикеры/мембершип — системными сообщениями, эмодзи-runs картинками.
 - **Kick** — анонимный WS-чат (Centrifugo, гостевой JWT): сообщения с родными
   смайлами, удаления, live-статусы канала, подарки/награды/пины акцентом.
-- **VK Видео Live** (экспериментально) — анонимное чтение по Centrifugo-протоколу.
+- **VK Видео Live** — анонимный WS-чат (Centrifugo v2): сообщения с родными
+  смайлами, упоминания и ссылки, live-статусы канала.
 - **Смайлы** — BTTV / 7TV / FFZ + родные смайлы платформ в тексте сообщений,
   двухуровневый кеш (память + диск).
 - **Досье зрителя Twitch** — карточка по клику на автора: профиль и история
@@ -45,12 +46,12 @@ RUST_LOG=info ./target/release/povly-stream
 | Платформа | Способ |
 |-----------|--------|
 | Arch / Manjaro / CachyOS | `paru -S povly-stream-bin` (AUR) |
-| Ubuntu / Debian / Mint | свой APT-репозиторий (см. `docs/packaging.md`) |
-| Fedora / openSUSE | свой RPM-репозиторий или COPR (`docs/packaging.md`) |
+| Ubuntu / Debian / Mint | APT-репозиторий `povly.github.io/povlyStream/apt` (см. `docs/packaging.md`) |
+| Fedora / openSUSE | RPM-репозиторий `povly.github.io/povlyStream/rpm` или COPR (`docs/packaging.md`) |
 | NixOS | `nix run github:povly/povlyStream` |
 | Linux (любой) | `curl -fsSL <install.sh из релиза> \| bash` |
-| Windows 10/11 | `winget install PovlyStream` либо setup.exe из релиза |
-| Windows (Scoop) | свой bucket (`docs/packaging.md`) |
+| Windows 10/11 | `winget install PovlyStream.PovlyStream` либо setup.exe из релиза |
+| Windows (Scoop) | `scoop bucket add povly https://github.com/povly/scoop-bucket` → `scoop install povly-stream` |
 | macOS 12+ | `brew tap povly/tap && brew install --cask povly-stream` |
 
 Каналы обновляются автоматически после каждого релиза

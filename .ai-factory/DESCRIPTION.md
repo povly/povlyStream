@@ -14,9 +14,9 @@
 | UI-фреймворк | gpui-kit (экосистема GPUI/Zed) | 1.0.0 |
 | Движок UI | gpui + gpui_platform_linux — вендорятся с патчами (`vendor/`, диффы в `vendor/patches/`) | 0.3.0 |
 | Чат Twitch | twitch-irc (IRC) + Helix REST + EventSub WS | 6.2.0 |
-| Kick | публичный API канала + Pusher-транспорт (Centrifugo guest-JWT) | — |
+| Kick | публичный API канала + Centrifugo-WS (гостевой JWT, native-tls) | — |
 | YouTube | innertube live_chat без токена | — |
-| VK Видео Live | Centrifugo v2, анонимное чтение (экспериментально) | — |
+| VK Видео Live | Centrifugo v2, анонимное чтение | — |
 | HTTP-клиент | reqwest (rustls) + мост gpui→reqwest (`http_client`, alias `gpui_http_client`) | 0.13 / 0.3 |
 | WebSocket | tokio-tungstenite: rustls (EventSub Twitch), native-tls/OpenSSL (Kick realtime) | 0.28 |
 | Сериализация | serde / serde_json | 1.0 |
@@ -36,11 +36,11 @@ povly-stream/
 │   ├── app/              # каркас приложения: tokio-рантайм, хаб, окно (глобалы GPUI)
 │   ├── chat/             # ядро чата (фича): модели, порт ChatTransport, хаб
 │   ├── emotes/           # смайлы BTTV/7TV/FFZ: модели, порт EmoteProvider, кеш (память+диск)
-│   ├── infrastructure/   # кросс-модульная инфраструктура: логирование, HTTP-мост gpui→reqwest
-│   ├── kick/             # адаптер Kick: публичный API канала + Pusher-транспорт чата
+│   ├── infrastructure/   # кросс-модульная инфраструктура: логирование, HTTP-мост gpui→reqwest, открытие ссылок, обновления
+│   ├── kick/             # адаптер Kick: публичный API канала + Centrifugo-транспорт чата (гостевой JWT)
 │   ├── state/            # AppState: сообщения + статусы подключений (GPUI Entity)
 │   ├── twitch/           # адаптер Twitch: IRC (twitch-irc), Helix REST, EventSub WS
-│   ├── vk/               # адаптер VK Видео Live (экспериментально): Centrifugo v2, анонимно
+│   ├── vk/               # адаптер VK Видео Live: Centrifugo v2, анонимно
 │   ├── youtube/          # адаптер YouTube (innertube без токена): bootstrap, модели, транспорт
 │   └── ui/               # UI (gpui-kit): корневой view, чат-панель, карточка зрителя, настройки
 ├── docs/                 # документация (integrations.md, src-reference.md, how-it-works.md, ...)

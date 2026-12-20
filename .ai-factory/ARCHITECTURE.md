@@ -35,9 +35,9 @@ src/
 │   ├── logging.rs                 #   tracing + мост log→tracing (gpui пишет через log)
 │   └── http_client.rs             #   мост gpui→reqwest (единый HTTP-клиент для UI-картинок)
 ├── twitch/                        # ── АДАПТЕР TWITCH ── transport.rs (IRC), helix.rs, eventsub.rs
-├── kick/                          # ── АДАПТЕР KICK ── api.rs, realtime.rs (Pusher/Centrifugo), transport.rs
+├── kick/                          # ── АДАПТЕР KICK ── api.rs, realtime.rs (гостевой JWT), transport.rs (Centrifugo-WS)
 ├── youtube/                       # ── АДАПТЕР YOUTUBE ── bootstrap.rs, models.rs, transport.rs (innertube)
-├── vk/                            # ── АДАПТЕР VK (экспериментально) ── transport.rs (Centrifugo v2)
+├── vk/                            # ── АДАПТЕР VK ── transport.rs (Centrifugo v2, анонимно)
 └── ui/                            # ── МОДУЛЬ UI ──
     ├── main.rs                    # корневой view: сайдбар, вкладки, чат, подключения (+ UI-pump)
     ├── views/                     # chat_panel.rs, user_card.rs — рендер и обработка событий

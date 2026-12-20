@@ -1038,11 +1038,11 @@ fn transport_factory(platform: Platform, _channel: &str) -> TransportFactory {
 			Box::new(|| Box::new(crate::youtube::transport::YouTubeChatTransport::new()))
 		}
 		Platform::Kick => {
-			tracing::debug!("[app.ui] фабрика: реальный Pusher-транспорт Kick");
+			tracing::debug!("[app.ui] фабрика: реальный Centrifugo-транспорт Kick");
 			Box::new(|| Box::new(crate::kick::transport::KickChatTransport::new()))
 		}
 		Platform::VkLive => {
-			tracing::debug!("[app.ui] фабрика: экспериментальный Centrifugo-транспорт VK");
+			tracing::debug!("[app.ui] фабрика: Centrifugo-транспорт VK");
 			Box::new(|| Box::new(crate::vk::transport::VkChatTransport::new()))
 		}
 	}

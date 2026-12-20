@@ -67,8 +67,8 @@ Kick и VK Video Live в одном окне, с вкладками-фильтр
 |-----------|-----------|----------|
 | Twitch | IRC (twitch-irc) | 🔜 в планах (нужна OAuth-авторизация) |
 | YouTube | innertube live_chat, без токена | 🔜 в планах |
-| Kick | публичный API + Pusher | 🔜 в планах |
-| VK Video Live | Centrifugo v2, анонимно | 🔜 в планах |
+| Kick | публичный API + Centrifugo WS (гостевой JWT) | 🔜 в планах |
+| VK Видео Live | Centrifugo v2, анонимно | 🔜 в планах |
 
 Подключение: поле канала в сайдбаре → «Подключить». Статусы: Offline →
 Connecting → Online (точка + подпись), отключение с таймаутом 5 с.
