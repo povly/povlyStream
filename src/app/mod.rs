@@ -257,6 +257,15 @@ pub fn run() {
 			cx.set_global(helix_global);
 			spawn_helix_controller(cx);
 
+			// Смоулы — контент стримерского чата, а не декорация интерфейса:
+			// системная настройка «уменьшить движение» (GNOME enable-animations,
+			// Windows «эффекты анимации», macOS Reduce Motion) не должна
+			// замораживать анимацию эмодзи. Allow снимает ownership у портала
+			// (gpui-base::reduce_motion читает XDG-портал после gpui_component::init).
+			gpui_kit::base::set_reduce_motion_preference(
+				gpui_kit::base::ReduceMotionPreference::Allow,
+				cx,
+			);
 			tracing::info!("[app.init] зависимости собраны, открываем окно");
 
 			// 4. Окно: корневой view получает приёмник событий хаба
