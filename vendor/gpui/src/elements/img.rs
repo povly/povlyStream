@@ -9,6 +9,7 @@ use anyhow::{Result, anyhow};
 
 use futures::{AsyncReadExt as _, Future};
 use gpui_scheduler::Instant;
+use std::sync::atomic::{AtomicBool, Ordering};
 use gpui_util::ResultExt;
 use http_client::{
     AsyncBody, HttpClient, HttpRequestExt as _, RedirectPolicy, Request,
@@ -265,6 +266,13 @@ struct ImgState {
     frame_index: usize,
     last_frame_time: Option<Instant>,
     started_loading: Option<(Instant, Task<()>)>,
+    /// PATCH(povly-stream): shared flag «wake timer armed». Every layout used
+    /// to spawn a fresh timer even when the frame did not advance, so redraws
+    /// interleaved with animation multiplied pending timers exponentially and
+    /// drowned the executor (measured: ~2500 refreshes in 3 s, then the main
+    /// loop stalled). One wake per image at a time: the flag is cleared by the
+    /// wake itself, so the draw it causes re-arms the next one if needed.
+    wake_pending: Arc<AtomicBool>,
 }
 
 /// The image layout state between frames
@@ -303,6 +311,7 @@ impl Element for Img {
                     frame_index: 0,
                     last_frame_time: None,
                     started_loading: None,
+                    wake_pending: Arc::default(),
                 })
             });
 
@@ -327,7 +336,11 @@ impl Element for Img {
                             let frame_count = data.frame_count();
                             let max_frame_index = frame_count.saturating_sub(1);
 
-                            let mut frame_due_in: Option<Duration> = None;
+                            // PATCH(povly-stream): wake timer request —
+                            // Option<(due_in, flag)>; the flag deduplicates
+                            // pending wakes per image (see ImgState::wake_pending).
+                            let mut wake_due_in: Option<(Duration, Arc<AtomicBool>)> = None;
+
                             if let Some(state) = &mut state {
                                 state.frame_index = state.frame_index.min(max_frame_index);
                                 if frame_count > 1 && !cx.reduce_motion() {
@@ -358,14 +371,26 @@ impl Element for Img {
                                                 state.last_frame_time =
                                                     Some(current_time - overshoot);
                                             }
-                                            frame_due_in = Some(frame_duration);
+                                            wake_due_in =
+                                                Some((frame_duration, state.wake_pending.clone()));
+
                                         } else {
-                                            frame_due_in = Some(frame_duration - elapsed);
+                                            // Рано: кадр ещё не дозрел. Перевооружаем
+                                            // остаток — но дедуплицировано флагом, так
+                                            // что лишних таймеров не плодим.
+                                            wake_due_in = Some((
+                                                frame_duration - elapsed,
+                                                state.wake_pending.clone(),
+                                            ));
+
                                         }
                                     } else {
                                         state.last_frame_time = Some(current_time);
-                                        frame_due_in =
-                                            Some(Duration::from(data.delay(state.frame_index)));
+                                        wake_due_in = Some((
+                                            Duration::from(data.delay(state.frame_index)),
+                                            state.wake_pending.clone(),
+                                        ));
+
                                     }
                                 } else {
                                     state.last_frame_time = None;
@@ -421,22 +446,36 @@ impl Element for Img {
                                 // rate); timers alone paint at the gif rate,
                                 // cutting the CPU cost of continuous animation
                                 // (Chatterino paces the same way, 20ms tick).
+                                //
+                                // Second half of the patch: ONE pending wake per
+                                // image (wake_pending). A naive per-layout timer
+                                // multiplied with redraws — 7 gifs armed ~7 timers
+                                // each per draw, the bursts fired together and the
+                                // executor drowned (~2500 refreshes in 3 s, then
+                                // the main loop stalled: no draws, no quit timer,
+                                // «гифка замерла»). The flag is cleared by the
+                                // wake itself, so the draw it causes re-arms the
+                                // next one; interleaved redraws hit the flag and
+                                // spawn nothing.
                                 && !cx.reduce_motion()
                             {
-                                if let Some(due_in) = frame_due_in {
-                                    let handle = window.window_handle();
-                                    cx.spawn(async move |cx| {
-                                        cx.background_executor().timer(due_in).await;
-                                        // `request_animation_frame()` is
-                                        // phase-gated (reads current_view) and
-                                        // PANICKED from this timer outside a
-                                        // frame — `refresh()` is the safe wake.
-                                        let _ = cx.update_window(
-                                            handle,
-                                            |_, window, _| window.refresh(),
-                                        );
-                                    })
-                                    .detach();
+                                if let Some((due_in, wake_flag)) = wake_due_in {
+                                    if !wake_flag.swap(true, Ordering::Relaxed) {
+                                        let handle = window.window_handle();
+                                        cx.spawn(async move |cx| {
+                                            cx.background_executor().timer(due_in).await;
+                                            // `request_animation_frame()` is
+                                            // phase-gated (reads current_view) and
+                                            // PANICKED from this timer outside a
+                                            // frame — `refresh()` is the safe wake.
+                                            wake_flag.store(false, Ordering::Relaxed);
+                                            let _ = cx.update_window(
+                                                handle,
+                                                |_, window, _| window.refresh(),
+                                            );
+                                        })
+                                        .detach();
+                                    }
                                 }
                             }
                         }
