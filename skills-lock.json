@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "tokio-patterns": {
+      "commit": "0ab5ae1b22bf5b9f9c1a1c458304cb7b1bb1034a",
+      "computedHash": "9f9d49c5e55f3a6180b91c5f53757dcf970c6136b2c695ee8dbac138e5506755",
+      "skillPath": "plugins/rust-tokio-expert/skills/tokio-patterns/SKILL.md",
+      "source": "geoffjay/claude-plugins",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

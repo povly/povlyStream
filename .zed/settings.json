@@ -1,0 +1,10 @@
+// Rust Glancer вместо rust-analyzer ТОЛЬКО на этом проекте (сравнение памяти, 2026-12-18).
+// Откат: удалить файл — вернётся rust-analyzer из глобальных настроек.
+// RA нужен для патчей vendor/gpui → верни "!rust-analyzer" → ["rust-analyzer"] на время работы с vendor/.
+{
+  "languages": {
+    "Rust": {
+      "language_servers": ["rust-glancer", "!rust-analyzer"]
+    }
+  }
+}
