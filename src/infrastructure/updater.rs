@@ -26,8 +26,7 @@ use anyhow::{Context as _, anyhow, bail};
 
 /// «owner/name» публичного релизного репозитория. Дефолт — рабочий;
 /// при сборке переопределяется переменной окружения
-/// `POVLY_RELEASES_REPO` (CI берёт её из GitHub Variables) — удобно
-/// для форков и переименований.
+/// `POVLY_RELEASES_REPO` — для форков и переименований.
 pub const RELEASES_REPO: &str = match option_env!("POVLY_RELEASES_REPO") {
 	Some(repo) => repo,
 	None => "povly/povlyStream",
