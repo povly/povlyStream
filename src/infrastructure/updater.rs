@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context as _, anyhow, bail};
+use rust_i18n::t;
 
 /// «owner/name» публичного релизного репозитория. Дефолт — рабочий;
 /// при сборке переопределяется переменной окружения
@@ -170,7 +171,7 @@ pub async fn fetch_latest_tag(http: &reqwest::Client) -> anyhow::Result<String> 
 	let tag = json
 		.get("tag_name")
 		.and_then(|value| value.as_str())
-		.ok_or_else(|| anyhow!("в ответе нет tag_name"))?
+		.ok_or_else(|| anyhow!(t!("updater.no_tag_name")))?
 		.to_owned();
 	Ok(tag)
 }
@@ -197,7 +198,7 @@ fn parse_version(tag: &str) -> Option<(u64, u64, u64)> {
 /// Каталог для скачанных обновлений: `<cache>/povly-stream/update`.
 fn update_dir() -> anyhow::Result<PathBuf> {
 	let dir = dirs::cache_dir()
-		.ok_or_else(|| anyhow!("cache_dir недоступен"))?
+		.ok_or_else(|| anyhow!(t!("updater.cache_dir_unavailable")))?
 		.join("povly-stream")
 		.join("update");
 	std::fs::create_dir_all(&dir)?;
@@ -218,9 +219,9 @@ pub async fn download_update(http: &reqwest::Client, tag: &str) -> anyhow::Resul
 		.error_for_status()?
 		.bytes()
 		.await
-		.context("тело ответа")?;
+		.context(t!("updater.response_body"))?;
 	let path = dir.join(&asset);
-	std::fs::write(&path, &bytes).with_context(|| format!("запись {}", path.display()))?;
+	std::fs::write(&path, &bytes).with_context(|| t!("updater.write_file", path = path.display().to_string()))?;
 
 	// Сверка с checksums.txt, если он доступен в релизе.
 	let checksums_url =
@@ -231,7 +232,7 @@ pub async fn download_update(http: &reqwest::Client, tag: &str) -> anyhow::Resul
 				Ok(()) => tracing::debug!("[updater] sha256 проверен"),
 				Err(err) => {
 					let _ = std::fs::remove_file(&path);
-					bail!("контрольная сумма не совпала: {err}");
+					bail!("{}", t!("updater.checksum_mismatch", err = err.to_string()));
 				}
 			}
 		}
@@ -247,7 +248,7 @@ fn verify_sha256(path: &Path, checksums: &str) -> anyhow::Result<()> {
 	let name = path
 		.file_name()
 		.and_then(|n| n.to_str())
-		.ok_or_else(|| anyhow!("имя файла"))?;
+		.ok_or_else(|| anyhow!(t!("updater.file_name")))?;
 	let expected = checksums
 		.lines()
 		.filter(|line| line.ends_with(name))
@@ -257,10 +258,13 @@ fn verify_sha256(path: &Path, checksums: &str) -> anyhow::Result<()> {
 					.then(|| hex.to_lowercase())
 			})
 		})
-		.ok_or_else(|| anyhow!("в checksums.txt нет строки для {name}"))?;
+		.ok_or_else(|| anyhow!(t!("updater.checksum_missing_line", name = name.to_string())))?;
 	let actual = sha256_of(path)?;
 	if actual != expected {
-		bail!("ожидался {expected}, получен {actual}");
+		bail!(
+			"{}",
+			t!("updater.checksum_expected_got", expected = expected.to_string(), actual = actual.to_string())
+		);
 	}
 	Ok(())
 }
@@ -285,7 +289,7 @@ fn sha256_of(path: &Path) -> anyhow::Result<String> {
 		.split_whitespace()
 		.chain(stdout.lines())
 		.find(|token| token.len() == 64 && token.chars().all(|c| c.is_ascii_hexdigit()))
-		.ok_or_else(|| anyhow!("утилита не вернула хеш"))?;
+		.ok_or_else(|| anyhow!(t!("updater.no_hash_output")))?;
 	Ok(hex.to_lowercase())
 }
 
@@ -293,7 +297,7 @@ fn sha256_of(path: &Path) -> anyhow::Result<String> {
 /// заменить бинарник (старый → `<bin>.old`) и обновить поставку тем
 /// в data-каталоге. После успеха — «перезапустите приложение».
 pub fn apply_archive(archive: &Path) -> anyhow::Result<()> {
-	let exe = std::env::current_exe().context("текущий бинарник")?;
+	let exe = std::env::current_exe().context(t!("updater.current_binary"))?;
 	let tmp = update_dir()?.join("extract");
 	let _ = std::fs::remove_dir_all(&tmp);
 	std::fs::create_dir_all(&tmp)?;
@@ -306,9 +310,9 @@ pub fn apply_archive(archive: &Path) -> anyhow::Result<()> {
 			&tmp.to_string_lossy(),
 		])
 		.status()
-		.context("запуск tar")?;
+		.context(t!("updater.run_tar"))?;
 	if !status.success() {
-		bail!("tar завершился с ошибкой");
+		bail!("{}", t!("updater.tar_failed"));
 	}
 	let staging = find_staging(&tmp)?;
 	let binary = if cfg!(windows) {
@@ -318,7 +322,7 @@ pub fn apply_archive(archive: &Path) -> anyhow::Result<()> {
 	};
 	let new_bin = staging.join(binary);
 	if !new_bin.is_file() {
-		bail!("в архиве нет {binary}");
+		bail!("{}", t!("updater.no_binary_in_archive", binary = binary.to_string()));
 	}
 
 	// Запущенный exe нельзя перезаписать — переименовываем, на его место
@@ -328,7 +332,7 @@ pub fn apply_archive(archive: &Path) -> anyhow::Result<()> {
 	if exe.exists() {
 		std::fs::rename(&exe, &old)?;
 	}
-	std::fs::copy(&new_bin, &exe).with_context(|| format!("замена {}", exe.display()))?;
+	std::fs::copy(&new_bin, &exe).with_context(|| t!("updater.replace_binary", path = exe.display().to_string()))?;
 	#[cfg(unix)]
 	{
 		use std::os::unix::fs::PermissionsExt as _;
@@ -358,7 +362,7 @@ pub fn apply_archive(archive: &Path) -> anyhow::Result<()> {
 /// Windows: запустить скачанный установщик — Inno обновит in-place;
 /// приложение после этого закрывается вызывающей стороной.
 pub fn run_installer(setup: &Path) -> anyhow::Result<()> {
-	Command::new(setup).spawn().context("запуск установщика")?;
+	Command::new(setup).spawn().context(t!("updater.run_installer"))?;
 	Ok(())
 }
 
@@ -378,7 +382,8 @@ pub fn cleanup_old_binary() {
 /// Команда обновления для терминала (пользователь видит весь вывод и
 /// вводит пароль sudo). Никаких `--noconfirm`: всё подтверждает человек.
 pub fn channel_update_command(channel: &LinuxChannel) -> anyhow::Result<String> {
-	let hold = "; echo '=== Готово — нажмите Enter ==='; read _";
+	let done = t!("updater.terminal_done");
+	let hold = format!("; echo '=== {done} ==='; read _");
 	Ok(match channel {
 		LinuxChannel::Dpkg { package } => {
 			format!("sudo apt update && sudo apt install --only-upgrade {package}{hold}")
@@ -392,13 +397,13 @@ pub fn channel_update_command(channel: &LinuxChannel) -> anyhow::Result<String> 
 			None => format!("sudo pacman -S {package}{hold}"),
 		},
 		LinuxChannel::Flatpak => {
-			bail!("flatpak обновляется через центр приложений / flatpak update");
+			bail!("{}", t!("updater.flatpak_channel"));
 		}
 		LinuxChannel::AppImage => {
-			bail!("appimage обновляется скачиванием нового файла с релизов");
+			bail!("{}", t!("updater.appimage_channel"));
 		}
 		LinuxChannel::Portable | LinuxChannel::Unknown => {
-			bail!("канал не делегируется терминалу");
+			bail!("{}", t!("updater.channel_not_delegated"));
 		}
 	})
 }
@@ -420,7 +425,7 @@ pub fn spawn_channel_update_terminal(channel: &LinuxChannel) -> anyhow::Result<(
 	]
 	.iter()
 	.find(|terminal| have_bin(terminal))
-	.ok_or_else(|| anyhow!("не найден эмулятор терминала"))?
+	.ok_or_else(|| anyhow!(t!("updater.no_terminal_emulator")))?
 	.to_owned();
 	let mut cmd = Command::new(&terminal);
 	if terminal == "gnome-terminal" {
@@ -429,7 +434,7 @@ pub fn spawn_channel_update_terminal(channel: &LinuxChannel) -> anyhow::Result<(
 	} else {
 		cmd.args(["-e", "sh", "-c", &command]);
 	}
-	cmd.spawn().context("запуск терминала")?;
+	cmd.spawn().context(t!("updater.run_terminal"))?;
 	Ok(())
 }
 
@@ -440,7 +445,7 @@ pub fn spawn_channel_update_terminal(channel: &LinuxChannel) -> anyhow::Result<(
 /// TTY (интерактив paru + sudo) — сразу в терминальный путь.
 pub fn run_channel_update(channel: &LinuxChannel) -> anyhow::Result<String> {
 	if !have_bin("pkexec") {
-		bail!("pkexec (polkit) не найден");
+		bail!("{}", t!("updater.pkexec_not_found"));
 	}
 	let (program, args) = match channel {
 		LinuxChannel::Dpkg { package } => (
@@ -461,16 +466,19 @@ pub fn run_channel_update(channel: &LinuxChannel) -> anyhow::Result<String> {
 			],
 		),
 		LinuxChannel::Pacman { .. } => {
-			bail!("pacman/AUR требует терминал — используйте spawn_channel_update_terminal");
+			bail!("{}", t!("updater.pacman_requires_terminal"));
 		}
-		other => bail!("канал {other:?} не обновляется через pkexec"),
+		other => bail!(
+			"{}",
+			t!("updater.channel_not_pkexec", channel = format!("{other:?}"))
+		),
 	};
 	let started = std::time::Instant::now();
 	let output = Command::new("pkexec")
 		.arg(program)
 		.args(&args)
 		.output()
-		.context("запуск pkexec")?;
+		.context(t!("updater.run_pkexec"))?;
 	let stdout = String::from_utf8_lossy(&output.stdout);
 	let stderr = String::from_utf8_lossy(&output.stderr);
 	tracing::info!(
@@ -514,7 +522,7 @@ fn find_staging(root: &Path) -> anyhow::Result<PathBuf> {
 			return Ok(path);
 		}
 	}
-	bail!("в архиве нет каталога povly-stream-*")
+	bail!("{}", t!("updater.no_staging_dir"))
 }
 
 /// Есть ли бинарник `name` в PATH (без подпроцессов).

@@ -9,6 +9,7 @@ use std::time::Duration;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::notification::NotificationType;
 use gpui_kit::{AnyWindowHandle, App, AppContext as _};
+use rust_i18n::t;
 
 use crate::infrastructure::updater;
 
@@ -66,9 +67,7 @@ pub fn spawn(
 			window.push_notification(
 				(
 					NotificationType::Info,
-					format!(
-						"Доступна новая версия povly-stream {latest} — установить можно в настройках, раздел «Обновления»"
-					),
+					t!("updater.available", tag = latest.clone()).to_string(),
 				),
 				cx,
 			);

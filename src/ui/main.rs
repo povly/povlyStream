@@ -17,6 +17,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use futures::FutureExt as _;
+use rust_i18n::t;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
@@ -247,11 +248,11 @@ impl BaseRender {
 				let note = match &event {
 					ChatEvent::Connected { platform, channel } => Some((
 						NotificationType::Success,
-						format!("Подключено: {}#{}", platform.label(), channel),
+						t!("main.notif.connected", platform = platform.label(), channel = channel),
 					)),
 					ChatEvent::Disconnected { platform, channel } => Some((
 						NotificationType::Warning,
-						format!("Отключено: {}#{}", platform.label(), channel),
+						t!("main.notif.disconnected", platform = platform.label(), channel = channel),
 					)),
 					_ => None,
 				};
@@ -334,7 +335,7 @@ impl BaseRender {
 			.iter()
 			.filter(|l| **l == LinkState::Online)
 			.count();
-		format!("онлайн: {online}/{}", Platform::ALL.len())
+		t!("main.online", count = online, total = Platform::ALL.len()).to_string()
 	}
 }
 
@@ -343,7 +344,7 @@ impl Render for BaseRender {
 		// 1. Ленивые инпуты: InputState требует window, который есть только здесь.
 		if self.message_input.is_none() {
 			self.message_input =
-				Some(cx.new(|cx| InputState::new(window, cx).placeholder("Сообщение…")));
+				Some(cx.new(|cx| InputState::new(window, cx).placeholder(t!("main.input.placeholder"))));
 		}
 		for (idx, platform) in Platform::ALL.iter().enumerate() {
 			if self.channel_inputs[idx].is_none() {
@@ -520,7 +521,7 @@ impl Render for BaseRender {
 			let input = message_input.clone();
 			Button::new("send-message")
 				.primary()
-				.label("Отправить")
+				.label(t!("main.send"))
 				.on_click(move |_, window, cx| {
 					let text = input.read(cx).value().trim().to_string();
 					if text.is_empty() {
@@ -548,11 +549,11 @@ impl Render for BaseRender {
 						}
 					}
 					let author = if targets == 0 {
-						"вы (нет подключения)"
+						t!("main.echo.you_no_connection")
 					} else if delivered == 0 {
-						"вы (не отправлено)"
+						t!("main.echo.you_not_sent")
 					} else {
-						"вы"
+						t!("main.echo.you")
 					};
 
 					view.update(cx, |root, rcx| {
@@ -564,7 +565,7 @@ impl Render for BaseRender {
 							s.push_view(
 								echo_platform,
 								String::new(),
-								author.to_owned(),
+								author.into_owned(),
 								String::new(),
 								None,
 								None,
@@ -630,9 +631,9 @@ impl Render for BaseRender {
 						IconName::PanelRightClose
 					})
 					.tooltip(if self.chat_only {
-						"Показать весь интерфейс"
+						t!("main.tooltip.chat_only_off")
 					} else {
-						"Только чат"
+						t!("main.tooltip.chat_only_on")
 					})
 					.on_click(move |_, _window, cx| {
 						view_toggle.update(cx, |root, rcx| {
@@ -652,19 +653,31 @@ impl Render for BaseRender {
 		{
 			title_bar = title_bar.child(
 				Button::new("open-updates")
-					.label(format!("⬆ {tag}"))
-					.tooltip(format!(
-						"Доступна новая версия {tag} — открыть настройки обновления"
-					))
+					.label(t!("main.update.button", tag = tag))
+					.tooltip(t!("main.update.tooltip", tag = tag))
 					.on_click(move |_, _window, cx| {
 						crate::ui::settings::open_settings_window(cx);
 					}),
 			);
 		}
+		// Язык интерфейса: EN⇄RU на лету (set_locale + refresh всех окон).
+		let current_lang = crate::ui::locale::current();
+		title_bar = title_bar.child(
+			Button::new("locale-toggle")
+				.label(if current_lang == "ru" { "EN" } else { "RU" })
+				.tooltip(if current_lang == "ru" {
+					t!("main.tooltip.locale_switch_to_en")
+				} else {
+					t!("main.tooltip.locale_switch_to_ru")
+				})
+				.on_click(move |_, _window, cx| {
+					crate::ui::locale::toggle(cx);
+				}),
+		);
 		title_bar = title_bar.child(
 			Button::new("open-settings")
 				.icon(IconName::Settings)
-				.tooltip("Настройки")
+				.tooltip(t!("main.tooltip.settings"))
 				.on_click(move |_, _window, cx| {
 					crate::ui::settings::open_settings_window(cx);
 				}),
@@ -704,7 +717,7 @@ fn connect_button(
 	match link {
 		LinkState::Online => Button::new(format!("disconnect-{idx}"))
 			.danger()
-			.label("Отключить")
+			.label(t!("main.disconnect"))
 			.on_click(move |_, window, cx| {
 				let key = ConnectionKey::new(platform, input.read(cx).value().trim());
 				view.update(cx, |root, rcx| {
@@ -733,7 +746,7 @@ fn connect_button(
 						window.push_notification(
 							(
 								NotificationType::Info,
-								format!("Отключаемся от {}…", platform.label()),
+								t!("main.notif.disconnecting", platform = platform.label()),
 							),
 							cx,
 						);
@@ -757,13 +770,13 @@ fn connect_button(
 									Ok(res) => res,
 									Err(_) => {
 										Err(crate::chat::transport::TransportError::Connection(
-											"задача связи не ответила".to_owned(),
+											t!("main.error.no_reply").into_owned(),
 										))
 									}
 								},
 								() = timer => {
 									Err(crate::chat::transport::TransportError::Connection(
-										"таймаут отключения (5 с)".to_owned(),
+										t!("main.error.disconnect_timeout").into_owned(),
 									))
 								}
 							};
@@ -781,7 +794,7 @@ fn connect_button(
 									window.push_notification(
 										(
 											NotificationType::Error,
-											format!("Не удалось отключиться: {err}"),
+											t!("main.notif.disconnect_failed", error = err),
 										),
 										cx,
 									);
@@ -801,7 +814,7 @@ fn connect_button(
 						window.push_notification(
 							(
 								NotificationType::Error,
-								format!("Не удалось отключиться: {err}"),
+								t!("main.notif.disconnect_failed", error = err),
 							),
 							cx,
 						);
@@ -814,7 +827,7 @@ fn connect_button(
 		// задача связи обработает команду в очереди и закроется сама.
 		LinkState::Connecting => Button::new(format!("connect-{idx}"))
 			.danger()
-			.label("Отключить")
+			.label(t!("main.disconnect"))
 			.on_click(move |_, window, cx| {
 				let key = ConnectionKey::new(platform, input.read(cx).value().trim());
 				tracing::info!("[app] отмена подключения {}", key.label());
@@ -851,13 +864,13 @@ fn connect_button(
 									Ok(res) => res,
 									Err(_) => {
 										Err(crate::chat::transport::TransportError::Connection(
-											"задача связи не ответила".to_owned(),
+											t!("main.error.no_reply").into_owned(),
 										))
 									}
 								},
 								() = timer => {
 									Err(crate::chat::transport::TransportError::Connection(
-										"таймаут отключения (5 с)".to_owned(),
+										t!("main.error.disconnect_timeout").into_owned(),
 									))
 								}
 							};
@@ -870,22 +883,22 @@ fn connect_button(
 					Err(err) => {
 						tracing::warn!("[app] отмена подключения: {err}");
 						window.push_notification(
-							(NotificationType::Warning, format!("Остановка: {err}")),
+							(NotificationType::Warning, t!("main.notif.stopping", error = err)),
 							cx,
 						);
 					}
 				}
 			}),
-		LinkState::Disconnecting => Button::new(format!("connect-{idx}")).label("Отключение…"),
+		LinkState::Disconnecting => Button::new(format!("connect-{idx}")).label(t!("main.disconnecting")),
 		_ => Button::new(format!("connect-{idx}"))
 			.primary()
-			.label("Подключить")
+			.label(t!("main.connect"))
 			.on_click(move |_, window, cx| {
 				let channel = input.read(cx).value().trim().to_string();
 				if channel.is_empty() {
 					tracing::warn!("[app] пустое поле канала: {}", platform.label());
 					window.push_notification(
-						(NotificationType::Warning, "Укажите канал для подключения"),
+						(NotificationType::Warning, t!("main.notif.channel_required")),
 						cx,
 					);
 					return;
@@ -903,7 +916,7 @@ fn connect_button(
 				window.push_notification(
 					(
 						NotificationType::Info,
-						format!("Подключаемся к {}#{channel}…", platform.label()),
+						t!("main.notif.connecting", platform = platform.label(), channel = channel),
 					),
 					cx,
 				);
@@ -976,7 +989,7 @@ fn connect_button(
 							window.push_notification(
 								(
 									NotificationType::Error,
-									format!("Не удалось подключиться: {err}"),
+									t!("main.notif.connect_failed", error = err),
 								),
 								cx,
 							);

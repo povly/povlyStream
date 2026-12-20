@@ -38,6 +38,7 @@ tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots", "
 native-tls = "0.2"
 log = "0.4.35"
 tracing-log = "0.2.0"
+rust-i18n = "4"
 
 
 [build-dependencies]

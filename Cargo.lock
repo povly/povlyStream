@@ -5323,6 +5323,7 @@ dependencies = [
  "native-tls",
  "reqwest 0.13.5",
  "rust-embed",
+ "rust-i18n",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

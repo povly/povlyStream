@@ -5,6 +5,7 @@
 //! UI-pump задачу — [`AppState::apply`] нормализует `ChatEvent`.
 
 use gpui_kit::{Entity, Global};
+use rust_i18n::t;
 
 use crate::chat::models::{Badge, BadgeSet, ChatEvent, NativeEmote, resolve_badge_image};
 use crate::emotes::tokenize::{EmoteDictionary, MessageSegment, segment_with_native};
@@ -607,32 +608,37 @@ impl AppState {
 		for (platform, author, color, text) in [
 			(
 				Platform::Twitch,
-				"povly",
+				"povly".to_owned(),
 				Some("#0000FF"),
-				"запускаем стрим, всем привет",
+				t!("state.demo.streamer_text").to_string(),
 			),
-			(Platform::YouTube, "Иван", None, "первый!"),
+			(
+				Platform::YouTube,
+				t!("state.demo.author_youtube").to_string(),
+				None,
+				t!("state.demo.youtube_text").to_string(),
+			),
 			(
 				Platform::Kick,
-				"streamfan",
+				"streamfan".to_owned(),
 				Some("#53FC18"),
-				"привет из кика",
+				t!("state.demo.kick_text").to_string(),
 			),
 			(
 				Platform::Twitch,
-				"МодераторНика",
+				t!("state.demo.author_moderator").to_string(),
 				Some("#1E90FF"),
-				"напоминаю про правила чата",
+				t!("state.demo.moderator_text").to_string(),
 			),
 		] {
 			self.push_view(
 				platform,
 				String::new(),
-				author.to_owned(),
-				author.to_owned(),
+				author.clone(),
+				author,
 				None,
 				color.map(|c| c.to_owned()),
-				text.to_owned(),
+				text,
 				false,
 				false,
 				Vec::new(),

@@ -16,6 +16,7 @@ use gpui_kit::component::{
 	notification::NotificationType, switch::Switch,
 };
 use gpui_kit::*;
+use rust_i18n::t;
 
 use crate::infrastructure::updater;
 use crate::ui::theme;
@@ -99,18 +100,18 @@ impl Render for SettingsView {
 		// Диагностика (Task 25): экспорт логов для разработчика —
 		// буфер обмена или файл в `<cache>/povly-stream/logs/`.
 		let copy_logs_button = Button::new("copy-dev-logs")
-			.label("Скопировать логи для разработчика")
+			.label(t!("settings.logs.copy_button"))
 			.on_click(move |_, window, cx| {
 				let text = crate::infrastructure::logging::export_logs();
 				cx.write_to_clipboard(ClipboardItem::new_string(text));
 				tracing::info!("[diagnostics] логи скопированы в буфер обмена");
 				window.push_notification(
-					(NotificationType::Success, "Логи скопированы в буфер обмена"),
+					(NotificationType::Success, t!("settings.logs.copy_done")),
 					cx,
 				);
 			});
 		let save_logs_button = Button::new("save-dev-logs")
-			.label("Сохранить логи в файл")
+			.label(t!("settings.logs.save_button"))
 			.on_click(
 				move |_, window, cx| match crate::infrastructure::logging::save_logs() {
 					Ok(path) => {
@@ -121,7 +122,7 @@ impl Render for SettingsView {
 						window.push_notification(
 							(
 								NotificationType::Success,
-								format!("Логи сохранены: {}", path.display()),
+								t!("settings.logs.save_done", path = path.display()),
 							),
 							cx,
 						);
@@ -131,7 +132,7 @@ impl Render for SettingsView {
 						window.push_notification(
 							(
 								NotificationType::Error,
-								format!("Не удалось сохранить логи: {err}"),
+								t!("settings.logs.save_failed", err = err),
 							),
 							cx,
 						);
@@ -143,10 +144,10 @@ impl Render for SettingsView {
 		// репозиторий релизов из единого RELEASES_REPO (updater.rs);
 		// Telegram/email — плейсхолдеры.
 		let issues_url = format!("https://github.com/{}/issues", updater::RELEASES_REPO);
-		let contacts: [(&str, String); 2] = [
-			("GitHub Issues — сообщить о проблеме", issues_url),
+		let contacts = [
+			(t!("settings.contacts.issues"), issues_url),
 			(
-				"Telegram — канал проекта",
+				t!("settings.contacts.telegram"),
 				"https://t.me/povly_stream".to_owned(),
 			),
 		];
@@ -176,9 +177,9 @@ impl Render for SettingsView {
 			let busy = self.update_busy;
 			Button::new("check-updates")
 				.label(if busy {
-					"Проверяем…"
+					t!("settings.updater.checking")
 				} else {
-					"Проверить обновления"
+					t!("settings.updater.check_button")
 				})
 				.on_click(move |_, window, cx| {
 					// Fn-замыкание: клонируем view на каждый вызов —
@@ -225,21 +226,21 @@ impl Render for SettingsView {
 								window_handle,
 								cx,
 								NotificationType::Info,
-								"Найдена новая версия — кнопка «Обновить» здесь же",
+								t!("settings.updater.found"),
 							);
 						} else if has_any {
 							notify_window(
 								window_handle,
 								cx,
 								NotificationType::Info,
-								"У вас последняя версия",
+								t!("settings.updater.none"),
 							);
 						} else {
 							notify_window(
 								window_handle,
 								cx,
 								NotificationType::Error,
-								"Проверка не удалась (сеть?)",
+								t!("settings.updater.check_failed"),
 							);
 						}
 					})
@@ -252,7 +253,7 @@ impl Render for SettingsView {
 			let tag_label = tag.clone();
 			updates_row = updates_row.child(
 				Button::new("apply-update")
-					.label(format!("Обновить до {tag_label}"))
+					.label(t!("settings.updater.update_to", tag = tag_label.clone()))
 					.on_click(move |_, window, cx| {
 						// Linux: канал доставки решает стратегию ДО скачивания.
 						// Приоритет — пакетный менеджер (pkexec GUI-пароль; при
@@ -265,7 +266,7 @@ impl Render for SettingsView {
 									window.push_notification(
 										(
 											NotificationType::Warning,
-											"Установлено как AppImage — скачайте новый с страницы релизов",
+											t!("settings.updater.appimage"),
 										),
 										cx,
 									);
@@ -280,7 +281,7 @@ impl Render for SettingsView {
 									window.push_notification(
 										(
 											NotificationType::Warning,
-											"Установлено как Flatpak — обновляйте через центр приложений или flatpak update",
+											t!("settings.updater.flatpak"),
 										),
 										cx,
 									);
@@ -297,11 +298,7 @@ impl Render for SettingsView {
 											window.push_notification(
 												(
 													NotificationType::Info,
-													format!(
-														"Открыл терминал: {} {} — введите пароль; после установки перезапустите приложение",
-														helper.as_deref().unwrap_or("sudo pacman"),
-														package
-													),
+													t!("settings.updater.terminal_opened", helper = helper.as_deref().unwrap_or("sudo pacman"), package = package),
 												),
 												cx,
 											);
@@ -313,9 +310,7 @@ impl Render for SettingsView {
 											window.push_notification(
 												(
 													NotificationType::Warning,
-													format!(
-														"Не удалось открыть терминал ({err:#}) — страница релизов открыта"
-													),
+													t!("settings.updater.terminal_failed", err = err),
 												),
 												cx,
 											);
@@ -333,7 +328,7 @@ impl Render for SettingsView {
 									window.push_notification(
 										(
 											NotificationType::Warning,
-											"Системная установка (/usr/bin) — обновите через install.sh --system",
+											t!("settings.updater.system_install"),
 										),
 										cx,
 									);
@@ -359,7 +354,7 @@ impl Render for SettingsView {
 									window.push_notification(
 										(
 											NotificationType::Info,
-											"Обновляем через пакетный менеджер — polkit запросит пароль…",
+											t!("settings.updater.package_manager"),
 										),
 										cx,
 									);
@@ -375,7 +370,7 @@ impl Render for SettingsView {
 													window_handle,
 													cx,
 													NotificationType::Success,
-													"Обновлено через пакетный менеджер — перезапустите povly-stream",
+													t!("settings.updater.package_manager_done"),
 												);
 												let _ = cx.update(|app| {
 													view.update(app, |s, s_cx| {
@@ -399,7 +394,7 @@ impl Render for SettingsView {
 															window_handle,
 															cx,
 															NotificationType::Info,
-															"polkit недоступен — открыл терминал с командой обновления; введите пароль",
+															t!("settings.updater.polkit_fallback"),
 														);
 													}
 													Err(term_err) => {
@@ -410,9 +405,7 @@ impl Render for SettingsView {
 															window_handle,
 															cx,
 															NotificationType::Error,
-															format!(
-																"Обновление не удалось: {err:#} — страница релизов открыта"
-															),
+															t!("settings.updater.failed_releases", err = err),
 														);
 														crate::infrastructure::opener::open_in_browser(&format!(
 															"https://github.com/{}/releases/latest",
@@ -432,9 +425,7 @@ impl Render for SettingsView {
 													window_handle,
 													cx,
 													NotificationType::Error,
-													format!(
-														"Задача обновления прервана: {join_err}"
-													),
+													t!("settings.updater.update_task_aborted", err = join_err),
 												);
 												let _ = cx.update(|app| {
 													view.update(app, |s, s_cx| {
@@ -462,7 +453,7 @@ impl Render for SettingsView {
 							s_cx.notify();
 						});
 						window.push_notification(
-							(NotificationType::Info, format!("Скачиваем {tag}…")),
+							(NotificationType::Info, t!("settings.updater.downloading", tag = tag.as_str())),
 							cx,
 						);
 						cx.spawn(async move |cx| {
@@ -477,7 +468,7 @@ impl Render for SettingsView {
 										window_handle,
 										cx,
 										NotificationType::Error,
-										format!("Обновление не удалось: {err:#}"),
+										t!("settings.updater.failed", err = err),
 									);
 									let _ = cx.update(|app| {
 										view.update(app, |s, s_cx| {
@@ -495,7 +486,7 @@ impl Render for SettingsView {
 										window_handle,
 										cx,
 										NotificationType::Error,
-										"Задача скачивания прервана",
+										t!("settings.updater.download_task_aborted"),
 									);
 									let _ = cx.update(|app| {
 										view.update(app, |s, s_cx| {
@@ -518,7 +509,7 @@ impl Render for SettingsView {
 											window_handle,
 											cx,
 											NotificationType::Success,
-											"Установщик запущен — приложение закроется",
+											t!("settings.updater.installer_started"),
 										);
 										let _ = cx.update(|app| app.quit());
 									}
@@ -527,7 +518,7 @@ impl Render for SettingsView {
 											window_handle,
 											cx,
 											NotificationType::Error,
-											"Не удалось запустить установщик",
+											t!("settings.updater.installer_failed"),
 										);
 										let _ = cx.update(|app| {
 											view.update(app, |s, s_cx| {
@@ -551,7 +542,7 @@ impl Render for SettingsView {
 											window_handle,
 											cx,
 											NotificationType::Success,
-											"Обновлено — перезапустите povly-stream",
+											t!("settings.updater.installed_restart"),
 										);
 										let _ = cx.update(|app| app.quit());
 									}
@@ -563,7 +554,7 @@ impl Render for SettingsView {
 											window_handle,
 											cx,
 											NotificationType::Error,
-											format!("Установка не удалась: {err:#}"),
+											t!("settings.updater.install_failed", err = err),
 										);
 										let _ = cx.update(|app| {
 											view.update(app, |s, s_cx| {
@@ -577,7 +568,7 @@ impl Render for SettingsView {
 											window_handle,
 											cx,
 											NotificationType::Error,
-											format!("Задача установки прервана: {err}"),
+											t!("settings.updater.install_task_aborted", err = err),
 										);
 										let _ = cx.update(|app| {
 											view.update(app, |s, s_cx| {
@@ -601,7 +592,7 @@ impl Render for SettingsView {
 			.bg(background)
 			// TitleBar обязателен в дереве: он рисует контролы окна
 			// (закрыть/растянуть); window_options только отдаёт ему drag.
-			.child(TitleBar::new().child(Label::new("Настройки")))
+			.child(TitleBar::new().child(Label::new(t!("settings.title"))))
 			.child(
 				div()
 					.flex()
@@ -618,10 +609,10 @@ impl Render for SettingsView {
 							.items_center()
 							.gap_2()
 							.child(dark_switch)
-							.child(div().text_color(foreground).child("Тёмная тема")),
+							.child(div().text_color(foreground).child(t!("settings.theme.dark_switch"))),
 					)
 					.child(div().text_color(muted).child(
-						"Тема оформления — наборы из каталога конфига (povly-stream/themes)",
+						t!("settings.section.themes"),
 					))
 					.child(
 						div()
@@ -630,15 +621,12 @@ impl Render for SettingsView {
 							.overflow_y_scroll()
 							.child(grid),
 					)
-					.child(div().text_color(muted).child(format!(
-						"Обновления — текущая версия {} (проверка при старте и по кнопке)",
-						env!("CARGO_PKG_VERSION")
-					)))
+					.child(div().text_color(muted).child(t!("settings.section.updates", version = env!("CARGO_PKG_VERSION"))))
 					.child(updates_row)
 					.child(
 						div()
 							.text_color(muted)
-							.child("Диагностика — последние 500 строк логов для разработчика"),
+							.child(t!("settings.section.diagnostics")),
 					)
 					.child(
 						div()
@@ -651,7 +639,7 @@ impl Render for SettingsView {
 					.child(
 						div()
 							.text_color(muted)
-							.child("Контакты / Сообщить о проблеме"),
+							.child(t!("settings.section.contacts")),
 					)
 					.child(contacts_list),
 			)

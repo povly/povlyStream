@@ -11,6 +11,7 @@ use std::sync::Arc;
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::*;
+use rust_i18n::t;
 
 use crate::app::{EmoteGlobal, TokioGlobal};
 use crate::chat::models::{Badge, BadgeImage};
@@ -65,7 +66,7 @@ pub fn messages_list(
 			.rounded_md()
 			.p_1()
 			.text_color(colors.foreground)
-			.child("Сообщений пока нет — подключите платформу в сайдбаре")
+			.child(t!("chat.empty.no_messages").to_string())
 			.into_any_element();
 	}
 
@@ -79,7 +80,7 @@ pub fn messages_list(
 		let images = cx.global::<EmoteGlobal>().images.clone();
 		message_row(&snapshot[indices[ix]], &colors, cx, &images).into_any_element()
 	})
-	.with_jump_button_label("К свежим")
+	.with_jump_button_label(t!("chat.scroll.jump_to_latest").to_string())
 	.with_row_style(row_style)
 	.with_list_style(list_style)
 	.scrollbar(true)
@@ -110,11 +111,10 @@ fn message_row(
 	// награды, пины Kick) — цветом платформы вместо серого.
 	let author_text = if message.system {
 		if message.accent {
-			"🎁"
+			"🎁".to_owned()
 		} else {
-			"⚙ система"
+			t!("chat.author.system").to_string()
 		}
-		.to_owned()
 	} else {
 		message.author.clone()
 	};

@@ -19,6 +19,7 @@
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::{TitleBar, label::Label};
 use gpui_kit::*;
+use rust_i18n::t;
 
 use crate::app::{HelixGlobal, TokioGlobal};
 use crate::chat::models::{Badge, Platform};
@@ -84,23 +85,28 @@ impl UserCardView {
 							Ok(Ok(users)) => match users.into_iter().next() {
 								Some(user) => ProfileState::Loaded(user),
 								None => ProfileState::Failed(
-									"Twitch не вернул профиль по этому логину".to_owned(),
+									t!("card.profile.error_not_found").to_string(),
 								),
 							},
 							Ok(Err(HelixError::Unauthorized)) => ProfileState::Failed(
-								"токен недействителен или не хватает scope (401)".to_owned(),
+								t!("card.profile.error_unauthorized").to_string(),
 							),
 							Ok(Err(HelixError::RateLimited { retry_after })) => {
 								ProfileState::Failed(match retry_after {
-									Some(delay) => {
-										format!("rate limit Helix (429), повтор через {delay:?}")
-									}
-									None => "rate limit Helix (429)".to_owned(),
+									Some(delay) => t!(
+										"card.profile.error_rate_limited_retry",
+										delay = format!("{delay:?}")
+									)
+									.to_string(),
+									None => t!("card.profile.error_rate_limited").to_string(),
 								})
 							}
 							Ok(Err(err)) => ProfileState::Failed(err.to_string()),
 							Err(err) => {
-								ProfileState::Failed(format!("задача запроса прервана: {err}"))
+								ProfileState::Failed(
+									t!("card.profile.error_task_aborted", err = err.to_string())
+										.to_string(),
+								)
 							}
 						};
 
@@ -154,23 +160,28 @@ impl UserCardView {
 
 		let mut facts = Vec::new();
 		if status.shared_ban_channels > 0 {
-			facts.push(format!(
-				"забанен в {} связанных каналах",
-				status.shared_ban_channels
-			));
+			facts.push(
+				t!(
+					"card.suspicious.shared_bans",
+					count = status.shared_ban_channels
+				)
+				.to_string(),
+			);
 		}
 		if !status.types.is_empty() {
-			facts.push(format!("метки: {}", status.types.join(", ")));
+			facts.push(
+				t!("card.suspicious.tags", types = status.types.join(", ")).to_string(),
+			);
 		}
 		if status.low_trust_status == "restricted" {
-			facts.push("статус: restricted".to_owned());
+			facts.push(t!("card.suspicious.status_restricted").to_string());
 		} else if status.low_trust_status == "active_monitoring" {
-			facts.push("статус: active monitoring".to_owned());
+			facts.push(t!("card.suspicious.status_active_monitoring").to_string());
 		}
 		if status.ban_evasion_evaluation == "likely" {
-			facts.push("бан-евазия: likely".to_owned());
+			facts.push(t!("card.suspicious.ban_evasion_likely").to_string());
 		} else if status.ban_evasion_evaluation == "possible" {
-			facts.push("бан-евазия: possible".to_owned());
+			facts.push(t!("card.suspicious.ban_evasion_possible").to_string());
 		}
 		if facts.is_empty() {
 			return None;
@@ -186,7 +197,7 @@ impl UserCardView {
 				.border_color(border)
 				.rounded_md()
 				.text_color(rgb(0xE06C5A))
-				.child(Label::new("⚠️ Twitch: помечен как подозрительный"))
+				.child(Label::new(t!("card.suspicious.title").to_string()))
 				.children(facts)
 				.into_any_element(),
 		)
@@ -264,28 +275,27 @@ impl Render for UserCardView {
 		let profile_section: AnyElement = match &self.profile {
 			ProfileState::NoCredentials => div()
 				.text_color(muted)
-				.child(
-					"Токен Twitch не настроен (файл povly-stream/twitch.json в каталоге конфига) — показана только локальная история.",
-				)
+				.child(t!("card.profile.no_credentials").to_string())
 				.into_any_element(),
 			ProfileState::Loading => div()
 				.text_color(muted)
-				.child("Загрузка профиля…")
+				.child(t!("card.profile.loading").to_string())
 				.into_any_element(),
 			ProfileState::Failed(reason) => div()
 				.text_color(rgb(0xE06C5A))
-				.child(format!("Профиль не получен: {reason}"))
+				.child(t!("card.profile.failed", reason = reason).to_string())
 				.into_any_element(),
 			ProfileState::Loaded(user) => {
 				let mut rows = div().flex().flex_col().gap_px();
 				rows = rows.child(div().child(user.display.clone()));
 				rows = rows.child(div().text_color(muted).child(format!("@{}", user.login)));
 				rows = rows.child(div().text_color(muted).child(format!("id: {}", user.id)));
-				rows = rows.child(div().text_color(muted).child(format!(
-					"Аккаунт создан: {} ({})",
-					user.created_date(),
-					user.created_at
-				)));
+				rows = rows.child(div().text_color(muted).child(t!(
+					"card.profile.account_created",
+					date = user.created_date(),
+					at = user.created_at
+				)
+				.to_string()));
 				if !user.description.is_empty() {
 					rows = rows.child(div().child(user.description.clone()));
 				}
@@ -336,7 +346,7 @@ impl Render for UserCardView {
 			history_list = history_list.child(
 				div()
 					.text_color(muted)
-					.child("Сообщений в этой сессии пока нет."),
+					.child(t!("card.history.empty").to_string()),
 			);
 		} else {
 			for message in history {
@@ -358,7 +368,9 @@ impl Render for UserCardView {
 			.flex_col()
 			.size_full()
 			.bg(background)
-			.child(TitleBar::new().child(Label::new(format!("Зритель: {title}"))))
+			.child(TitleBar::new().child(Label::new(
+				t!("card.title.viewer", name = title).to_string(),
+			)))
 			.child(
 				div()
 					.flex()
@@ -371,7 +383,7 @@ impl Render for UserCardView {
 					.child(profile_section)
 					.children(badges_row)
 					.children(self.suspicious_block(cx, border))
-					.child(Label::new("Сообщения текущей сессии"))
+					.child(Label::new(t!("card.history.section_title").to_string()))
 					.child(history_list),
 			)
 	}

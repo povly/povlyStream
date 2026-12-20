@@ -6,6 +6,8 @@
 
 pub use crate::chat::models::Platform;
 
+use rust_i18n::t;
+
 impl Platform {
 	/// Все платформы мультичата (порядок = порядок сайдбара/вкладок).
 	pub const ALL: [Platform; 4] = [
@@ -46,12 +48,12 @@ impl Platform {
 	}
 
 	/// Подсказка поля канала: у каждой платформы свой формат идентификатора.
-	pub fn placeholder(self) -> &'static str {
+	pub fn placeholder(self) -> String {
 		match self {
-			Platform::Twitch => "ник канала",
-			Platform::YouTube => "ID видео или @хэндл",
-			Platform::Kick => "slug канала",
-			Platform::VkLive => "имя канала",
+			Platform::Twitch => t!("platform.placeholder.twitch").to_string(),
+			Platform::YouTube => t!("platform.placeholder.youtube").to_string(),
+			Platform::Kick => t!("platform.placeholder.kick").to_string(),
+			Platform::VkLive => t!("platform.placeholder.vk").to_string(),
 		}
 	}
 }
@@ -68,12 +70,12 @@ pub enum LinkState {
 }
 
 impl LinkState {
-	pub fn label(&self) -> &'static str {
+	pub fn label(&self) -> String {
 		match self {
-			LinkState::Offline => "офлайн",
-			LinkState::Connecting => "подключение…",
-			LinkState::Disconnecting => "отключение…",
-			LinkState::Online => "онлайн",
+			LinkState::Offline => t!("platform.state.offline").to_string(),
+			LinkState::Connecting => t!("platform.state.connecting").to_string(),
+			LinkState::Disconnecting => t!("platform.state.disconnecting").to_string(),
+			LinkState::Online => t!("platform.state.online").to_string(),
 		}
 	}
 
