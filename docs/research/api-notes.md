@@ -19,6 +19,7 @@
 - **События**: `App\Events\ChatMessageEvent` (подтверждено нашей пробой; all-chat также упоминает `ChatMessageSentEvent` с `message_parts[]` — сегментированный контент с готовыми URL — поддержать оба, неизвестные события только WARN). `MessageDeletedEvent` (не `DeleteMessageEvent`!), `UserBannedEvent`/`UserUnbannedEvent`, `PinnedMessageCreated/DeletedEvent`, `ChatroomClearEvent`, `SubscriptionEvent` (`{username, months}`), `StreamHostEvent` (`{host_username, number_viewers, optional_message}`).
 - **Лимиты/надёжность** (all-chat, Go, прод): ≤128 подписок на соединение (129-я — отказ); ошибка 105 «уже подписан» — безвредна при гонке ресубскрайба; ping-slack +15 c сверх серверного интервала до объявления «мёртв»; backoff 1 с → 60 с max.
 - **REST**: `GET kick.com/api/v2/channels/<slug>` — 200 через curl+браузерный UA (`user.profile_pic`, `chatroom.id`, `livestream`, `follower_badges`, `subscriber_badges`, `followers_count`). История чата: `GET api/v2/channels/<chatroom_id>/messages` — эндпоинт существует (kickterino читает `data.messages[]`); у zuihvh вернул 0 — форму подтвердить при реализации. Эндпоинты `.../emotes`, `.../badges` — 404: смайлы приходят в сообщениях.
+- **Картинки саб-бейджей Kick (запрос 2026-12-21, автоматизация)**: `subscriber_badges[].months` + `badge_image.src` из `channel-v2` (без токена); чат-тег `subscriber` несёт месяцы в `count` — `map_badges` сшивает с картинкой из ответа канала. Картинок модератора/VIP в API Kick нет — иконки ролей.
 - **Смайлы**: inline-токены `[emote:<id>:<name>]` в content; картинка `https://files.kick.com/emotes/<id>/fullsize` (KICK.md + kickterino; в нашем коде сейчас `/fullimage` — поправить в задаче 5 и сверить живьём).
 - **Заголовки для curl-обхода** (kickterino/KickTalk): `x-app-platform: web`, `Origin: https://kick.com`, `Referer: https://kick.com/`, `Accept: application/json`, браузерный UA. Минимальный набор тоже работал (Task 23), полный — надёжнее.
 - **WAF**: reqwest режется на kick.com по TLS-отпечатку; системный curl — работает (подтверждено независимо kickterino и всеми крупными клиентами). `web.kick.com` — через тот же curl-слой.
@@ -30,6 +31,7 @@
   - Подписка принимается анонимно и на старый фид `public-chat:blogger:12275881`, но **данные идут на фидах `channel-chat:<id>` (110 с: 34 × `message` + 19 × `message_v8`). В HTML страницы встречаются и суффиксные формы `channel-chat:<id>@<rev>` — подписка на plain работает. **Контрольный эксперимент (парная подписка):** доставку дают ОБА варианта — `public-chat:<числовой id>` (13 пабов/70 с) и `channel-chat:<id>` (12); не доставляет только `public-chat:blogger:<id>` с полным значением `publicWebSocketChannel`. Транспорт `src/vk` (`public-chat:<числовой хвост>`) — корректен.
   - `channel-info:<channelId>` — статусные события: `stream_online_status` (`isOnline`, `title`, `category.title`, `blogUrl`, `sources[]` с viewers, `streamId`, `viewers`), `stream_slot_online_status`, `stream_like_counter` (`counter`), `stream_slot_like_counter` — годится для Online/Offline линка и счётчика зрителей.
   - **Типы сообщений**: `message` — классический (`data.data[]` блоки text/smile/mention/link, `user`+`author` дублируются, `flags`, `parent`, `threadId`, `isPrivate`, `createdAt` unix) и **`message_v8` — новый формат** (`data.chatMessageSend.message`: `id` строкой, `author{id, nick, nickColor, avatarURL, badges[], roles[]}`, `textData[{text{content}}]`, `channel{...}`, `parent{...}`). Текст блока — **JSON-строка `["текст","unstyled",[]]`** (тройное кодирование: кадр → data → content).
+- **Роли/цвет VK (запрос 2026-12-21)**: `badges[].type` + `roles[]` → доменные роли (owner/moderator/subscriber/vip, прочие — Other), `nickColor` (RGB-число) → цвет ника. **Картинок бейджей в событиях VK нет** и каталога в API не найдено — автоматикой являются иконки ролей.
   - Протокол: `connect` reply `{version:"0.0.0", expires:true, ttl:2592000, ping:25, pong:true}`; ping `{}` ↔ `{}`; `Origin: https://live.vkvideo.ru`; WS `wss://pubsub.live.vkvideo.ru/connection/websocket?cf_protocol_version=v2` (URL также вшит в конфиг страницы).
   - Токен: `GET https://api.live.vkvideo.ru/v1/ws/connect` анонимно, `sub:"UNREG:"`; старый домен `api.live.vkplay.ru` тоже отвечает 200.
   - `GET /v1/blog/<channel>/smile/user_set/` — **теперь 401 без авторизации**; смайлы брать из блоков сообщений (URL `images.live.vkvideo.ru`). `GET /v1/blog/<channel>` — 200 анонимно (`publicWebSocketChannel:"blogger:<id>"`, hasChat, owner); `GET /v1/channel/<slug>` — 200, богаче (`state:"online"`, counters.subscribers).
@@ -47,6 +49,17 @@
 
 - Анонимный IRC-чат — **реализовано**, работает. `twitch-irc` 6.2.0 — последняя (push 2026-12-05).
 - `badges.twitch.tv` — DNS не резолвится, мёртв; и не нужен: бейджи в тегах PRIVMSG.
+- Сезонные/ивентовые бейджи без токена (запрос 2026-12-21, автоматизация): при
+  старте сессии pump скачивает живой каталог из трекера GGSChatOverlay
+  (`src/twitch/badges_catalog.rs::TRACKER_URL`), нормализует — только официальные
+  `static-cdn.jtvnw.net` URL, `subscriber` исключён — и кладёт в
+  `AppState::runtime_badges` (история «излечивается»). Офлайн-фолбэк — встроенный
+  срез в бинарнике (`twitch-global-badges-catalog.json`): срез трекера + каталог
+  Stream Database (`streamdatabase.com/twitch/global-badges`, 509 наборов —
+  partner/turbo/vip/recap, которых нет в трекере) + ручные UUID-проверки
+  (glhf-pledge, raging-wolf-helm); глобальные роли (moderator/broadcaster/
+  premium/founder) — официальные UUID из шпаргалки Schkullie, тултипы —
+  `chat.role.*`. Канальные сабы и базовые роли — иконки ролей/Helix.
 - **GraphQL** `https://gql.twitch.tv/gql`, публичный Client-ID веб-клиента `kimne78kx3ncx6brgo4mv6wki5h1ko` — анонимные запросы работают (проверено Task 24.1); часть операций требует OAuth, появился `https://gql.twitch.tv/integrity` (см. streamlink `plugins/twitch.py`). Кандидат на будущий профиль/статус стрима в карточке — вне текущего плана.
 
 ## YouTube (без изменений)
