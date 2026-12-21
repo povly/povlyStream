@@ -183,7 +183,7 @@ settings:
     downloading: "Downloading %{tag}…"
     failed: "Update failed: %{err}"
     download_task_aborted: "Download task aborted"
-    installer_started: "Installer started — the app will close"
+    installer_started: "Installing the update — the app will restart automatically"
     installer_failed: "Failed to launch the installer"
     installed_restart: "Updated — restart povly-stream"
     install_failed: "Installation failed: %{err}"

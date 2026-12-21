@@ -221,7 +221,8 @@ pub async fn download_update(http: &reqwest::Client, tag: &str) -> anyhow::Resul
 		.await
 		.context(t!("updater.response_body"))?;
 	let path = dir.join(&asset);
-	std::fs::write(&path, &bytes).with_context(|| t!("updater.write_file", path = path.display().to_string()))?;
+	std::fs::write(&path, &bytes)
+		.with_context(|| t!("updater.write_file", path = path.display().to_string()))?;
 
 	// Сверка с checksums.txt, если он доступен в релизе.
 	let checksums_url =
@@ -263,7 +264,11 @@ fn verify_sha256(path: &Path, checksums: &str) -> anyhow::Result<()> {
 	if actual != expected {
 		bail!(
 			"{}",
-			t!("updater.checksum_expected_got", expected = expected.to_string(), actual = actual.to_string())
+			t!(
+				"updater.checksum_expected_got",
+				expected = expected.to_string(),
+				actual = actual.to_string()
+			)
 		);
 	}
 	Ok(())
@@ -322,7 +327,10 @@ pub fn apply_archive(archive: &Path) -> anyhow::Result<()> {
 	};
 	let new_bin = staging.join(binary);
 	if !new_bin.is_file() {
-		bail!("{}", t!("updater.no_binary_in_archive", binary = binary.to_string()));
+		bail!(
+			"{}",
+			t!("updater.no_binary_in_archive", binary = binary.to_string())
+		);
 	}
 
 	// Запущенный exe нельзя перезаписать — переименовываем, на его место
@@ -332,7 +340,8 @@ pub fn apply_archive(archive: &Path) -> anyhow::Result<()> {
 	if exe.exists() {
 		std::fs::rename(&exe, &old)?;
 	}
-	std::fs::copy(&new_bin, &exe).with_context(|| t!("updater.replace_binary", path = exe.display().to_string()))?;
+	std::fs::copy(&new_bin, &exe)
+		.with_context(|| t!("updater.replace_binary", path = exe.display().to_string()))?;
 	#[cfg(unix)]
 	{
 		use std::os::unix::fs::PermissionsExt as _;
@@ -359,10 +368,23 @@ pub fn apply_archive(archive: &Path) -> anyhow::Result<()> {
 	Ok(())
 }
 
-/// Windows: запустить скачанный установщик — Inno обновит in-place;
-/// приложение после этого закрывается вызывающей стороной.
+/// Windows: запустить скачанный установщик тихо — Inno обновит
+/// in-place и сам перезапустит приложение ([Run] без skipifsilent).
+/// Флаги: VERYSILENT — без мастера (лицензия уже принята при первой
+/// установке), CLOSEAPPLICATIONS — Restart Manager закроет экземпляр,
+/// если приложение ещё не успело выйти после `app.quit()` (гонка
+/// запуска установщика и завершения процесса), NORESTART — без
+/// перезагрузки. Тихий режим и перезапуск — запрос 2026-12-21.
 pub fn run_installer(setup: &Path) -> anyhow::Result<()> {
-	Command::new(setup).spawn().context(t!("updater.run_installer"))?;
+	Command::new(setup)
+		.args([
+			"/VERYSILENT",
+			"/SUPPRESSMSGBOXES",
+			"/NORESTART",
+			"/CLOSEAPPLICATIONS",
+		])
+		.spawn()
+		.context(t!("updater.run_installer"))?;
 	Ok(())
 }
 

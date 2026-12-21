@@ -52,4 +52,6 @@ Name: "{autoprograms}\PovlyStream"; Filename: "{app}\povly-stream.exe"
 Name: "{autodesktop}\PovlyStream"; Filename: "{app}\povly-stream.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\povly-stream.exe"; Description: "Запустить povly-stream"; Flags: nowait postinstall skipifsilent
+; Без skipifsilent: тихое обновление (/VERYSILENT из in-app апдейтера)
+; само перезапускает приложение с новой версией (запрос 2026-12-21).
+Filename: "{app}\povly-stream.exe"; Description: "Запустить povly-stream"; Flags: nowait postinstall

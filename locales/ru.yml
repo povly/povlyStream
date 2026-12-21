@@ -183,7 +183,7 @@ settings:
     downloading: "Скачиваем %{tag}…"
     failed: "Обновление не удалось: %{err}"
     download_task_aborted: "Задача скачивания прервана"
-    installer_started: "Установщик запущен — приложение закроется"
+    installer_started: "Устанавливаем обновление — приложение перезапустится автоматически"
     installer_failed: "Не удалось запустить установщик"
     installed_restart: "Обновлено — перезапустите povly-stream"
     install_failed: "Установка не удалась: %{err}"
