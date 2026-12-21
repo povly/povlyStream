@@ -290,6 +290,46 @@ graceful shutdown (`on_app_quit`): всем связям уходит штатн
 В CI — ручной workflow `.github/workflows/pgo.yml` (Linux, Xvfb;
 артефакт `*-pgo.tar.gz`), детали — `docs/releases.md`.
 
+### 8.1. Локальная сборка на Windows (PowerShell)
+
+Ровно то, что делает windows-джоба `release.yml`. Разово: Rust stable
+(`x86_64-pc-windows-msvc`) + **VS Build Tools** с workload
+«Разработка классических приложений на C++» (`link.exe`, Windows SDK);
+для установщика — **Inno Setup 6** (`choco install innosetup`).
+Больше ничего: `native-tls` на Windows = schannel (OpenSSL не нужен),
+вендор с патчами подключается сам через `[patch.crates-io]`.
+
+```powershell
+# Release: crt-static как в CI — exe не требует VC Redistributable
+$env:RUSTFLAGS = "-C target-feature=+crt-static"
+cargo build --release
+# результат: target\release\povly-stream.exe
+
+# Вариант под свой CPU (уровни v2/v3/v4 — см. выше)
+$env:RUSTFLAGS = "-C target-feature=+crt-static -C target-cpu=x86-64-v3"
+cargo build --release
+```
+
+Установщик setup.exe (staging + Inno Setup — те же шаги, что в
+джобе `Package (installer)`):
+
+```powershell
+$staging = "povly-stream-windows-amd64"
+New-Item -ItemType Directory -Force -Path "$staging/themes" | Out-Null
+Copy-Item target\release\povly-stream.exe "$staging/"
+Copy-Item themes\*.json "$staging/themes/"
+Copy-Item LICENSE "$staging/"
+
+& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" `
+  "/DAppVersion=0.1.1" "/DStagingDir=$staging" "/DOutBase=$staging-setup" `
+  packaging\windows\installer.iss
+# результат: windows\povly-stream-windows-amd64-setup.exe
+```
+
+Нюансы: первая сборка долгая (компилируется вендорный gpui);
+AppVersion передавай равным версии из `Cargo.toml`; portable-zip —
+тот же staging + `Compress-Archive`; PGO локально избыточен (см. выше).
+
 ## 9. FAQ
 
 - **Почему ERROR wgpu в консоли при старте?** Это Vulkan-загрузчик системы (битый слой `lsfg-vk`), приложение при этом работает. Чинится на стороне системы или фильтром `RUST_LOG=wgpu_hal=off`.
