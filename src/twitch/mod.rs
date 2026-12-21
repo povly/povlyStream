@@ -5,6 +5,7 @@
 //! и контракты API Twitch; наружу — реализация порта `ChatTransport`
 //! и Helix-клиент с типизированными ошибками.
 
+pub mod badges_catalog;
 pub mod eventsub;
 pub mod helix;
 pub mod transport;

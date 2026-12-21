@@ -246,6 +246,21 @@ impl Author {
 	}
 }
 
+/// Заметное событие сообщения (запрос 2026-12-21): highlight-фича
+/// чата Twitch (`first-msg=1`, `returning-chatter`, тег `bits`) и
+/// локальная детекция первого сообщения для всех платформ. UI
+/// подсвечивает строку и рисует плашку справа наверху.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MessageHighlight {
+	/// Первое сообщение зрителя в канале (Twitch-тег `first-msg=1`
+	/// или первый автор этой сессии).
+	FirstMessage,
+	/// Зритель вернулся после паузы (Twitch-тег `returning-chatter`).
+	ReturningChatter,
+	/// Сообщение с чиром — сколько битсов отправлено (Twitch `bits`).
+	Cheer { bits: u64 },
+}
+
 /// Позиционная аннотация родного смайла платформы: диапазон символов
 /// `[start, end)` в тексте сообщения + идентификатор для CDN платформы
 /// (Twitch передаёт их в теге `emotes`; картинка без токена —
@@ -314,6 +329,9 @@ pub struct ChatMessage {
 	/// Платформенный id сообщения (Twitch msg-id, Kick uuid) — ключ
 	/// реальных удалений (Task 17). `None` — платформа не отдала.
 	id: Option<String>,
+	/// Заметные события сообщения (запрос 2026-12-21) — подсветка и
+	/// плашки UI; пусто у обычных строк.
+	highlights: Vec<MessageHighlight>,
 }
 
 impl ChatMessage {
@@ -350,6 +368,7 @@ impl ChatMessage {
 			text: trimmed,
 			emotes: Vec::new(),
 			id: None,
+			highlights: Vec::new(),
 		};
 
 		tracing::debug!(
@@ -403,6 +422,18 @@ impl ChatMessage {
 	/// Платформенный id сообщения (builder, Task 17 — удаления).
 	pub fn with_id(mut self, id: impl Into<String>) -> Self {
 		self.id = Some(id.into());
+		self
+	}
+
+	/// Заметные события сообщения: подсветка и плашки UI (запрос
+	/// 2026-12-21; Twitch-теги — адаптер, локальная детекция — state).
+	pub fn highlights(&self) -> &[MessageHighlight] {
+		&self.highlights
+	}
+
+	/// Заметные события сообщения (builder).
+	pub fn with_highlights(mut self, highlights: Vec<MessageHighlight>) -> Self {
+		self.highlights = highlights;
 		self
 	}
 
@@ -489,6 +520,27 @@ mod tests {
 			badges: vec![Badge::of_kind(BadgeKind::Moderator)],
 			color: Some("#FF0000".to_owned()),
 		}
+	}
+
+	#[test]
+	fn highlights_builder_and_getter_roundtrip() {
+		// Запрос 2026-12-21: заметные события (плашки UI) живут в домене.
+		let message = ChatMessage::new(Platform::Twitch, "povly", author(), "привет")
+			.unwrap()
+			.with_highlights(vec![
+				MessageHighlight::FirstMessage,
+				MessageHighlight::Cheer { bits: 100 },
+			]);
+		assert_eq!(
+			message.highlights(),
+			[
+				MessageHighlight::FirstMessage,
+				MessageHighlight::Cheer { bits: 100 }
+			]
+		);
+
+		let plain = ChatMessage::new(Platform::Kick, "kick", author(), "обычное").unwrap();
+		assert!(plain.highlights().is_empty());
 	}
 
 	#[test]

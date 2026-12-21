@@ -102,12 +102,10 @@ impl UserCardView {
 								})
 							}
 							Ok(Err(err)) => ProfileState::Failed(err.to_string()),
-							Err(err) => {
-								ProfileState::Failed(
-									t!("card.profile.error_task_aborted", err = err.to_string())
-										.to_string(),
-								)
-							}
+							Err(err) => ProfileState::Failed(
+								t!("card.profile.error_task_aborted", err = err.to_string())
+									.to_string(),
+							),
 						};
 
 						tracing::debug!(
@@ -169,9 +167,7 @@ impl UserCardView {
 			);
 		}
 		if !status.types.is_empty() {
-			facts.push(
-				t!("card.suspicious.tags", types = status.types.join(", ")).to_string(),
-			);
+			facts.push(t!("card.suspicious.tags", types = status.types.join(", ")).to_string());
 		}
 		if status.low_trust_status == "restricted" {
 			facts.push(t!("card.suspicious.status_restricted").to_string());
@@ -215,7 +211,7 @@ fn other_debug(state: &ProfileState) -> &'static str {
 }
 
 impl Render for UserCardView {
-	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let theme_colors = &cx.theme().colors;
 		let (background, foreground, border, muted) = (
 			theme_colors.background,
@@ -260,6 +256,7 @@ impl Render for UserCardView {
 				&viewer_badges,
 				&format!("usercard-{}", self.login),
 				border,
+				muted,
 				cx,
 				&images,
 			)
@@ -290,12 +287,16 @@ impl Render for UserCardView {
 				rows = rows.child(div().child(user.display.clone()));
 				rows = rows.child(div().text_color(muted).child(format!("@{}", user.login)));
 				rows = rows.child(div().text_color(muted).child(format!("id: {}", user.id)));
-				rows = rows.child(div().text_color(muted).child(t!(
-					"card.profile.account_created",
-					date = user.created_date(),
-					at = user.created_at
-				)
-				.to_string()));
+				rows = rows.child(
+					div().text_color(muted).child(
+						t!(
+							"card.profile.account_created",
+							date = user.created_date(),
+							at = user.created_at
+						)
+						.to_string(),
+					),
+				);
 				if !user.description.is_empty() {
 					rows = rows.child(div().child(user.description.clone()));
 				}
@@ -357,7 +358,12 @@ impl Render for UserCardView {
 						.gap_1()
 						.child(div().text_color(muted).child(message.time.clone()))
 						.child(crate::ui::views::chat_panel::message_body(
-							&message, foreground, border, cx, &images,
+							&message,
+							foreground,
+							border,
+							crate::ui::views::chat_panel::space_width(window),
+							cx,
+							&images,
 						)),
 				);
 			}

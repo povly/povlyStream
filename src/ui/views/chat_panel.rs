@@ -14,7 +14,7 @@ use gpui_kit::*;
 use rust_i18n::t;
 
 use crate::app::{EmoteGlobal, TokioGlobal};
-use crate::chat::models::{Badge, BadgeImage};
+use crate::chat::models::{Badge, BadgeImage, BadgeKind, MessageHighlight};
 use crate::emotes::images::{ImageCache, ImageRequest, ext_from_url};
 use crate::emotes::models::{Emote, Provider};
 use crate::emotes::tokenize::MessageSegment;
@@ -30,6 +30,9 @@ pub struct PanelColors {
 	pub background: Hsla,
 	pub border: Hsla,
 	pub foreground: Hsla,
+	/// Приглушённый текст темы (время, система): border на тёмных
+	/// темах сливался с фоном — дата была нечитаема (запрос 2026-12-21).
+	pub muted_foreground: Hsla,
 }
 
 /// Список сообщений: `MessageScroller` из gpui-component — виртуализация
@@ -65,7 +68,7 @@ pub fn messages_list(
 			.border_color(colors.border)
 			.rounded_md()
 			.p_1()
-			.text_color(colors.foreground)
+			.text_color(colors.muted_foreground)
 			.child(t!("chat.empty.no_messages").to_string())
 			.into_any_element();
 	}
@@ -73,12 +76,23 @@ pub fn messages_list(
 	let colors = *colors;
 	// Дефолтные стили строк MessageScroller: px_3 по бокам и pb_8 (32px!)
 	// снизу между сообщениями — переопределяем на чатовые отступы
-	// (refinement применяется после дефолтов, Task 15.4).
-	let row_style = StyleRefinement::default().pb(px(6.)).pl(px(4.)).pr(px(4.));
+	// (refinement применяется после дефолтов, Task 15.4). +2px по бокам
+	// и сверху — контенту не хватало воздуха (запрос 2026-12-21).
+	// Зазор между сообщениями вдвое меньше (запрос 2026-12-21):
+	// было 8px (6+2), стало 4px (3+1).
+	let row_style = StyleRefinement::default()
+		.pb(px(3.))
+		.pt(px(1.))
+		.pl(px(6.))
+		.pr(px(6.));
 	let list_style = StyleRefinement::default().pt(px(4.)).pb(px(4.));
-	MessageScroller::new("messages", scroller.clone(), move |ix, _window, cx| {
+	MessageScroller::new("messages", scroller.clone(), move |ix, window, cx| {
 		let images = cx.global::<EmoteGlobal>().images.clone();
-		message_row(&snapshot[indices[ix]], &colors, cx, &images).into_any_element()
+		// Ширина пробела — зазор между словными чанками (перенос строк,
+		// запрос 2026-12-21); меряется на строку: window доступен только
+		// здесь, шейпинг пробела кешируется системой текста.
+		let space = space_width(window);
+		message_row(&snapshot[indices[ix]], &colors, space, cx, &images).into_any_element()
 	})
 	.with_jump_button_label(t!("chat.scroll.jump_to_latest").to_string())
 	.with_row_style(row_style)
@@ -92,10 +106,11 @@ pub fn messages_list(
 	.into_any_element()
 }
 
-/// Одна строка чата: [иконка платформы] автор: текст/смайлы.
+/// Одна строка чата: [иконка платформы] [роли] автор: текст/смайлы.
 fn message_row(
 	message: &crate::state::ChatMessageView,
 	colors: &PanelColors,
+	space: Pixels,
 	cx: &mut App,
 	images: &Arc<ImageCache>,
 ) -> Div {
@@ -103,7 +118,7 @@ fn message_row(
 		.color
 		.as_deref()
 		.and_then(parse_hex_color)
-		.map(|hex| Hsla::from(rgb(hex)))
+		.map(|hex| readable_nick_color(colors.background, Hsla::from(rgb(hex))))
 		.unwrap_or(colors.foreground);
 
 	// Ник зрителя: клик открывает карточку (Task 19). Системные строки (⚙)
@@ -122,7 +137,7 @@ fn message_row(
 		if message.accent {
 			Hsla::from(rgb(message.platform.color()))
 		} else {
-			colors.border
+			colors.muted_foreground
 		}
 	} else {
 		author_color
@@ -154,12 +169,14 @@ fn message_row(
 			.into_any_element()
 	};
 
-	// Бейджи автора с картинками (Task 18) — слева от ника, стиль
-	// Chatterino; без разрешённой картинки бейдж не рисуем.
+	// Бейджи автора с картинками/иконками ролей (Task 18 + роли); в
+	// роли без картинки идёт читаемый foreground темы (border —
+	// невидимое «пустое поле», запрос 2026-12-21).
 	let badges_row = badges_row(
 		&message.badges,
 		&message.id.to_string(),
 		colors.border,
+		colors.foreground,
 		cx,
 		images,
 	);
@@ -184,20 +201,95 @@ fn message_row(
 		.children(superchat_chip)
 		.children(badges_row)
 		.child(author_line)
-		.child(div().text_color(colors.border).child(message.time.clone()));
+		.child(
+			// Время — приглушённый текст темы (запрос 2026-12-21): border
+			// на тёмных темах сливался с фоном, дата была нечитаема.
+			div()
+				.text_color(colors.muted_foreground)
+				.child(message.time.clone()),
+		);
 
 	// Тело: общая отрисовка сегментов (чат + карточка зрителя).
-	let body = message_body(message, colors.foreground, colors.border, cx, images);
-	div().flex().flex_col().gap_px().child(head).child(body)
+	let body = message_body(message, colors.foreground, colors.border, space, cx, images);
+	let content = div().flex().flex_col().gap_px().child(head).child(body);
+
+	// Хайлайты (запрос 2026-12-21): подсветка строки цветом события +
+	// плашки справа наверху («Первое сообщение», «Возвращается», чир).
+	if message.highlights.is_empty() {
+		return content;
+	}
+	let tint = highlight_color(&message.highlights);
+	div()
+		.flex()
+		.flex_row()
+		.items_start()
+		.gap_1()
+		.rounded_md()
+		.px(px(6.))
+		.py(px(3.))
+		.bg(gpui::rgba((tint << 8) | 0x1C))
+		.child(content.flex_1().min_w_0())
+		.child(highlight_chips(&message.highlights, message.id))
+}
+
+/// Акцентный цвет хайлайта (запрос 2026-12-21): первый в списке
+/// задаёт тон подсветки строки; плашки красятся каждый своим цветом.
+fn highlight_color(highlights: &[MessageHighlight]) -> u32 {
+	match highlights.first() {
+		Some(MessageHighlight::ReturningChatter) => 0x8B_5C_F6,
+		Some(MessageHighlight::Cheer { .. }) => 0x91_46_FF,
+		_ => 0xF5_9E_0B,
+	}
+}
+
+/// Плашки хайлайтов (запрос 2026-12-21): справа наверху строки,
+/// стиль суперчат-плашки — сплошной цвет события, белый текст 11px.
+fn highlight_chips(highlights: &[MessageHighlight], message_id: usize) -> AnyElement {
+	let mut col = div().flex().flex_col().items_end().gap_px();
+	for (ix, highlight) in highlights.iter().enumerate() {
+		let (label, color) = match highlight {
+			MessageHighlight::FirstMessage => {
+				(t!("chat.highlight.first_message").to_string(), 0xF5_9E_0B)
+			}
+			MessageHighlight::ReturningChatter => (
+				t!("chat.highlight.returning_chatter").to_string(),
+				0x8B_5C_F6,
+			),
+			MessageHighlight::Cheer { bits } => (
+				t!("chat.highlight.cheer", bits = bits).to_string(),
+				0x91_46_FF,
+			),
+		};
+		col = col.child(
+			div()
+				.id(format!("highlight-{message_id}-{ix}"))
+				.px_1()
+				.rounded_sm()
+				.bg(Hsla::from(rgb(color)))
+				.text_color(rgb(chip_text_color(color)))
+				.text_size(px(11.))
+				.child(label),
+		);
+	}
+	col.into_any_element()
 }
 
 /// Тело сообщения: сегменты Text (с кликабельными ссылками «как в
 /// браузере») + Emote (картинки/скелетоны). Общая для чата и истории
 /// карточки зрителя (запрос 2026-12-19 — смайлы и ссылки в карточке).
+///
+/// Перенос строк (запрос 2026-12-21): gpui не переносит текст внутри
+/// флекс-элемента — min-content текста равен ширине всей строки без
+/// переносов, поэтому флекс-элемент не сжимается и длинное сообщение
+/// выезжало за границы блока. Теперь текст разбивается на слова —
+/// отдельные флекс-элементы, `flex_wrap` раскладывает их по ширине
+/// блока; пробелы между словами заменяет `gap` шириной реального
+/// пробела шрифта ([`space_width`]).
 pub(crate) fn message_body(
 	message: &crate::state::ChatMessageView,
 	foreground: Hsla,
 	skeleton: Hsla,
+	space: Pixels,
 	cx: &mut App,
 	images: &Arc<ImageCache>,
 ) -> Div {
@@ -206,7 +298,7 @@ pub(crate) fn message_body(
 		.flex_row()
 		.flex_wrap()
 		.items_center()
-		.gap_px()
+		.gap(space)
 		.text_color(foreground);
 
 	for (index, segment) in message.segments.iter().enumerate() {
@@ -218,7 +310,12 @@ pub(crate) fn message_body(
 				for (part_index, part) in parts.into_iter().enumerate() {
 					match part {
 						TextPart::Plain(chunk) => {
-							body = body.child(div().child(chunk));
+							// Каждое слово — отдельный флекс-элемент (перенос
+							// строк, запрос 2026-12-21): пробелы внутри чанка
+							// исчезают, расстояние между словами даёт gap тела.
+							for word in chunk.split_whitespace() {
+								body = body.child(div().child(word.to_owned()));
+							}
 						}
 						TextPart::Link(url) => {
 							let open_url = if url.starts_with("www.") {
@@ -452,31 +549,172 @@ fn emote_tooltip(
 	.build(window, cx)
 }
 
-/// Ряд картинок бейджей автора (Task 18): только бейджи с разрешённой
-/// картинкой; слева от ника (стиль Chatterino), иконки 18px, тултип —
-/// титул платформы. `None` — рисовать нечего.
+/// Ряд бейджей автора (Task 18 + роли 2026-12-21): слева от ника
+/// (стиль Chatterino). Бейдж с разрешённой картинкой платформы —
+/// картинкой (18px, тултип — титул платформы); без картинки — иконкой
+/// роли Lucide (покрывает Kick/YouTube/VK и Twitch без резолва Helix).
+/// `None` — рисовать нечего.
 pub(crate) fn badges_row(
 	badges: &[Badge],
 	unique_prefix: &str,
 	skeleton: Hsla,
+	muted: Hsla,
 	cx: &mut App,
 	images: &Arc<ImageCache>,
 ) -> Option<AnyElement> {
-	let with_images: Vec<&BadgeImage> = badges.iter().filter_map(|b| b.image.as_ref()).collect();
-	if with_images.is_empty() {
+	if badges.is_empty() {
 		return None;
 	}
 	let mut row = div().flex().flex_row().items_center().gap_px();
-	for (ix, image) in with_images.into_iter().enumerate() {
-		row = row.child(badge_image_element(
-			image,
-			&format!("{unique_prefix}-{ix}"),
-			skeleton,
-			cx,
-			images,
-		));
+	for (ix, badge) in badges.iter().enumerate() {
+		let id = format!("{unique_prefix}-{ix}");
+		row = row.child(match &badge.image {
+			Some(image) => badge_image_element(badge, image, &id, skeleton, muted, cx, images),
+			None => role_icon_element(badge, &id, muted),
+		});
 	}
 	Some(row.into_any_element())
+}
+
+/// Иконка роли без картинки платформы (запрос 2026-12-21): Lucide-глиф
+/// в фирменном цвете роли, при ховере — тултип с названием роли
+/// («Модератор», «VIP», у сабов Twitch — месяцы из версии бейджа).
+/// Незнакомые роли — нейтральная медаль с сырым именем из события.
+/// Спецификация иконки роли: путь Lucide-глифа, цвет и подпись
+/// тултипа (запрос 2026-12-21). Одна для значков без картинки
+/// платформы и для фолбэка неудачной картинки бейджа.
+fn role_icon_specs(
+	kind: &BadgeKind,
+	version: Option<&str>,
+	muted: Hsla,
+) -> (&'static str, Hsla, String) {
+	match kind {
+		BadgeKind::Broadcaster => (
+			"icons/crown.svg",
+			Hsla::from(rgb(0xF5_9E_0B)),
+			t!("chat.role.broadcaster").to_string(),
+		),
+		BadgeKind::Moderator => (
+			"icons/shield-check.svg",
+			Hsla::from(rgb(0x22_C5_5E)),
+			t!("chat.role.moderator").to_string(),
+		),
+		BadgeKind::Vip => (
+			"icons/gem.svg",
+			Hsla::from(rgb(0xEC_48_99)),
+			t!("chat.role.vip").to_string(),
+		),
+		BadgeKind::Subscriber => {
+			// Версия бейджа Twitch `subscriber/12` — месяцы подписки.
+			let months = version.and_then(|version| version.parse::<u64>().ok());
+			let title = match months {
+				Some(months) => t!("chat.role.subscriber_months", months = months).to_string(),
+				None => t!("chat.role.subscriber").to_string(),
+			};
+			("icons/star-fill.svg", Hsla::from(rgb(0x3B_82_F6)), title)
+		}
+		BadgeKind::Other(name) => {
+			// Знакомые наборы Twitch/YouTube/Kick без картинки — свои
+			// глифы и локальные названия (сырые ключи вида sub-gifter
+			// выглядят как мусор в тултипе); незнакомые — медаль с
+			// сырым именем.
+			match name.as_str() {
+				"sub-gifter" | "sub_gifter" => (
+					"icons/gift.svg",
+					Hsla::from(rgb(0xF4_7F_D0)),
+					t!("chat.role.sub_gifter").to_string(),
+				),
+				"premium" => (
+					"icons/gem.svg",
+					Hsla::from(rgb(0x0E_9B_E8)),
+					t!("chat.role.premium").to_string(),
+				),
+				"founder" => (
+					"icons/medal.svg",
+					Hsla::from(rgb(0xEA_B3_08)),
+					t!("chat.role.founder").to_string(),
+				),
+				"hype-train" => (
+					"icons/flame.svg",
+					Hsla::from(rgb(0xFB_92_3C)),
+					t!("chat.role.hype_train").to_string(),
+				),
+				// YouTube VERIFIED / Kick verified.
+				"verified" => (
+					"icons/badge-check.svg",
+					Hsla::from(rgb(0x1D_9B_F0)),
+					t!("chat.role.verified").to_string(),
+				),
+				// YouTube MEMBER|SPONSOR.
+				"sponsor" | "member" => (
+					"icons/heart.svg",
+					Hsla::from(rgb(0x2D_D4_BF)),
+					t!("chat.role.sponsor").to_string(),
+				),
+				_ => (
+					"icons/award.svg",
+					muted,
+					t!("chat.role.other", name = name).to_string(),
+				),
+			}
+		}
+	}
+}
+
+fn role_icon_element(badge: &Badge, unique_id: &str, muted: Hsla) -> AnyElement {
+	let (path, color, title) = role_icon_specs(&badge.kind, badge.version.as_deref(), muted);
+
+	svg()
+		.path(path)
+		.text_color(color)
+		.size(px(16.))
+		.id(format!("role-{unique_id}"))
+		.tooltip(move |window, cx| {
+			// Крупное превью как у смайлов (запрос 2026-12-21): 64px —
+			// 4x рендер-размера строки + название роли.
+			let title = title.clone();
+			Tooltip::element(move |_, _| {
+				div()
+					.flex()
+					.flex_col()
+					.items_center()
+					.gap_1()
+					.child(svg().path(path).text_color(color).size(px(64.)))
+					.child(title.clone())
+					.into_any_element()
+			})
+			.build(window, cx)
+		})
+		.into_any_element()
+}
+
+/// Ширина пробела текущим стилем окна (перенос строк, запрос
+/// 2026-12-21): точный межсловный зазор для словных чанков тела
+/// сообщения. Пробел шейпится одним раном; неудача или ноль —
+/// запасные 4px (≈0.25em при 16px).
+pub(crate) fn space_width(window: &mut Window) -> Pixels {
+	let style = window.text_style();
+	let run = TextRun {
+		len: " ".len(),
+		font: style.font(),
+		color: black(),
+		background_color: None,
+		underline: None,
+		strikethrough: None,
+	};
+	window
+		.text_system()
+		.shape_text(
+			" ".into(),
+			style.font_size.to_pixels(window.rem_size()),
+			&[run],
+			None,
+			None,
+		)
+		.ok()
+		.and_then(|lines| lines.first().map(|line| line.width()))
+		.filter(|width| *width > px(0.))
+		.unwrap_or(px(4.))
 }
 
 /// Плашка суперчата (Task 20): сумма на сплошном фоне цвета уровня
@@ -488,10 +726,74 @@ fn superchat_chip(chip: &SuperChatChip, message_id: usize) -> AnyElement {
 		.px_1()
 		.rounded_sm()
 		.bg(Hsla::from(rgb(chip.color)))
-		.text_color(rgb(0xFFFFFF))
+		.text_color(rgb(chip_text_color(chip.color)))
 		.text_size(px(11.))
 		.child(chip.amount.clone())
 		.into_any_element()
+}
+
+/// Цвет текста на цветной плашке по яркости фона (запрос 2026-12-21):
+/// на ярких фонах (янтарь хайлайта, жёлтый суперчата) — тёмный, на
+/// тёмных — белый. Порог 0.20 по относительной яркости WCAG: белый
+/// на жёлтом/синем суперчата давал контраст ~2:1 — нечитаемо.
+fn chip_text_color(background: u32) -> u32 {
+	let channel = |byte: u8| {
+		let c = f64::from(byte) / 255.0;
+		if c <= 0.03928 {
+			c / 12.92
+		} else {
+			((c + 0.055) / 1.055).powf(2.4)
+		}
+	};
+	let luminance = 0.2126 * channel((background >> 16) as u8)
+		+ 0.7152 * channel((background >> 8) as u8)
+		+ 0.0722 * channel(background as u8);
+	if luminance >= 0.20 {
+		0x1F_1F_1F
+	} else {
+		0xFF_FF_FF
+	}
+}
+
+/// Относительная яркость WCAG цвета (линеаризованные каналы RGB).
+fn relative_luminance(color: Hsla) -> f64 {
+	let rgba = color.to_rgb();
+	let channel = |c: f32| -> f64 {
+		let c = f64::from(c);
+		if c <= 0.03928 {
+			c / 12.92
+		} else {
+			((c + 0.055) / 1.055).powf(2.4)
+		}
+	};
+	0.2126 * channel(rgba.r) + 0.7152 * channel(rgba.g) + 0.0722 * channel(rgba.b)
+}
+
+/// Ник, читаемый на фоне темы (запрос 2026-12-21): цвет зритель
+/// выбирает под тёмный Twitch — на светлой теме тёмно-синий ник
+/// теряется. Контраст ниже 3:1 (WCAG large text) — подмешиваем
+/// белый на тёмном фоне / чёрный на светлом (60%), сохраняя оттенок.
+fn readable_nick_color(background: Hsla, nick: Hsla) -> Hsla {
+	let bg_l = relative_luminance(background);
+	let nick_l = relative_luminance(nick);
+	let contrast = if bg_l > nick_l {
+		(bg_l + 0.05) / (nick_l + 0.05)
+	} else {
+		(nick_l + 0.05) / (bg_l + 0.05)
+	};
+	if contrast >= 3.0 {
+		return nick;
+	}
+
+	let rgba = nick.to_rgb();
+	let target = if bg_l < 0.5 { 1.0 } else { 0.0 };
+	let mix = |c: f32| -> f32 { (c * 0.4 + target * 0.6).clamp(0.0, 1.0) };
+	Hsla::from(Rgba {
+		r: mix(rgba.r),
+		g: mix(rgba.g),
+		b: mix(rgba.b),
+		a: rgba.a,
+	})
 }
 
 /// Картинка одного бейджа (Task 18): паттерн `emote_element`, но без
@@ -499,9 +801,11 @@ fn superchat_chip(chip: &SuperChatChip, message_id: usize) -> AnyElement {
 /// берёт файл 2x. Файл кеша: `twitch/<uuid>-2x.png` (uuid из URL —
 /// дедупликация одинаковых бейджей между каналами).
 fn badge_image_element(
+	badge: &Badge,
 	image: &BadgeImage,
 	unique_id: &str,
 	skeleton: Hsla,
+	muted: Hsla,
 	cx: &mut App,
 	images: &Arc<ImageCache>,
 ) -> AnyElement {
@@ -522,7 +826,14 @@ fn badge_image_element(
 			.into_any_element();
 	}
 
+	// Фолбэк неудачной картинки — иконка роли (запрос 2026-12-21):
+	// пустое место в ряду бейджей не оставляем; цвет — читаемый
+	// foreground темы, не border (иконка «пустое поле» не видна).
+	let (fallback_path, fallback_color, _) =
+		role_icon_specs(&badge.kind, badge.version.as_deref(), muted);
 	let tooltip_title = image.title.clone();
+	let tooltip_url = url.clone();
+	let zoom_id = badge_cache_id(&url);
 	img(path)
 		.id(format!("badge-{unique_id}"))
 		.size(px(18.))
@@ -533,11 +844,34 @@ fn badge_image_element(
 				.bg(skeleton)
 				.into_any_element()
 		})
-		.with_fallback(move || div().size(px(18.)).into_any_element())
+		.with_fallback(move || {
+			svg()
+				.path(fallback_path)
+				.text_color(fallback_color)
+				.size(px(18.))
+				.into_any_element()
+		})
 		.tooltip(move |window, cx| {
+			// Крупное превью как у смайлов (запрос 2026-12-21): 72px —
+			// 4x рендер-размера строки; CDN-URL уже лучший масштаб.
+			let url = tooltip_url.clone();
+			let zoom_id = zoom_id.clone();
 			let title = tooltip_title.clone();
-			Tooltip::element(move |_, _| div().child(title.clone()).into_any_element())
-				.build(window, cx)
+			Tooltip::element(move |_, _| {
+				div()
+					.flex()
+					.flex_col()
+					.items_center()
+					.gap_1()
+					.child(
+						img(url.clone())
+							.id(format!("badge-zoom-{zoom_id}"))
+							.size(px(72.)),
+					)
+					.child(title.clone())
+					.into_any_element()
+			})
+			.build(window, cx)
 		})
 		.into_any_element()
 }
@@ -582,6 +916,57 @@ mod tests {
 	// Без glob `use super::*`: он тянет re-exports gpui_kit, и раскрытие
 	// #[test] в этом модуле падает по recursion limit (наблюдение Task 18).
 	use super::badge_cache_id;
+
+	#[test]
+	fn chip_text_color_picks_dark_on_bright_backgrounds() {
+		use super::chip_text_color;
+		// Запрос 2026-12-21: белый на янтаре/жёлтом суперчата был ~2:1.
+		assert_eq!(
+			chip_text_color(0xF5_9E_0B),
+			0x1F_1F_1F,
+			"янтарь — тёмный текст"
+		);
+		assert_eq!(
+			chip_text_color(0xF9_A8_25),
+			0x1F_1F_1F,
+			"жёлтый суперчата — тёмный текст"
+		);
+		assert_eq!(
+			chip_text_color(0x1E_88_E5),
+			0x1F_1F_1F,
+			"синий — тёмный текст"
+		);
+		assert_eq!(
+			chip_text_color(0xC2_18_5B),
+			0xFF_FF_FF,
+			"магента — белый текст"
+		);
+		assert_eq!(
+			chip_text_color(0x91_46_FF),
+			0xFF_FF_FF,
+			"Twitch-фиолетовый — белый текст"
+		);
+	}
+
+	#[test]
+	fn readable_nick_color_blends_only_low_contrast_nicks() {
+		use super::readable_nick_color;
+		use gpui_kit::gpui::{Hsla, rgb};
+		let dark_theme_bg = Hsla::from(rgb(0x1E_1E_1E));
+
+		// Тёмно-синий ник на тёмной теме — подмешан к белому.
+		let dark_nick = Hsla::from(rgb(0x00_00_8B));
+		let fixed = readable_nick_color(dark_theme_bg, dark_nick);
+		assert_ne!(fixed, dark_nick, "низкий контраст подмешивается");
+
+		// Обычный яркий ник (доджер-синий) на тёмной теме — не тронут.
+		let good_nick = Hsla::from(rgb(0x1E_90_FF));
+		assert_eq!(
+			readable_nick_color(dark_theme_bg, good_nick),
+			good_nick,
+			"контраст ≥3:1 — цвет сохранён"
+		);
+	}
 
 	#[test]
 	fn badge_cache_id_extracts_uuid_from_cdn_url() {

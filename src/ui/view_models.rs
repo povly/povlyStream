@@ -65,6 +65,7 @@ mod tests {
 			message_id: None,
 			badges: Vec::new(),
 			superchat: None,
+			highlights: Vec::new(),
 		}
 	}
 

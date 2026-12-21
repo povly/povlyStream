@@ -173,6 +173,57 @@ impl BaseRender {
 					.detach();
 				}
 
+				// Живой каталог сезонных бейджей (запрос 2026-12-21): один
+				// fetch на сессию — пока каталог в состоянии пуст. Без
+				// Helix-токена это единственный источник картинок сезонных
+				// бейджей; офлайн — встроенный срез в бинарнике.
+				let catalog_empty = cx.update(|app| {
+					app.global::<StateGlobal>()
+						.state
+						.read(app)
+						.runtime_badges()
+						.is_empty()
+				});
+				if catalog_empty {
+					let fetch_handle = tokio_handle.clone();
+					cx.spawn(async move |cx| {
+						let outcome = fetch_handle
+							.spawn(
+								async move { crate::twitch::badges_catalog::fetch_runtime().await },
+							)
+							.await;
+						let catalog = match outcome {
+							Ok(Some(catalog)) => {
+								tracing::info!(
+									sets = catalog.len(),
+									"[app.pump] живой каталог сезонных бейджей загружен"
+								);
+								catalog
+							}
+							Ok(None) => {
+								tracing::warn!(
+									"[app.pump] живой каталог сезонных бейджей пуст — смена формата?"
+								);
+								return;
+							}
+							Err(err) => {
+								tracing::warn!(
+									"[app.pump] живой каталог сезонных бейджей не скачан: {err}"
+								);
+								return;
+							}
+						};
+						cx.update(|app| {
+							let state = app.global::<StateGlobal>().state.clone();
+							state.update(app, |s, s_cx| {
+								s.set_runtime_badges(catalog);
+								s_cx.notify();
+							});
+						});
+					})
+					.detach();
+				}
+
 				// Наборы бейджей Twitch (Task 18, `chat/badges/*`) для тех
 				// же новых каналов + глобальные один раз. Без токена —
 				// деградация (бейджи без картинок), не ошибка: чат работает.
@@ -248,11 +299,19 @@ impl BaseRender {
 				let note = match &event {
 					ChatEvent::Connected { platform, channel } => Some((
 						NotificationType::Success,
-						t!("main.notif.connected", platform = platform.label(), channel = channel),
+						t!(
+							"main.notif.connected",
+							platform = platform.label(),
+							channel = channel
+						),
 					)),
 					ChatEvent::Disconnected { platform, channel } => Some((
 						NotificationType::Warning,
-						t!("main.notif.disconnected", platform = platform.label(), channel = channel),
+						t!(
+							"main.notif.disconnected",
+							platform = platform.label(),
+							channel = channel
+						),
 					)),
 					_ => None,
 				};
@@ -344,7 +403,9 @@ impl Render for BaseRender {
 		// 1. Ленивые инпуты: InputState требует window, который есть только здесь.
 		if self.message_input.is_none() {
 			self.message_input =
-				Some(cx.new(|cx| InputState::new(window, cx).placeholder(t!("main.input.placeholder"))));
+				Some(cx.new(|cx| {
+					InputState::new(window, cx).placeholder(t!("main.input.placeholder"))
+				}));
 		}
 		for (idx, platform) in Platform::ALL.iter().enumerate() {
 			if self.channel_inputs[idx].is_none() {
@@ -363,6 +424,7 @@ impl Render for BaseRender {
 			background: theme_colors.background,
 			border: theme_colors.border,
 			foreground: theme_colors.foreground,
+			muted_foreground: theme_colors.muted_foreground,
 		};
 
 		// 4. Сайдбар: счётчик + ПРОКРУЧИВАЕМЫЙ список карточек платформ.
@@ -572,6 +634,7 @@ impl Render for BaseRender {
 								text.clone(),
 								false,
 								false,
+								Vec::new(),
 								Vec::new(),
 								Vec::new(),
 							);
@@ -883,13 +946,18 @@ fn connect_button(
 					Err(err) => {
 						tracing::warn!("[app] отмена подключения: {err}");
 						window.push_notification(
-							(NotificationType::Warning, t!("main.notif.stopping", error = err)),
+							(
+								NotificationType::Warning,
+								t!("main.notif.stopping", error = err),
+							),
 							cx,
 						);
 					}
 				}
 			}),
-		LinkState::Disconnecting => Button::new(format!("connect-{idx}")).label(t!("main.disconnecting")),
+		LinkState::Disconnecting => {
+			Button::new(format!("connect-{idx}")).label(t!("main.disconnecting"))
+		}
 		_ => Button::new(format!("connect-{idx}"))
 			.primary()
 			.label(t!("main.connect"))
@@ -916,7 +984,11 @@ fn connect_button(
 				window.push_notification(
 					(
 						NotificationType::Info,
-						t!("main.notif.connecting", platform = platform.label(), channel = channel),
+						t!(
+							"main.notif.connecting",
+							platform = platform.label(),
+							channel = channel
+						),
 					),
 					cx,
 				);

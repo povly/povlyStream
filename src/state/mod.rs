@@ -7,7 +7,9 @@
 use gpui_kit::{Entity, Global};
 use rust_i18n::t;
 
-use crate::chat::models::{Badge, BadgeSet, ChatEvent, NativeEmote, resolve_badge_image};
+use crate::chat::models::{
+	Badge, BadgeSet, ChatEvent, MessageHighlight, NativeEmote, resolve_badge_image,
+};
 use crate::emotes::tokenize::{EmoteDictionary, MessageSegment, segment_with_native};
 use crate::twitch::eventsub::SuspiciousStatus;
 use crate::ui::platforms::{LinkState, Platform};
@@ -66,6 +68,9 @@ pub struct ChatMessageView {
 	/// Плашка суперчата (Task 20): сумма + цвет уровня; `None` — обычная
 	/// или системная строка.
 	pub superchat: Option<SuperChatChip>,
+	/// Заметные события строки (запрос 2026-12-21): подсветка + плашки
+	/// справа наверху («Первое сообщение», «Возвращается», чир).
+	pub highlights: Vec<MessageHighlight>,
 }
 
 impl ChatMessageView {
@@ -135,6 +140,10 @@ pub struct AppState {
 	/// `chat/badges/broadcaster`); перекрывают глобальные. Ключ —
 	/// Twitch user id канала.
 	badge_sets_channel: HashMap<String, Vec<BadgeSet>>,
+	/// Живой каталог сезонных бейджей (запрос 2026-12-21): скачан с
+	/// трекера при старте сессии; пусто — офлайн, работает встроенный
+	/// срез (`badges_catalog::resolve`).
+	runtime_badges: crate::twitch::badges_catalog::Catalog,
 }
 
 impl AppState {
@@ -153,6 +162,7 @@ impl AppState {
 			suspicious: HashMap::new(),
 			badge_sets_global: Vec::new(),
 			badge_sets_channel: HashMap::new(),
+			runtime_badges: HashMap::new(),
 		}
 	}
 
@@ -203,6 +213,7 @@ impl AppState {
 		accent: bool,
 		native_emotes: Vec<NativeEmote>,
 		badges: Vec<Badge>,
+		highlights: Vec<MessageHighlight>,
 	) {
 		let segments = segment_with_native(&self.emote_dictionary, &text, &native_emotes);
 		// id из отдельного счётчика: после prune длина вектора уникальности
@@ -226,6 +237,7 @@ impl AppState {
 			message_id: None,
 			badges,
 			superchat: None,
+			highlights,
 		});
 
 		// Батчевый prune с головы при превышении лимита (Task 15.6).
@@ -288,6 +300,7 @@ impl AppState {
 			message_id: None,
 			badges: Vec::new(),
 			superchat: Some(SuperChatChip { amount, color }),
+			highlights: Vec::new(),
 		};
 		self.messages.push(view);
 		// Одинаковый prune с головы (Task 15.6).
@@ -327,6 +340,19 @@ impl AppState {
 		self.resolve_history_badges();
 	}
 
+	/// Живой каталог сезонных бейджей (для pump-гварда «уже скачан?»).
+	pub fn runtime_badges(&self) -> &crate::twitch::badges_catalog::Catalog {
+		&self.runtime_badges
+	}
+
+	/// Положить свежий скачанный каталог сезонных бейджей и «излечить»
+	/// историю — картинки появляются и в старых строках (паттерн
+	/// `set_emote_dictionary`, запрос 2026-12-21).
+	pub fn set_runtime_badges(&mut self, catalog: crate::twitch::badges_catalog::Catalog) {
+		self.runtime_badges = catalog;
+		self.resolve_history_badges();
+	}
+
 	/// Разрешить картинки бейджей автора против кеша наборов (Task 18):
 	/// канал — по channel_id (fallback — карта логин→id), затем
 	/// глобальные. Возвращает число разрешённых картинок.
@@ -357,7 +383,21 @@ impl AppState {
 				&self.badge_sets_global,
 				badge.kind.set_name(),
 				version,
-			) {
+			)
+			.or_else(|| {
+				// Живой каталог трекера (запрос 2026-12-21): свежее
+				// встроенного срезa.
+				crate::twitch::badges_catalog::runtime_lookup(
+					&self.runtime_badges,
+					badge.kind.set_name(),
+					version,
+				)
+			})
+			.or_else(|| {
+				// Сезонные/ивентовые бейджи без Helix: официальный CDN
+				// URL из встроенного срезa (офлайн-фолбэк).
+				crate::twitch::badges_catalog::resolve(badge.kind.set_name(), version)
+			}) {
 				badge.image = Some(image);
 				resolved += 1;
 			}
@@ -370,7 +410,10 @@ impl AppState {
 	/// строки тоже получают картинки. Резолвы считаются до записи,
 	/// чтобы не пересекаться borrow'ами `self.messages`.
 	fn resolve_history_badges(&mut self) {
-		if self.badge_sets_global.is_empty() && self.badge_sets_channel.is_empty() {
+		if self.badge_sets_global.is_empty()
+			&& self.badge_sets_channel.is_empty()
+			&& self.runtime_badges.is_empty()
+		{
 			return;
 		}
 		struct BadgeFix {
@@ -397,7 +440,16 @@ impl AppState {
 					&self.badge_sets_global,
 					badge.kind.set_name(),
 					version,
-				) {
+				)
+				.or_else(|| {
+					crate::twitch::badges_catalog::runtime_lookup(
+						&self.runtime_badges,
+						badge.kind.set_name(),
+						version,
+					)
+				})
+				.or_else(|| crate::twitch::badges_catalog::resolve(badge.kind.set_name(), version))
+				{
 					fixes.push(BadgeFix {
 						message_ix,
 						badge_ix,
@@ -481,6 +533,20 @@ impl AppState {
 					}
 				}
 
+				// Хайлайты сообщения (запрос 2026-12-21, уточнение): только
+				// платформенный сигнал — Twitch-теги first-msg («за всё время
+				// ни разу не писал в канал»), returning-chatter, bits.
+				// Локальная детекция по сессии убрана: постоянные зрители
+				// помечались «первым сообщением» после каждого перезапуска.
+				let highlights = m.highlights().to_vec();
+				if !highlights.is_empty() {
+					tracing::debug!(
+						platform = m.platform().label(),
+						count = highlights.len(),
+						"[app.state] хайлайты сообщения"
+					);
+				}
+
 				self.push_view(
 					m.platform(),
 					m.channel().to_owned(),
@@ -493,6 +559,7 @@ impl AppState {
 					false,
 					m.emotes().to_vec(),
 					author_badges,
+					highlights,
 				);
 				// Task 17: платформенный id — ключ реального удаления
 				// (Twitch CLEARMSG, Kick MessageDeleted).
@@ -523,6 +590,7 @@ impl AppState {
 					text.clone(),
 					true,
 					*accent,
+					Vec::new(),
 					Vec::new(),
 					Vec::new(),
 				);
@@ -643,6 +711,7 @@ impl AppState {
 				false,
 				Vec::new(),
 				Vec::new(),
+				Vec::new(),
 			);
 		}
 		self
@@ -652,7 +721,7 @@ impl AppState {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::chat::models::{Author, ChatMessage};
+	use crate::chat::models::{Author, ChatMessage, MessageHighlight};
 
 	#[test]
 	fn message_deleted_removes_from_history() {
@@ -697,6 +766,96 @@ mod tests {
 				.iter()
 				.all(|m| m.message_id.as_deref() != Some("uuid-1")),
 			"удалённое не остаётся в истории"
+		);
+	}
+
+	#[test]
+	fn runtime_catalog_heals_history_without_helix() {
+		// Запрос 2026-12-21 (автоматизация): живой каталог приходит
+		// позже сообщений и без Helix-токена — сезонный бейдж получает
+		// картинку и в истории, и в новых сообщениях. Набор НЕ из
+		// встроенного срезa: иначе резолвился бы сразу, до фетча.
+		let mut app_state = AppState::new();
+		let author = Author {
+			id: "42".to_owned(),
+			login: "viewer".to_owned(),
+			display: "Viewer".to_owned(),
+			badges: vec![crate::chat::models::Badge {
+				kind: crate::chat::models::BadgeKind::Other("test-seasonal-badge".to_owned()),
+				version: Some("1".to_owned()),
+				image: None,
+			}],
+			color: None,
+		};
+		app_state.apply(&ChatEvent::Message(
+			ChatMessage::new(Platform::Twitch, "povly", author, "с сезонным бейджем").unwrap(),
+		));
+		assert!(
+			app_state.snapshot.last().unwrap().badges[0].image.is_none(),
+			"до скачивания живого каталога картинки нет"
+		);
+
+		let mut catalog = crate::twitch::badges_catalog::Catalog::new();
+		catalog.insert(
+			"test-seasonal-badge".to_owned(),
+			[(
+				"1".to_owned(),
+				"https://static-cdn.jtvnw.net/badges/v1/3ff668be-59a3-4e3e-96af-e6b2908b3171/3"
+					.to_owned(),
+			)]
+			.into_iter()
+			.collect(),
+		);
+		app_state.set_runtime_badges(catalog);
+
+		let image = app_state.snapshot.last().unwrap().badges[0]
+			.image
+			.as_ref()
+			.expect("история излечена живым каталогом");
+		assert!(image.url.contains("3ff668be"));
+		assert_eq!(image.title, "Test Seasonal Badge");
+	}
+
+	#[test]
+	fn first_message_highlight_comes_only_from_platform() {
+		// Запрос 2026-12-21 (уточнение): «первое сообщение» — только
+		// платформенный сигнал Twitch (тег first-msg=1: зритель за всё
+		// время ни разу не писал в канал). Локальная детекция по сессии
+		// убрана — постоянные зрители помечались после каждого
+		// перезапуска приложения.
+		let mut app_state = AppState::new();
+		let author = crate::chat::models::Author {
+			id: "42".to_owned(),
+			login: "viewer".to_owned(),
+			display: "Viewer".to_owned(),
+			badges: Vec::new(),
+			color: None,
+		};
+
+		app_state.apply(&ChatEvent::Message(
+			ChatMessage::new(
+				Platform::Twitch,
+				"povly",
+				author.clone(),
+				"просто сообщение",
+			)
+			.unwrap(),
+		));
+		assert!(
+			app_state.messages[0].highlights.is_empty(),
+			"без платформенного тега плашки нет — сессия не помечает"
+		);
+
+		// Платформенный хайлайт проходит во вью без изменений.
+		app_state.apply(&ChatEvent::Message(
+			ChatMessage::new(Platform::Twitch, "povly", author, "первый раз за всё время")
+				.unwrap()
+				.with_highlights(vec![MessageHighlight::FirstMessage]),
+		));
+		assert_eq!(
+			app_state.messages[1].highlights,
+			vec![MessageHighlight::FirstMessage],
+			"тег платформы доходит до рендера"
 		);
 	}
 
