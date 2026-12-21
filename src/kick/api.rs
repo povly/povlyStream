@@ -45,6 +45,37 @@ struct ChannelResponseV2 {
 	id: Option<u64>,
 	#[serde(default)]
 	chatroom: Option<ChatroomV2>,
+	/// Картинки саб-бейджей канала по месяцам (запрос 2026-12-21):
+	/// `subscriber_badges[].months` + `badge_image.src` (files.kick.com)
+	/// — чат-тег `subscriber` несёт месяцы, картинка берётся отсюда.
+	#[serde(default)]
+	subscriber_badges: Vec<KickSubscriberBadge>,
+}
+
+/// Саб-бейдж канала: месяцы подписки + картинка.
+#[derive(Debug, Clone, Deserialize, Default)]
+struct KickSubscriberBadge {
+	#[serde(default)]
+	months: Option<u64>,
+	#[serde(default)]
+	badge_image: Option<KickBadgeImage>,
+}
+
+/// Картинка бейджа Kick (`badge_image.src`).
+#[derive(Debug, Clone, Deserialize, Default)]
+struct KickBadgeImage {
+	#[serde(default)]
+	src: Option<String>,
+}
+
+/// ID каналов Kick: broadcaster (фид live-статуса), чатрум и картинки
+/// саб-бейджей по месяцам (запрос 2026-12-21).
+#[derive(Debug, Clone, Default)]
+pub struct KickChannelIds {
+	pub channel_id: Option<u64>,
+	pub chatroom_id: u64,
+	/// Месяцы подписки → URL картинки саб-бейджа.
+	pub subscriber_badges: std::collections::HashMap<u64, String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -128,7 +159,7 @@ impl KickApi {
 	/// ID канала (broadcaster) и чатрума из одного ответа `/channels/{slug}`
 	/// (Task 14: канал нужен для live-фида `channel.<id>`; channel_id
 	/// может отсутствовать — тогда live-статус недоступен).
-	pub async fn channel_ids(&self, slug: &str) -> Result<(Option<u64>, u64), KickError> {
+	pub async fn channel_ids(&self, slug: &str) -> Result<KickChannelIds, KickError> {
 		let slug = slug.trim().to_lowercase();
 		let url = format!("https://kick.com/api/v2/channels/{slug}");
 		tracing::debug!(slug = %slug, "[kick.api] запрос канала (curl)");
@@ -201,13 +232,28 @@ impl KickApi {
 		// Task 14: id канала broadcaster — фид `channel.<id>` live-статуса;
 		// канал не всегда присутствует — статус тогда просто не приходит.
 		let channel_id = channel.id;
+		// Картинки саб-бейджей по месяцам (запрос 2026-12-21): без месяцев
+		// или без src — мимо; чат-тег `subscriber` смотрит сюда.
+		let subscriber_badges = channel
+			.subscriber_badges
+			.into_iter()
+			.filter_map(|badge| {
+				let months = badge.months?;
+				let src = badge.badge_image?.src.filter(|src| !src.is_empty())?;
+				Some((months, src))
+			})
+			.collect();
 		tracing::info!(
 			slug = %slug,
 			chatroom_id,
 			channel_id = ?channel_id,
 			"[kick.api] чатрум получен"
 		);
-		Ok((channel_id, chatroom_id))
+		Ok(KickChannelIds {
+			channel_id,
+			chatroom_id,
+			subscriber_badges,
+		})
 	}
 	/// Профиль канала: аватар/статус/счётчики (Task 15 — шапка вкладки).
 	pub async fn channel_profile(&self, slug: &str) -> Result<KickChannelProfile, KickError> {
@@ -341,10 +387,15 @@ mod tests {
 	#[ignore]
 	fn kick_live_probe() {
 		let api = KickApi::new();
-		let (channel_id, chatroom_id) = tokio::runtime::Runtime::new()
+		let ids = tokio::runtime::Runtime::new()
 			.expect("runtime")
 			.block_on(api.channel_ids("xqc"))
 			.expect("KICK PROBE FAIL: см. лог выше");
-		println!("KICK PROBE OK: channel {channel_id:?} chatroom {chatroom_id}");
+		println!(
+			"KICK PROBE OK: channel {:?} chatroom {} sub_badges {}",
+			ids.channel_id,
+			ids.chatroom_id,
+			ids.subscriber_badges.len()
+		);
 	}
 }

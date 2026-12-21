@@ -29,6 +29,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use futures::{SinkExt, StreamExt};
+use rust_i18n::t;
 use serde::Deserialize;
 use tokio_tungstenite::{
 	Connector, connect_async_tls_with_config,
@@ -36,7 +37,7 @@ use tokio_tungstenite::{
 };
 
 use crate::chat::models::{
-	Author, Badge, BadgeKind, ChatEvent, ChatMessage, NativeEmote, Platform,
+	Author, Badge, BadgeImage, BadgeKind, ChatEvent, ChatMessage, NativeEmote, Platform,
 };
 use crate::chat::transport::{ChatTransport, TransportError};
 use crate::kick::api::{KickApi, KickError};
@@ -70,6 +71,9 @@ type WsStream = futures::stream::SplitStream<
 struct Connected {
 	slug: String,
 	chatroom_id: u64,
+	/// Месяцы подписки → URL картинки саб-бейджа (channel-v2,
+	/// запрос 2026-12-21): тег `subscriber` несёт месяцы в count.
+	subscriber_badges: std::collections::HashMap<u64, String>,
 	/// ID канала broadcaster — если live-фид `channel.<id>` подписан
 	/// (Task 14); `None` — канала в ответе API не было / фид отклонён.
 	/// Хранится для переподписки фидов (фаза авторизации); live-подписка
@@ -208,6 +212,10 @@ pub(crate) struct Identity {
 pub(crate) struct KickBadgeClassic {
 	#[serde(default)]
 	pub r#type: String,
+	/// Месяцы подписки у тега `subscriber` (картинка — из channel-v2,
+	/// запрос 2026-12-21).
+	#[serde(default)]
+	pub count: Option<u64>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -218,6 +226,9 @@ pub(crate) struct KickBadgeV2 {
 	pub badge_type: Option<String>,
 	#[serde(default)]
 	pub selected: Option<bool>,
+	/// Месяцы подписки у саб-бейджа (lenient: формат не зафиксирован).
+	#[serde(default)]
+	pub count: Option<u64>,
 }
 
 /// `data` `MessageDeletedEvent` (Pusher-эпоха: `DeleteMessageEvent`).
@@ -420,7 +431,7 @@ fn parse_emote_tokens(content: &str) -> (String, Vec<KickEmote>) {
 
 /// Классические бейджи Kick → доменные (без версий — платформа их
 /// не отдаёт; Task 18: картинки у Kick-бейджей не разрешаются).
-fn map_badge_classic(kind: &str) -> Badge {
+fn map_badge_classic(kind: &str, count: Option<u64>) -> Badge {
 	let kind = match kind {
 		"broadcaster" => BadgeKind::Broadcaster,
 		"moderator" => BadgeKind::Moderator,
@@ -428,14 +439,24 @@ fn map_badge_classic(kind: &str) -> Badge {
 		"vip" => BadgeKind::Vip,
 		other => BadgeKind::Other(other.to_owned()),
 	};
-	Badge::of_kind(kind)
+	Badge {
+		kind,
+		// Месяцы подписки у саб-бейджа (картинка — из channel-v2).
+		version: count.map(|count| count.to_string()),
+		image: None,
+	}
 }
 
 /// Бейджи автора: `badges_v2` приоритетен (скрытые `selected:false`
-/// пропускаются), иначе классические.
-fn map_badges(identity: &Identity) -> Vec<Badge> {
-	if !identity.badges_v2.is_empty() {
-		return identity
+/// пропускаются), иначе классические. Саб-бейдж получает картинку
+/// канала по месяцам ([`Connected.subscriber_badges`], запрос
+/// 2026-12-21).
+fn map_badges(
+	identity: &Identity,
+	subscriber_badges: &std::collections::HashMap<u64, String>,
+) -> Vec<Badge> {
+	let mut badges: Vec<Badge> = if !identity.badges_v2.is_empty() {
+		identity
 			.badges_v2
 			.iter()
 			.filter(|badge| badge.selected.unwrap_or(true))
@@ -445,15 +466,34 @@ fn map_badges(identity: &Identity) -> Vec<Badge> {
 					.as_deref()
 					.filter(|t| !t.is_empty())
 					.unwrap_or(&badge.name);
-				map_badge_classic(kind)
+				map_badge_classic(kind, badge.count)
 			})
-			.collect();
+			.collect()
+	} else {
+		identity
+			.badges
+			.iter()
+			.map(|badge| map_badge_classic(&badge.r#type, badge.count))
+			.collect()
+	};
+
+	// Картинки саб-бейджей по месяцам (запрос 2026-12-21): тег несёт
+	// месяцы в version, URL — из ответа канала (channel-v2).
+	for badge in &mut badges {
+		if badge.image.is_some() || badge.kind != BadgeKind::Subscriber {
+			continue;
+		}
+		let Some(months) = badge.version.as_deref().and_then(|v| v.parse::<u64>().ok()) else {
+			continue;
+		};
+		if let Some(url) = subscriber_badges.get(&months) {
+			badge.image = Some(BadgeImage {
+				url: url.clone(),
+				title: t!("chat.role.subscriber_months", months = months).to_string(),
+			});
+		}
 	}
-	identity
-		.badges
-		.iter()
-		.map(|badge| map_badge_classic(&badge.r#type))
-		.collect()
+	badges
 }
 
 /// Разбор сообщения чата → доменное событие.
@@ -461,6 +501,7 @@ pub(crate) fn map_message(
 	data: &serde_json::Value,
 	slug: &str,
 	chatroom_id: u64,
+	subscriber_badges: &std::collections::HashMap<u64, String>,
 ) -> Result<ChatEvent, KickError> {
 	let payload: ChatMessageData = serde_json::from_value(data.clone())
 		.map_err(|err| KickError::Parse(format!("ChatMessageEvent: {err}")))?;
@@ -470,7 +511,11 @@ pub(crate) fn map_message(
 		.identity
 		.as_ref()
 		.and_then(|identity| identity.color.clone());
-	let badges = sender.identity.as_ref().map(map_badges).unwrap_or_default();
+	let badges = sender
+		.identity
+		.as_ref()
+		.map(|identity| map_badges(identity, subscriber_badges))
+		.unwrap_or_default();
 
 	let author = Author {
 		id: sender.id.to_string(),
@@ -807,11 +852,15 @@ impl ChatTransport for KickChatTransport {
 		tracing::info!(channel = %channel, "[kick.connect] запрос подключения");
 
 		let slug = channel.trim().to_lowercase();
-		// Task 14: сразу берём и id канала — фид live-статуса channel.<id>.
-		let (channel_id, chatroom_id) = self.api.channel_ids(&slug).await.map_err(|err| {
+		// Task 14: сразу берём и id канала — фид live-статуса channel.<id>;
+		// плюс картинки саб-бейджей по месяцам (запрос 2026-12-21).
+		let ids = self.api.channel_ids(&slug).await.map_err(|err| {
 			tracing::error!("[kick.connect] chatroom_id не получен: {err}");
 			TransportError::Connection(err.to_string())
 		})?;
+		let channel_id = ids.channel_id;
+		let chatroom_id = ids.chatroom_id;
+		let subscriber_badges = ids.subscriber_badges;
 
 		let client_id = generate_client_id();
 		let connection = self
@@ -1094,6 +1143,7 @@ impl ChatTransport for KickChatTransport {
 		self.connected = Some(Connected {
 			slug: slug.clone(),
 			chatroom_id,
+			subscriber_badges,
 			channel_id: if live_feed_subscribed {
 				channel_id
 			} else {
@@ -1157,8 +1207,13 @@ async fn pump(state: &mut Connected) -> Pump {
 	loop {
 		// Буфер хендшейка: сначала раздаём отложенные публикации.
 		if let Some((event, data)) = state.pending.pop_front() {
-			if let Some(chat_event) = dispatch_event(&state.slug, state.chatroom_id, &event, &data)
-			{
+			if let Some(chat_event) = dispatch_event(
+				&state.slug,
+				state.chatroom_id,
+				&event,
+				&data,
+				&state.subscriber_badges,
+			) {
 				return Pump::Event(Box::new(chat_event));
 			}
 			continue;
@@ -1214,9 +1269,13 @@ async fn pump(state: &mut Connected) -> Pump {
 							}
 						}
 						Ok(CentriFrame::Pub { event, data, .. }) => {
-							if let Some(chat_event) =
-								dispatch_event(&state.slug, state.chatroom_id, &event, &data)
-							{
+							if let Some(chat_event) = dispatch_event(
+								&state.slug,
+								state.chatroom_id,
+								&event,
+								&data,
+								&state.subscriber_badges,
+							) {
 								return Pump::Event(Box::new(chat_event));
 							}
 						}
@@ -1260,18 +1319,21 @@ fn dispatch_event(
 	chatroom_id: u64,
 	event: &str,
 	data: &serde_json::Value,
+	subscriber_badges: &std::collections::HashMap<u64, String>,
 ) -> Option<ChatEvent> {
 	match event {
-		"App\\Events\\ChatMessageEvent" => match map_message(data, slug, chatroom_id) {
-			Ok(chat_event) => {
-				tracing::debug!("[kick.transport] сообщение чата");
-				Some(chat_event)
+		"App\\Events\\ChatMessageEvent" => {
+			match map_message(data, slug, chatroom_id, subscriber_badges) {
+				Ok(chat_event) => {
+					tracing::debug!("[kick.transport] сообщение чата");
+					Some(chat_event)
+				}
+				Err(err) => {
+					tracing::warn!("[kick.transport] сообщение отбраковано: {err}");
+					None
+				}
 			}
-			Err(err) => {
-				tracing::warn!("[kick.transport] сообщение отбраковано: {err}");
-				None
-			}
-		},
+		}
 		// Pusher-эпоха называла DeleteMessageEvent; Centrifugo —
 		// MessageDeletedEvent (поддерживаем оба имени).
 		"App\\Events\\MessageDeletedEvent" | "App\\Events\\DeleteMessageEvent" => {
@@ -1480,6 +1542,77 @@ mod tests {
 	}
 
 	#[test]
+	fn kick_subscriber_badge_gets_channel_image() {
+		// Запрос 2026-12-21 (автоматизация): тег subscriber несёт месяцы
+		// в count; картинка — из channel-v2 канала (subscriber_badges),
+		// без ручных каталогов.
+		let data = serde_json::json!({
+			"id": "kick-1",
+			"chatroom_id": 410_517,
+			"content": "с саб-бейджем",
+			"type": "message",
+			"sender": {
+				"id": 9,
+				"username": "SubViewer",
+				"identity": {
+					"color": "#53FC18",
+					"badges": [{"type": "subscriber", "count": 6}]
+				}
+			}
+		});
+		let mut subscriber_badges = std::collections::HashMap::new();
+		subscriber_badges.insert(
+			6,
+			"https://files.kick.com/channel_subscriber_badges/97978/conversion/original-fullsize.png"
+				.to_owned(),
+		);
+		let event = map_message(&data, "xqc", 410_517, &subscriber_badges).expect("событие");
+		let ChatEvent::Message(message) = event else {
+			panic!("ожидали Message");
+		};
+		let image = message
+			.author()
+			.badges
+			.first()
+			.and_then(|badge| badge.image.as_ref())
+			.expect("картинка саб-бейджа из channel-v2");
+		assert!(
+			image.url.contains("files.kick.com"),
+			"CDN Kick: {}",
+			image.url
+		);
+		assert!(
+			image.title.contains('6'),
+			"месяцы в тултипе: {}",
+			image.title
+		);
+
+		// Не-саб без count — остаётся на иконке роли, без картинки.
+		let data = serde_json::json!({
+			"id": "kick-2",
+			"chatroom_id": 410_517,
+			"content": "модератор",
+			"type": "message",
+			"sender": {
+				"id": 10,
+				"username": "ModViewer",
+				"identity": {
+					"color": null,
+					"badges": [{"type": "moderator"}]
+				}
+			}
+		});
+		let event = map_message(&data, "xqc", 410_517, &subscriber_badges).expect("событие");
+		let ChatEvent::Message(message) = event else {
+			panic!("ожидали Message");
+		};
+		assert!(
+			message.author().badges[0].image.is_none(),
+			"не-саб без картинки не получает изображение"
+		);
+	}
+
+	#[test]
 	fn kick_live_events_map_to_platform_status() {
 		// Task 16: фид channel.<id> — StreamerIsLive/StopStreamBroadcast
 		// → PlatformStatus (live вкл/выкл), зрителей Kick не отдаёт.
@@ -1488,6 +1621,7 @@ mod tests {
 			668,
 			"App\\Events\\StreamerIsLive",
 			&serde_json::json!({}),
+			&std::collections::HashMap::new(),
 		)
 		.expect("live-событие маппится");
 		let ChatEvent::PlatformStatus {
@@ -1509,6 +1643,7 @@ mod tests {
 			668,
 			"App\\Events\\StopStreamBroadcast",
 			&serde_json::json!({}),
+			&std::collections::HashMap::new(),
 		)
 		.expect("офлайн-событие маппится");
 		let ChatEvent::PlatformStatus { live, .. } = off else {
@@ -1525,6 +1660,7 @@ mod tests {
 			&serde_json::json!({
 				"channel": { "livestream": { "viewer_count": 1500 } }
 			}),
+			&std::collections::HashMap::new(),
 		)
 		.expect("live-событие с зрителями маппится");
 		let ChatEvent::PlatformStatus { viewers, .. } = on_with_viewers else {
@@ -1615,7 +1751,8 @@ mod tests {
 			},
 			"emotes": [{"position": 0, "id": "emote-abc", "name": "emoteCool"}]
 		});
-		let event = map_message(&data, "xqc", 410_517).expect("событие");
+		let event =
+			map_message(&data, "xqc", 410_517, &std::collections::HashMap::new()).expect("событие");
 		let (channel, text, author) = unwrap_message(&event);
 
 		assert_eq!(channel, "xqc");
@@ -1654,7 +1791,8 @@ mod tests {
 				}
 			}
 		});
-		let event = map_message(&data, "kick", 1).expect("событие");
+		let event =
+			map_message(&data, "kick", 1, &std::collections::HashMap::new()).expect("событие");
 		let (_, _, author) = unwrap_message(&event);
 		assert_eq!(
 			author.badges,
@@ -1813,7 +1951,8 @@ mod tests {
 				}
 			}
 		});
-		let event = map_message(&data, "kick", 1).expect("событие");
+		let event =
+			map_message(&data, "kick", 1, &std::collections::HashMap::new()).expect("событие");
 		let (_, _, author) = unwrap_message(&event);
 		assert_eq!(
 			author.badges,
