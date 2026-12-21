@@ -11,11 +11,14 @@
 //! включается через `client.say(...)` вместо `TransportError::Unsupported`.
 
 use async_trait::async_trait;
-use twitch_irc::message::{RGBColor, ServerMessage, TwitchUserBasics};
+use rust_i18n::t;
+use twitch_irc::message::{
+	IRCMessage, RGBColor, ServerMessage, TwitchUserBasics, UserNoticeEvent, UserNoticeMessage,
+};
 use twitch_irc::{ClientConfig, SecureTCPTransport, TwitchIRCClient};
 
 use crate::chat::models::{
-	Author, Badge, BadgeKind, ChatEvent, ChatMessage, NativeEmote, Platform,
+	Author, Badge, BadgeKind, ChatEvent, ChatMessage, MessageHighlight, NativeEmote, Platform,
 };
 use crate::chat::transport::{ChatTransport, TransportError};
 
@@ -53,6 +56,222 @@ fn map_badges(badges: Vec<twitch_irc::message::Badge>) -> Vec<Badge> {
 /// Цвет ника Twitch (RGB) → hex-строка вида "#FF0000" для доменной модели.
 fn color_to_hex(color: RGBColor) -> String {
 	format!("#{:02X}{:02X}{:02X}", color.r, color.g, color.b)
+}
+
+/// Хайлайты чата Twitch (запрос 2026-12-21): теги highlight-фичи
+/// (`first-msg=1` — первое сообщение зрителя, `returning-chatter` —
+/// вернулся после паузы; у обычных строк значение «0») и чир —
+/// готовое поле `bits` крейта. Сырые теги берём из `source`: крейт
+/// эту фичу не типизировал.
+fn map_highlights(source: &IRCMessage, bits: Option<u64>) -> Vec<MessageHighlight> {
+	let tag = |key: &str| {
+		source
+			.tags
+			.0
+			.get(key)
+			.map(String::as_str)
+			.filter(|value| !value.is_empty())
+	};
+
+	let mut highlights = Vec::new();
+	if tag("first-msg") == Some("1") {
+		highlights.push(MessageHighlight::FirstMessage);
+	}
+	if let Some(days) = tag("returning-chatter")
+		&& days != "0"
+	{
+		tracing::debug!(days, "[twitch.transport] хайлайт: вернувшийся зритель");
+		highlights.push(MessageHighlight::ReturningChatter);
+	}
+	if let Some(bits) = bits.filter(|bits| *bits > 0) {
+		highlights.push(MessageHighlight::Cheer { bits });
+	}
+	highlights
+}
+
+/// UserNotice → системное событие чата (запрос 2026-12-21): тип
+/// события (`msg-id`) и его `msg-param-*` разворачиваются в
+/// локализованный акцентный текст — рейды, подписки, подарки,
+/// анонсы, ритуалы и бейджи bits раньше приходили серой строкой
+/// Twitch (у рейдов она часто пустая). Незнакомые типы — серым
+/// текстом Twitch; совсем без текста — пропускаются.
+fn usernotice_to_event(n: UserNoticeMessage) -> Option<ChatEvent> {
+	let user = n.sender.name.clone();
+	let (text, accent) = match &n.event {
+		UserNoticeEvent::SubOrResub {
+			is_resub,
+			cumulative_months,
+			sub_plan,
+			..
+		} => {
+			let plan = plan_label(sub_plan);
+			if *is_resub {
+				let shared = n
+					.message_text
+					.as_deref()
+					.map(str::trim)
+					.filter(|text| !text.is_empty());
+				match shared {
+					Some(message) => (
+						t!(
+							"chat.event.resub",
+							user = user,
+							plan = plan,
+							months = cumulative_months,
+							text = message
+						)
+						.to_string(),
+						true,
+					),
+					None => (
+						t!(
+							"chat.event.resub_no_text",
+							user = user,
+							plan = plan,
+							months = cumulative_months
+						)
+						.to_string(),
+						true,
+					),
+				}
+			} else {
+				(
+					t!(
+						"chat.event.sub",
+						user = user,
+						plan = plan,
+						months = cumulative_months
+					)
+					.to_string(),
+					true,
+				)
+			}
+		}
+		UserNoticeEvent::Raid { viewer_count, .. } => (
+			t!("chat.event.raid", user = user, count = viewer_count).to_string(),
+			true,
+		),
+		UserNoticeEvent::SubGift {
+			is_sender_anonymous,
+			recipient,
+			sub_plan,
+			num_gifted_months,
+			..
+		} => {
+			let gifter = if *is_sender_anonymous {
+				t!("chat.event.anonymous").to_string()
+			} else {
+				user.clone()
+			};
+			let plan = plan_label(sub_plan);
+			if *num_gifted_months > 1 {
+				(
+					t!(
+						"chat.event.sub_gift_months",
+						gifter = gifter,
+						recipient = recipient.name,
+						plan = plan,
+						months = num_gifted_months
+					)
+					.to_string(),
+					true,
+				)
+			} else {
+				(
+					t!(
+						"chat.event.sub_gift",
+						gifter = gifter,
+						recipient = recipient.name,
+						plan = plan
+					)
+					.to_string(),
+					true,
+				)
+			}
+		}
+		UserNoticeEvent::SubMysteryGift {
+			mass_gift_count, ..
+		} => (
+			t!(
+				"chat.event.sub_mystery_gift",
+				gifter = user,
+				count = mass_gift_count
+			)
+			.to_string(),
+			true,
+		),
+		UserNoticeEvent::AnonSubMysteryGift {
+			mass_gift_count, ..
+		} => (
+			t!(
+				"chat.event.sub_mystery_gift",
+				gifter = t!("chat.event.anonymous").to_string(),
+				count = mass_gift_count
+			)
+			.to_string(),
+			true,
+		),
+		UserNoticeEvent::GiftPaidUpgrade { gifter_name, .. } => (
+			t!("chat.event.gift_upgrade", user = user, gifter = gifter_name).to_string(),
+			true,
+		),
+		UserNoticeEvent::AnonGiftPaidUpgrade { .. } => (
+			t!("chat.event.gift_upgrade_anon", user = user).to_string(),
+			true,
+		),
+		UserNoticeEvent::Ritual { .. } => (t!("chat.event.ritual", user = user).to_string(), true),
+		UserNoticeEvent::BitsBadgeTier { threshold } => (
+			t!("chat.event.bits_tier", user = user, tier = threshold).to_string(),
+			true,
+		),
+		UserNoticeEvent::Announcement { .. } => {
+			match n
+				.message_text
+				.as_deref()
+				.map(str::trim)
+				.filter(|text| !text.is_empty())
+			{
+				Some(message) => (
+					t!("chat.event.announcement", user = user, text = message).to_string(),
+					true,
+				),
+				None => {
+					tracing::debug!("[twitch.transport] анонс без текста — пропущено");
+					return None;
+				}
+			}
+		}
+		_ => {
+			// Незнакомые msg-id (unraid, rewardgift, primepaidupgrade,
+			// …): текст Twitch, если он есть; серым — как раньше.
+			if n.system_message.trim().is_empty() {
+				tracing::debug!(
+					event_id = %n.event_id,
+					"[twitch.transport] UserNotice без текста — пропущено"
+				);
+				return None;
+			}
+			(n.system_message.clone(), false)
+		}
+	};
+
+	Some(ChatEvent::System {
+		platform: Platform::Twitch,
+		channel: n.channel_login,
+		text,
+		accent,
+	})
+}
+
+/// План подписки Twitch (`Prime`/`1000`/`2000`/`3000`) → метка.
+fn plan_label(sub_plan: &str) -> String {
+	match sub_plan {
+		"Prime" => t!("chat.event.plan_prime").to_string(),
+		"1000" => t!("chat.event.plan_tier", tier = 1).to_string(),
+		"2000" => t!("chat.event.plan_tier", tier = 2).to_string(),
+		"3000" => t!("chat.event.plan_tier", tier = 3).to_string(),
+		other => other.to_owned(),
+	}
 }
 
 /// Родные смайлы Twitch (тег `emotes`) → позиционные аннотации домена
@@ -101,6 +320,9 @@ fn author_from_twitch(
 fn server_message_to_event(msg: ServerMessage) -> Option<ChatEvent> {
 	match msg {
 		ServerMessage::Privmsg(m) => {
+			// Хайлайты чата Twitch (запрос 2026-12-21): до разбора
+			// бейджей — бейджи двигаются в author_from_twitch.
+			let highlights = map_highlights(&m.source, m.bits);
 			let author = author_from_twitch(&m.sender, m.badges, m.name_color);
 			let native = map_native_emotes(&m.message_text, &m.emotes);
 			let channel_id = m.channel_id.clone();
@@ -110,7 +332,8 @@ fn server_message_to_event(msg: ServerMessage) -> Option<ChatEvent> {
 				|mut message| {
 					message = message
 						.with_channel_id(channel_id)
-						.with_native_emotes(native);
+						.with_native_emotes(native)
+						.with_highlights(highlights);
 					if let Some(id) = message_id {
 						message = message.with_id(id);
 					}
@@ -131,13 +354,9 @@ fn server_message_to_event(msg: ServerMessage) -> Option<ChatEvent> {
 			text: n.message_text,
 			accent: false,
 		}),
-		// UserNotice — событие пользователя (подписка, рейд и т.п.).
-		ServerMessage::UserNotice(n) => Some(ChatEvent::System {
-			platform: Platform::Twitch,
-			channel: n.channel_login,
-			text: n.system_message,
-			accent: false,
-		}),
+		// UserNotice — событие пользователя: подписка, рейд, подарки,
+		// анонс, ритуал, бейдж bits (см. usernotice_to_event).
+		ServerMessage::UserNotice(n) => usernotice_to_event(n),
 		ServerMessage::RoomState(_) => {
 			tracing::debug!("[twitch.transport] RoomState (настройки канала) — пропущено");
 			None
@@ -296,7 +515,7 @@ impl ChatTransport for TwitchIrcTransport {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::chat::models::{MAX_MESSAGE_LEN, MessageError};
+	use crate::chat::models::{MAX_MESSAGE_LEN, MessageError, MessageHighlight};
 
 	/// Сырая IRC-строка → `ServerMessage` (путь из доков крейта:
 	/// `IRCMessage::parse` → `ServerMessage::try_from`). Используется
@@ -320,6 +539,55 @@ mod tests {
 		"turbo=0;user-id=7;user-type= ",
 		":povly!povly@povly.tmi.twitch.tv PRIVMSG #povly :запуск стрима"
 	);
+
+	const PRIVMSG_HIGHLIGHTS: &str = concat!(
+		"@badge-info=;badges=;first-msg=1;returning-chatter=30;color=#1785FF;",
+		"display-name=Newbie;emotes=;id=fff111;mod=0;room-id=111;subscriber=0;",
+		"tmi-sent-ts=1700000002000;turbo=0;user-id=99;user-type= ",
+		":newbie!newbie@newbie.tmi.twitch.tv PRIVMSG #povly :всем привет"
+	);
+
+	const PRIVMSG_CHEER: &str = concat!(
+		"@badge-info=;badges=bits/100;bits=100;color=;display-name=Cheerer;",
+		"emotes=;id=fff222;mod=0;room-id=111;subscriber=0;tmi-sent-ts=1700000003000;",
+		"turbo=0;user-id=100;user-type= ",
+		":cheerer!cheerer@cheerer.tmi.twitch.tv PRIVMSG #povly :Cheer100 отлично!"
+	);
+
+	#[test]
+	fn privmsg_maps_highlight_tags_and_cheer() {
+		// Запрос 2026-12-21: highlight-фича Twitch — first-msg/returning
+		// из сырых тегов, чир — поле bits крейта; обычная строка без тегов.
+		let event =
+			server_message_to_event(parse_raw(PRIVMSG_HIGHLIGHTS)).expect("Privmsg маппится");
+		let ChatEvent::Message(message) = event else {
+			panic!("ожидали ChatEvent::Message");
+		};
+		assert_eq!(
+			message.highlights(),
+			[
+				MessageHighlight::FirstMessage,
+				MessageHighlight::ReturningChatter
+			]
+		);
+
+		let event = server_message_to_event(parse_raw(PRIVMSG_CHEER)).expect("Privmsg маппится");
+		let ChatEvent::Message(message) = event else {
+			panic!("ожидали ChatEvent::Message");
+		};
+		assert_eq!(
+			message.highlights(),
+			[MessageHighlight::Cheer { bits: 100 }]
+		);
+
+		// Обычная строка (модератор без highlight-тегов) — пусто.
+		let event =
+			server_message_to_event(parse_raw(PRIVMSG_MODERATOR)).expect("Privmsg маппится");
+		let ChatEvent::Message(message) = event else {
+			panic!("ожидали ChatEvent::Message");
+		};
+		assert!(message.highlights().is_empty());
+	}
 
 	#[test]
 	fn privmsg_maps_author_badges_and_color() {
@@ -426,18 +694,22 @@ mod tests {
 
 		let event = server_message_to_event(parse_raw(raw)).expect("UserNotice маппится");
 		match event {
-			ChatEvent::System { text, .. } => assert_eq!(text, "SubUser subscribed"),
+			ChatEvent::System { text, accent, .. } => {
+				// Запрос 2026-12-21: структурированный текст по типу
+				// события (msg-param-*) вместо сырой system-msg.
+				assert!(text.contains("SubUser"), "автор в тексте: {text}");
+				assert!(text.contains("3"), "месяцы в тексте: {text}");
+				assert!(accent, "подписка — акцентная строка");
+			}
 			_ => panic!("ожидали ChatEvent::System"),
 		}
 	}
 
 	#[test]
-	fn usernotice_without_msg_params_tolerated() {
-		// Task 23 (пробел парсера): UserNotice типа raid — twitch-irc
-		// требует свой msg-param-viewerCount (типизированный разбор),
-		// но НАШ маппинг читает только system-msg: параметры события
-		// (viewerCount и прочие msg-param-*) в текст не попадают.
-		// Позитив — usernotice_maps_system_message_to_text (msg-id=sub).
+	fn usernotice_raid_uses_msg_params() {
+		// Запрос 2026-12-21: рейд строится из msg-param-* (раньше текст
+		// собирался только из system-msg — параметры терялись, у рейдов
+		// system-msg часто пустой вовсе).
 		let raw = concat!(
 			"@badge-info=;badges=;color=;display-name=X;emotes=;id=x2;msg-id=x2-msg;",
 			"login=x;mod=0;msg-id=raid;msg-param-displayName=RaidBoss;",
@@ -450,12 +722,9 @@ mod tests {
 		let event = server_message_to_event(parse_raw(raw)).expect("UserNotice маппится");
 		match event {
 			ChatEvent::System { text, accent, .. } => {
-				assert_eq!(text, "X is raiding", "текст только из system-msg");
-				assert!(!accent);
-				assert!(
-					!text.contains("42") && !text.contains("RaidBoss"),
-					"msg-param-* игнорируются маппингом: {text}"
-				);
+				assert!(text.contains("X"), "рейдящий в тексте: {text}");
+				assert!(text.contains("42"), "зрители в тексте: {text}");
+				assert!(accent, "рейд — акцентная строка");
 			}
 			_ => panic!("ожидали System"),
 		}
