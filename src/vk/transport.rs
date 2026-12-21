@@ -27,7 +27,9 @@ use tokio_tungstenite::{
 	tungstenite::{Message as WsMessage, client::IntoClientRequest, http::HeaderValue},
 };
 
-use crate::chat::models::{Author, ChatEvent, ChatMessage, NativeEmote, Platform};
+use crate::chat::models::{
+	Author, Badge, BadgeKind, ChatEvent, ChatMessage, NativeEmote, Platform,
+};
 use crate::chat::transport::{ChatTransport, TransportError};
 
 /// REST-база публичного API VK Видео Live.
@@ -428,6 +430,43 @@ struct VkMessageData {
 	is_private: bool,
 }
 
+/// Бейдж автора VK: форма `{"type": "moderator"}` — lenient (поля
+/// могут отсутствовать; наблюдение Task 23).
+#[derive(Debug, Deserialize, Default)]
+struct VkBadge {
+	#[serde(default, rename = "type")]
+	kind: String,
+}
+
+/// Роли автора VK (запрос 2026-12-21): бейджи события (`badges[].type`)
+/// плюс роли (`roles[]`) маппятся в доменные `BadgeKind`; дубликаты
+/// между источниками убираются с сохранением порядка, пустые строки
+/// отбраковываются. Незнакомые роли — `Other` (иконка с сырым именем).
+fn vk_badges(badges: &[VkBadge], roles: &[String]) -> Vec<Badge> {
+	let mut kinds: Vec<&str> = Vec::new();
+	for name in badges
+		.iter()
+		.map(|badge| badge.kind.as_str())
+		.chain(roles.iter().map(String::as_str))
+	{
+		if !name.is_empty() && !kinds.contains(&name) {
+			kinds.push(name);
+		}
+	}
+	kinds
+		.into_iter()
+		.map(|name| {
+			Badge::of_kind(match name {
+				"owner" => BadgeKind::Broadcaster,
+				"moderator" => BadgeKind::Moderator,
+				"subscriber" => BadgeKind::Subscriber,
+				"vip" => BadgeKind::Vip,
+				other => BadgeKind::Other(other.to_owned()),
+			})
+		})
+		.collect()
+}
+
 /// Автор сообщения VK.
 #[derive(Debug, Deserialize, Default)]
 struct VkUser {
@@ -439,6 +478,10 @@ struct VkUser {
 	nick: String,
 	#[serde(default)]
 	name: String,
+	#[serde(default)]
+	badges: Vec<VkBadge>,
+	#[serde(default)]
+	roles: Vec<String>,
 }
 
 impl VkUser {
@@ -455,7 +498,7 @@ impl VkUser {
 			} else {
 				self.display_name.clone()
 			},
-			badges: Vec::new(),
+			badges: vk_badges(&self.badges, &self.roles),
 			color: None,
 		}
 	}
@@ -580,6 +623,13 @@ struct VkMessageV8Author {
 	nick: Option<String>,
 	#[serde(default)]
 	display_name: Option<String>,
+	/// Цвет ника (RGB-число, наблюдение Task 23: `16744448` = 0xFF8000).
+	#[serde(default, rename = "nickColor")]
+	nick_color: Option<u64>,
+	#[serde(default)]
+	badges: Vec<VkBadge>,
+	#[serde(default)]
+	roles: Vec<String>,
 }
 
 /// Блок `message_v8`: тип блока — имя ключа-обёртки (`text`, `smile`,
@@ -622,8 +672,10 @@ impl VkMessageV8Author {
 			id: self.id.map(|v| v.to_string()).unwrap_or_default(),
 			login,
 			display,
-			badges: Vec::new(),
-			color: None,
+			badges: vk_badges(&self.badges, &self.roles),
+			// Цвет ника VK (запрос 2026-12-21): RGB-число → "#RRGGBB";
+			// рендер подгоняет контраст под тему.
+			color: self.nick_color.map(|color| format!("#{color:06X}")),
 		}
 	}
 }
@@ -921,6 +973,41 @@ mod tests {
 	const PRIVATE: &str = include_str!("tests/fixtures/vk-chat-private.json");
 	const UNKNOWN_BLOCK: &str = include_str!("tests/fixtures/vk-chat-unknown-block.json");
 
+	#[test]
+	fn vk_badges_maps_owner_moderator_and_unknown_with_dedup() {
+		// Роли 2026-12-21: owner → Broadcaster, незнакомое — Other;
+		// дубликат moderator из badges и roles остаётся один раз.
+		let badges = vk_badges(
+			&[
+				VkBadge {
+					kind: "moderator".to_owned(),
+				},
+				VkBadge {
+					kind: String::new(),
+				},
+			],
+			&["owner".to_owned(), "moderator".to_owned()],
+		);
+		assert_eq!(
+			badges,
+			vec![
+				Badge::of_kind(BadgeKind::Moderator),
+				Badge::of_kind(BadgeKind::Broadcaster),
+			]
+		);
+
+		let unknown = vk_badges(
+			&[VkBadge {
+				kind: "sub_gifter".to_owned(),
+			}],
+			&[],
+		);
+		assert_eq!(
+			unknown,
+			vec![Badge::of_kind(BadgeKind::Other("sub_gifter".to_owned()))]
+		);
+	}
+
 	fn data_of(raw: &str) -> VkMessageData {
 		serde_json::from_str(raw).expect("фикстура валидна")
 	}
@@ -995,10 +1082,15 @@ mod tests {
 		};
 		assert_eq!(message.author().login, "viewer7");
 		assert_eq!(message.author().display, "viewer7");
-		assert_eq!(message.author().color, None, "nickColor пока не читается");
-		assert!(
-			message.author().badges.is_empty(),
-			"badges/roles пока не читаются"
+		assert_eq!(
+			message.author().color,
+			Some("#FF8000".to_owned()),
+			"nickColor читается как #RRGGBB"
+		);
+		assert_eq!(
+			message.author().badges,
+			vec![Badge::of_kind(BadgeKind::Moderator)],
+			"бейджи и роли VK маппятся в доменные роли без дубликатов"
 		);
 
 		// Негатив: автора нет вовсе — дефолтный Author, без паники.
