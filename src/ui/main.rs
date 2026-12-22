@@ -1118,9 +1118,21 @@ fn transport_factory(platform: Platform, _channel: &str) -> TransportFactory {
 		Platform::Twitch => Box::new(|| Box::new(TwitchIrcTransport::new())),
 		Platform::YouTube => {
 			tracing::debug!("[app.ui] фабрика: реальный innertube-транспорт YouTube");
-			// Task 12: конструктор инфаллибельный — при неудаче сборки
-			// клиента транспорт в состоянии ошибки, задачи связи не паникуют.
-			Box::new(|| Box::new(crate::youtube::transport::YouTubeChatTransport::new()))
+			// Общий HTTP-клиент строится один раз на фабрику: reconnect
+			// внутри связи клонирует его (внутренний Arc), а не собирает
+			// новый TLS-клиент на каждую попытку. Ошибка сборки — fallback
+			// на per-attempt new() (транспорт в состоянии ошибки, Task 12).
+			match crate::youtube::transport::YouTubeChatTransport::build_http_client() {
+				Ok(http) => Box::new(move || {
+					Box::new(
+						crate::youtube::transport::YouTubeChatTransport::with_client(http.clone()),
+					)
+				}),
+				Err(err) => {
+					tracing::warn!("[app.ui] клиент фабрики не собран — per-attempt сборка: {err}");
+					Box::new(|| Box::new(crate::youtube::transport::YouTubeChatTransport::new()))
+				}
+			}
 		}
 		Platform::Kick => {
 			tracing::debug!("[app.ui] фабрика: реальный Centrifugo-транспорт Kick");

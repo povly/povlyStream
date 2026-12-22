@@ -12,6 +12,9 @@
 //!   (хаб перезапустит транспорт с backoff);
 //! - невалидный continuation (API-ошибка, нет `continuationContents`) →
 //!   повторный bootstrap внутри транспорта; повторная неудача → `None`;
+//! - временная ошибка poll (сеть/разбор) → in-place retry с паузой
+//!   1с → 2с → 4с (бюджет 3 попытки); исчерпание → `None` (дальше хаб
+//!   со своим backoff);
 //! - `send` → `TransportError::Unsupported` до фазы авторизации.
 //!
 //! Логирование (требования Task 22): `[youtube.transport]` INFO
@@ -35,6 +38,48 @@ use crate::youtube::models::{
 const LIVE_CHAT_URL: &str =
 	"https://www.youtube.com/youtubei/v1/live_chat/get_live_chat?prettyPrint=false";
 
+/// Лимит подряд невалидных continuation: после стольких re-bootstrap
+/// без успешного poll связь закрывается (блокировка/капча — не сеть,
+/// повторный вход бесполезен). Инъецируется в тесты параметром.
+const MAX_REBOOTSTRAP_STREAK: u32 = 3;
+
+/// Политика in-place retry временных ошибок poll (сеть/разбор): пауза
+/// удваивается от `initial_ms` с потолком `max_ms`, бюджет — `max_attempts`
+/// попыток подряд. Успешный poll сбрасывает счётчик; исчерпание бюджета
+/// закрывает связь (дальше хаб со своим backoff). Инъецируется транспортом
+/// для тестов (сокращённый бюджет/паузы).
+#[derive(Debug, Clone, Copy)]
+struct RetryPolicy {
+	initial_ms: u64,
+	max_ms: u64,
+	max_attempts: u32,
+}
+
+impl Default for RetryPolicy {
+	fn default() -> Self {
+		Self {
+			initial_ms: 1000,
+			max_ms: 4000,
+			max_attempts: 3,
+		}
+	}
+}
+
+impl RetryPolicy {
+	/// Пауза перед попыткой `attempt` (нумерация с 1): при дефолте
+	/// 1с → 2с → 4с; `None` — бюджет исчерпан, связь не восстанавливать.
+	fn next_delay(&self, attempt: u32) -> Option<Duration> {
+		if attempt == 0 || attempt > self.max_attempts {
+			return None;
+		}
+		let mut delay = self.initial_ms;
+		for _ in 1..attempt {
+			delay = delay.saturating_mul(2).min(self.max_ms);
+		}
+		Some(Duration::from_millis(delay.min(self.max_ms)))
+	}
+}
+
 /// Подключённое состояние: всё, что нужно poll-циклу.
 struct Connected {
 	/// Исходная цель — для повторного bootstrap при невалидном continuation.
@@ -48,6 +93,40 @@ struct Connected {
 	next_poll_at: Option<Instant>,
 	/// События разобранной страницы, ожидающие выдачи через `next_event`.
 	queue: VecDeque<ChatEvent>,
+	/// Подряд неудачных poll (временные ошибки): сброс при успехе,
+	/// teardown по бюджету `RetryPolicy`.
+	consecutive_poll_errors: u32,
+	/// Подряд невалидных continuation (без успешного poll): сброс при
+	/// успехе, teardown по лимиту `MAX_REBOOTSTRAP_STREAK` — иначе
+	/// горячая петля при блокировке/капче (re-bootstrap + мгновенный
+	/// poll без паузы).
+	rebootstrap_streak: u32,
+	/// Последний `timeoutMs` сервера — пауза перед poll после
+	/// re-bootstrap (дефолт 5000 мс).
+	last_timeout_ms: u64,
+}
+
+impl Connected {
+	/// Успешный poll: счётчики ошибок сброшены — связь считается здоровой
+	/// (бюджеты retry и re-bootstrap начинаются заново).
+	fn note_poll_success(&mut self) {
+		self.consecutive_poll_errors = 0;
+		self.rebootstrap_streak = 0;
+	}
+
+	/// Невалидный continuation: инкремент стрика. `true` — re-bootstrap
+	/// в пределах лимита; `false` — лимит достигнут, связь пора закрыть.
+	fn note_invalid_continuation(&mut self, max_streak: u32) -> bool {
+		self.rebootstrap_streak += 1;
+		self.rebootstrap_streak < max_streak
+	}
+
+	/// Re-bootstrap удался: пауза перед следующим poll — последний
+	/// `timeoutMs` сервера (не 0), иначе мгновенный poll при блокировке
+	/// даёт горячую петлю.
+	fn note_rebootstrapped(&mut self) {
+		self.next_poll_at = Some(Instant::now() + Duration::from_millis(self.last_timeout_ms));
+	}
 }
 
 /// Адаптер чата YouTube на innertube.
@@ -57,24 +136,34 @@ pub struct YouTubeChatTransport {
 	/// connect() сразу даёт Err вместо паники в tokio-задаче связи.
 	init_error: Option<String>,
 	connected: Option<Connected>,
+	/// Политика retry временных ошибок poll (инъекция для тестов).
+	poll_policy: RetryPolicy,
 }
 
 impl YouTubeChatTransport {
+	/// Сборка HTTP-клиента YouTube: UA приложения + таймаут 15 с.
+	/// Инфаллибельная: вызывающий решает, что делать при ошибке TLS.
+	/// Фабрика в Composition Root строит клиент один раз и переиспользует
+	/// его между попытками reconnect (клон дёшев — внутренний Arc).
+	pub fn build_http_client() -> Result<reqwest::Client, reqwest::Error> {
+		reqwest::Client::builder()
+			.user_agent(concat!("povly-stream/", env!("CARGO_PKG_VERSION")))
+			.timeout(Duration::from_secs(15))
+			.build()
+	}
+
 	/// Клиент с UA приложения. Инфаллибельный (Task 12): при неудаче
 	/// сборки TLS-клиента транспорт уходит в состояние ошибки, а не
 	/// паникует внутри задачи связи.
 	pub fn new() -> Self {
-		let http = reqwest::Client::builder()
-			.user_agent(concat!("povly-stream/", env!("CARGO_PKG_VERSION")))
-			.timeout(Duration::from_secs(15))
-			.build();
-		match http {
+		match Self::build_http_client() {
 			Ok(http) => {
 				tracing::debug!("[youtube.transport] транспорт создан");
 				Self {
 					http: Some(http),
 					init_error: None,
 					connected: None,
+					poll_policy: RetryPolicy::default(),
 				}
 			}
 			Err(err) => {
@@ -85,19 +174,32 @@ impl YouTubeChatTransport {
 					http: None,
 					init_error: Some(err.to_string()),
 					connected: None,
+					poll_policy: RetryPolicy::default(),
 				}
 			}
 		}
 	}
 
 	/// Подменить HTTP-клиент (переиспользование общего из Composition Root).
-	#[allow(dead_code)]
 	pub fn with_client(http: reqwest::Client) -> Self {
 		tracing::debug!("[youtube.transport] транспорт создан (общий HTTP-клиент)");
 		Self {
 			http: Some(http),
 			init_error: None,
 			connected: None,
+			poll_policy: RetryPolicy::default(),
+		}
+	}
+
+	/// Инъекция политики retry (тесты: сокращённый бюджет/паузы) —
+	/// вызывается из тестов модуля; вне тестов не используется.
+	#[allow(dead_code)]
+	fn with_poll_policy(http: reqwest::Client, poll_policy: RetryPolicy) -> Self {
+		Self {
+			http: Some(http),
+			init_error: None,
+			connected: None,
+			poll_policy,
 		}
 	}
 
@@ -170,6 +272,8 @@ impl YouTubeChatTransport {
 				state.continuation = token.to_owned();
 				// РОВНО timeoutMs из ответа: темпом управляет сервер.
 				state.next_poll_at = Some(Instant::now() + Duration::from_millis(timeout_ms));
+				// Запоминаем для паузы после re-bootstrap (не 0).
+				state.last_timeout_ms = timeout_ms;
 				tracing::debug!(
 					timeout_ms,
 					"[youtube.transport] следующий poll не раньше дедлайна"
@@ -178,6 +282,34 @@ impl YouTubeChatTransport {
 			}
 			None => Ok(PollOutcome::Ended),
 		}
+	}
+
+	/// Ветвление после временной ошибки poll (сеть/разбор): инкремент
+	/// счётчика и решение по `RetryPolicy`. `Some(delay)` — пауза и
+	/// продолжить (связь жива); `None` — бюджет исчерпан: связь закрыта
+	/// (`connected = None`), дальше хаб со своим backoff.
+	fn handle_poll_error(&mut self, err: &YoutubeError) -> Option<Duration> {
+		let state = self.connected.as_mut()?;
+		state.consecutive_poll_errors += 1;
+		let decision = self.poll_policy.next_delay(state.consecutive_poll_errors);
+		match decision {
+			Some(delay) => {
+				tracing::warn!(
+					attempt = state.consecutive_poll_errors,
+					delay_ms = delay.as_millis() as u64,
+					%err,
+					"[youtube.transport] временная ошибка poll — повторная попытка"
+				);
+			}
+			None => {
+				tracing::error!(
+					attempts = state.consecutive_poll_errors,
+					"[youtube.transport] бюджет retry исчерпан — связь закрыта: {err}"
+				);
+				self.connected = None;
+			}
+		}
+		decision
 	}
 }
 
@@ -412,6 +544,9 @@ impl ChatTransport for YouTubeChatTransport {
 			continuation: boot.continuation,
 			next_poll_at: None,
 			queue: VecDeque::new(),
+			consecutive_poll_errors: 0,
+			rebootstrap_streak: 0,
+			last_timeout_ms: 5000,
 		});
 		Ok(())
 	}
@@ -461,21 +596,39 @@ impl ChatTransport for YouTubeChatTransport {
 			let http = self.http.as_ref().expect("клиент собран в connected-фазе");
 			let outcome = match Self::poll(http, state).await {
 				Ok(outcome) => outcome,
-				Err(err) => {
-					tracing::error!("[youtube.transport] ошибка polling: {err}");
-					self.connected = None;
-					return None;
-				}
+				// Временная ошибка: in-place retry — связь жива; бюджет
+				// исчерпан → teardown внутри handle_poll_error (дальше хаб
+				// со своим backoff).
+				Err(err) => match self.handle_poll_error(&err) {
+					Some(delay) => {
+						tokio::time::sleep(delay).await;
+						continue;
+					}
+					None => return None,
+				},
 			};
 
 			match outcome {
-				PollOutcome::Events => continue,
+				PollOutcome::Events => {
+					state.note_poll_success();
+					continue;
+				}
 				PollOutcome::Ended => {
 					tracing::info!("[youtube.transport] стрим завершён (пустой continuations)");
 					self.connected = None;
 					return None;
 				}
 				PollOutcome::InvalidContinuation => {
+					// Стрик невалидных continuation: лимит — teardown
+					// (иначе горячая петля при блокировке/капче).
+					if !state.note_invalid_continuation(MAX_REBOOTSTRAP_STREAK) {
+						tracing::warn!(
+							"[youtube.transport] continuation невалиден {} раз подряд — поток завершён",
+							state.rebootstrap_streak
+						);
+						self.connected = None;
+						return None;
+					}
 					tracing::warn!("[youtube.transport] повторный bootstrap");
 					let target = state.target.clone();
 					match bootstrap(&target, http).await {
@@ -484,7 +637,9 @@ impl ChatTransport for YouTubeChatTransport {
 							state.video_id = fresh.video_id;
 							state.ytcfg = fresh.ytcfg;
 							state.continuation = fresh.continuation;
-							state.next_poll_at = None;
+							// Пауза перед следующим poll = последний
+							// timeoutMs сервера, не 0.
+							state.note_rebootstrapped();
 						}
 						Err(err) => {
 							tracing::warn!(
@@ -527,6 +682,21 @@ mod tests {
 			panic!("ожидали System");
 		};
 		text.clone()
+	}
+
+	/// Connected-стейт без сети: общий вход для state-тестов.
+	fn test_connected() -> Connected {
+		Connected {
+			target: YoutubeTarget::VideoId("dQw4w9WgXcQ".to_owned()),
+			video_id: "dQw4w9WgXcQ".to_owned(),
+			ytcfg: Ytcfg::default(),
+			continuation: "x".to_owned(),
+			next_poll_at: None,
+			queue: VecDeque::new(),
+			consecutive_poll_errors: 0,
+			rebootstrap_streak: 0,
+			last_timeout_ms: 5000,
+		}
 	}
 
 	#[test]
@@ -654,6 +824,7 @@ mod tests {
 			http: None,
 			init_error: Some("тест-сборки".to_owned()),
 			connected: None,
+			poll_policy: RetryPolicy::default(),
 		};
 		let err = futures::executor::block_on(transport.connect("dQw4w9WgXcQ")).unwrap_err();
 		assert!(matches!(err, TransportError::Connection(_)));
@@ -671,16 +842,118 @@ mod tests {
 		// Без сети: connected-состояние ставится вручную — проверяем
 		// контракт «уже подключён», как у остальных адаптеров.
 		let mut transport = YouTubeChatTransport::with_client(reqwest::Client::new());
-		transport.connected = Some(Connected {
-			target: YoutubeTarget::VideoId("dQw4w9WgXcQ".to_owned()),
-			video_id: "dQw4w9WgXcQ".to_owned(),
-			ytcfg: Ytcfg::default(),
-			continuation: "x".to_owned(),
-			next_poll_at: None,
-			queue: VecDeque::new(),
-		});
+		transport.connected = Some(test_connected());
 
 		let err = transport.connect("dQw4w9WgXcQ").await.unwrap_err();
 		assert!(matches!(err, TransportError::AlreadyConnected(_)));
+	}
+
+	#[test]
+	fn retry_policy_doubles_delay_then_exhausts() {
+		let policy = RetryPolicy::default();
+		assert_eq!(policy.next_delay(1), Some(Duration::from_secs(1)));
+		assert_eq!(policy.next_delay(2), Some(Duration::from_secs(2)));
+		assert_eq!(policy.next_delay(3), Some(Duration::from_secs(4)));
+		assert_eq!(policy.next_delay(4), None, "бюджет 3 попытки");
+		assert_eq!(policy.next_delay(0), None, "нумерация с 1");
+	}
+
+	#[test]
+	fn poll_success_resets_error_counter() {
+		let mut state = test_connected();
+		state.consecutive_poll_errors = 2;
+		state.rebootstrap_streak = 1;
+		state.note_poll_success();
+		assert_eq!(state.consecutive_poll_errors, 0, "успех сбрасывает счётчик");
+		assert_eq!(state.rebootstrap_streak, 0, "успех сбрасывает стрик");
+	}
+
+	#[test]
+	fn rebootstrap_streak_increments_then_closes_at_limit() {
+		let mut state = test_connected();
+		assert!(
+			state.note_invalid_continuation(MAX_REBOOTSTRAP_STREAK),
+			"1-й невалидный — re-bootstrap разрешён"
+		);
+		assert_eq!(state.rebootstrap_streak, 1);
+		assert!(
+			state.note_invalid_continuation(MAX_REBOOTSTRAP_STREAK),
+			"2-й невалидный — re-bootstrap разрешён"
+		);
+		assert_eq!(state.rebootstrap_streak, 2);
+		assert!(
+			!state.note_invalid_continuation(MAX_REBOOTSTRAP_STREAK),
+			"3-й подряд — лимит, поток завершён"
+		);
+		assert_eq!(state.rebootstrap_streak, 3);
+	}
+
+	#[test]
+	fn rebootstrap_pause_uses_last_server_timeout() {
+		let mut state = test_connected();
+		state.last_timeout_ms = 7000;
+
+		let before = Instant::now();
+		state.note_rebootstrapped();
+		let after = Instant::now();
+
+		let next = state.next_poll_at.expect("пауза выставлена");
+		assert!(
+			next - before >= Duration::from_millis(7000),
+			"пауза не короче timeoutMs сервера"
+		);
+		assert!(
+			next - after <= Duration::from_millis(7000),
+			"пауза ровно timeoutMs (без лишнего)"
+		);
+	}
+
+	#[tokio::test]
+	async fn retry_budget_exhaustion_closes_link() {
+		// Без сети: ошибки poll подсунуты напрямую — бюджет max_attempts=0
+		// означает teardown на первой же ошибке (дальше хаб со своим
+		// backoff), а не мгновенную горячую петлю.
+		let mut transport = YouTubeChatTransport::with_poll_policy(
+			reqwest::Client::new(),
+			RetryPolicy {
+				max_attempts: 0,
+				..RetryPolicy::default()
+			},
+		);
+		transport.connected = Some(test_connected());
+
+		let decision = transport.handle_poll_error(&YoutubeError::Network("тест".to_owned()));
+		assert_eq!(decision, None, "бюджет 0 — попыток нет");
+		assert!(transport.connected.is_none(), "связь закрыта");
+	}
+
+	#[tokio::test]
+	async fn retry_policy_pauses_within_budget_then_closes() {
+		// Дефолтный бюджет 3: три ошибки дают паузы (связь жива, connected
+		// на месте), четвёртая — teardown. Паузы возвращает политика;
+		// sleep делает только next_event, тест сеть не трогает.
+		let mut transport = YouTubeChatTransport::with_client(reqwest::Client::new());
+		transport.connected = Some(test_connected());
+		let err = YoutubeError::Network("тест".to_owned());
+
+		assert_eq!(
+			transport.handle_poll_error(&err),
+			Some(Duration::from_secs(1))
+		);
+		assert_eq!(
+			transport.handle_poll_error(&err),
+			Some(Duration::from_secs(2))
+		);
+		assert_eq!(
+			transport.handle_poll_error(&err),
+			Some(Duration::from_secs(4))
+		);
+		assert!(
+			transport.connected.is_some(),
+			"бюджет не исчерпан — связь жива"
+		);
+
+		assert_eq!(transport.handle_poll_error(&err), None, "бюджет исчерпан");
+		assert!(transport.connected.is_none(), "связь закрыта после бюджета");
 	}
 }
