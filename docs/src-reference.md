@@ -120,7 +120,7 @@ src/
 |---------|-----------|------------|
 | `bootstrap.rs::bootstrap(target, http)` | GET `watch?v=` или `/@handle/live`; скан `ytInitialData`/`ytcfg` подсчётом скобок (не жадный regex); cookie `CONSENT=YES+` | без токена; лимит тела 16 МБ |
 | `models.rs::normalize_input` | video id (11 симв.) / `@хэндл` / URL → `YoutubeTarget` | три формы ввода пользователя |
-| `models.rs` (renderer'ы) | `LiveChatTextMessageRenderer` (+header-форма), PaidMessage/PaidSticker/Membership — `#[serde(default)]`; `id` renderer'а + `authorBadges`/`badges` (Task 20) | неполные ответы не роняют парсер; бейджи → доменный `Badge` |
+| `models.rs` (renderer'ы) | `LiveChatTextMessageRenderer` (+header-форма), PaidMessage/PaidSticker/Membership — `#[serde(default)]`; `id` renderer'а + `authorBadges`/`badges` (Task 20); `actions[]` разбираются поэлементно — незнакомая форма действия даёт WARN и пропуск, а не смерть страницы (урок 2026-12-22: строковый `tooltip` бейджа ронял разбор и гонял связь по кругу) | неполные ответы не роняют парсер; бейджи → доменный `Badge` |
 | `transport.rs::YouTubeChatTransport` | polling `get_live_chat`, пауза **ровно `timeoutMs`** (дедлайн между `next_event`); суперчат/стикер → `SuperChat` (сумма + цвет уровня `superchat_color`), мембершип → System; пустой `continuations` → `Ended` затем `None` (без переподключения); временные ошибки poll — in-place retry (`RetryPolicy` 1с/2с/4с, бюджет 3), невалидный токен → re-bootstrap (лимит 3 подряд, пауза после = последний `timeoutMs`); общий HTTP-клиент фабрики (`with_client`) вместо сборки на каждый reconnect | темпом управляет сервер YouTube; обрыв сети переживается без «переподключено» в UI |
 
 ## `src/kick/` — Kick

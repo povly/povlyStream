@@ -159,10 +159,38 @@ impl LiveChatResponse {
 
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct LiveChatContinuation {
-	#[serde(default)]
+	/// Действия страницы: каждое разбирается ОТДЕЛЬНО — незнакомая форма
+	/// одного действия (смена контракта YouTube) даёт WARN и пропуск, а
+	/// не смерть всей страницы с retry/teardown/reconnect-петлёй
+	/// (урок 2026-12-22: одно строковое `tooltip` убивало связь).
+	#[serde(default, deserialize_with = "lenient_actions")]
 	pub actions: Vec<LiveChatAction>,
 	#[serde(default)]
 	pub continuations: Vec<ContinuationEntry>,
+}
+
+/// Разбор `actions[]` поэлементно: живые действия остаются, битое —
+/// WARN и пропуск (модель «непонятные события — WARN» как в Kick).
+fn lenient_actions<'de, D>(deserializer: D) -> Result<Vec<LiveChatAction>, D::Error>
+where
+	D: serde::Deserializer<'de>,
+{
+	let raw: Vec<serde_json::Value> = Vec::deserialize(deserializer)?;
+	Ok(raw
+		.into_iter()
+		.filter_map(
+			|value| match serde_json::from_value::<LiveChatAction>(value) {
+				Ok(action) => Some(action),
+				Err(err) => {
+					tracing::warn!(
+						%err,
+						"[youtube.models] действие чата в незнакомой форме — пропущено"
+					);
+					None
+				}
+			},
+		)
+		.collect())
 }
 
 impl LiveChatContinuation {
@@ -247,9 +275,51 @@ pub struct LiveChatAuthorBadgeRenderer {
 	pub icon: Option<BadgeIcon>,
 	/// Тултип платформы («Модератор»): парсим, но доменному Badge он
 	/// не нужен — текстовый рендер бейджей YouTube (фаза авторизации).
+	/// Реальный innertubе шлёт его ПЛОСКОЙ строкой (`"tooltip":"Модератор"`,
+	/// проба 2026-12-22) — строгий `SimpleText` здесь ронял разбор всей
+	/// страницы и гонял связь по кругу; ленивый разбор принимает обе формы.
 	#[allow(dead_code)]
-	#[serde(default)]
-	pub tooltip: Option<SimpleText>,
+	#[serde(default, deserialize_with = "lenient_text")]
+	pub tooltip: Option<String>,
+}
+
+/// Ленивый разбор текстового поля innertube: плоская строка — как есть;
+/// `{"simpleText": "…"}` / `{"runs": [{"text": "…"}]}` — склеенный текст;
+/// `null` / незнакомая форма — `None` (поле не используется доменом,
+/// ронять разбор страницы из-за него нельзя).
+fn lenient_text<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+	D: serde::Deserializer<'de>,
+{
+	let value: Option<serde_json::Value> = Option::deserialize(deserializer)?;
+	Ok(match value {
+		None | Some(serde_json::Value::Null) => None,
+		Some(serde_json::Value::String(text)) => Some(text),
+		Some(serde_json::Value::Object(map)) => {
+			let simple = map
+				.get("simpleText")
+				.and_then(|v| v.as_str())
+				.map(str::to_owned);
+			let runs = map
+				.get("runs")
+				.and_then(|runs| runs.as_array())
+				.map(|runs| {
+					runs.iter()
+						.filter_map(|run| run.get("text").and_then(|text| text.as_str()))
+						.collect::<String>()
+				});
+			match simple.or(runs) {
+				Some(text) => Some(text),
+				None => {
+					tracing::warn!(
+						"[youtube.models] текстовое поле бейджа в незнакомой форме — пропущено"
+					);
+					None
+				}
+			}
+		}
+		Some(_) => None,
+	})
 }
 
 /// Иконка бейджа: `iconType` — MODERATOR/OWNER/MEMBER/VERIFIED и т.п.
@@ -544,6 +614,101 @@ mod tests {
 		assert_eq!(text.author_external_channel_id, "UC123");
 		// Task 20: renderer id — платформенный id сообщения.
 		assert_eq!(text.id, "msg-1");
+	}
+
+	#[test]
+	fn moderator_badge_tooltip_plain_string_parses() {
+		// Реальная форма innertube (проба 2026-12-22, RU-локаль): tooltip —
+		// ПЛОСКАЯ строка, не {"simpleText": …}. Раньше это роняло разбор
+		// всей страницы → Parse → retry → teardown → петля reconnect
+		// («YouTube постоянно переподключается»).
+		let raw = r#"{"continuationContents":{"liveChatContinuation":{
+			"actions":[{"addChatItemAction":{"item":{"liveChatTextMessageRenderer":{
+				"id":"m-1","message":{"runs":[{"text":"привет"}]},
+				"authorName":{"simpleText":"Иван"},
+				"authorBadges":[
+					{"liveChatAuthorBadgeRenderer":{"tooltip":"Модератор","icon":{"iconType":"MODERATOR"}}},
+					{"liveChatAuthorBadgeRenderer":{"tooltip":"Владелец","icon":{"iconType":"OWNER"}}}
+				]
+			}}}}],
+			"continuations":[{"timedContinuationData":{"continuation":"cont-x","timeoutMs":8000}}]
+		}}}"#;
+		let response: LiveChatResponse =
+			serde_json::from_str(raw).expect("строковый tooltip не должен ронять разбор страницы");
+		let chat = response.chat().expect("секция чата есть");
+		let item = chat.actions[0]
+			.add_chat_item
+			.as_ref()
+			.expect("add")
+			.item
+			.as_ref()
+			.expect("item");
+		let text = item.text_message.as_ref().expect("renderer");
+		let badges = text.all_badges();
+		assert_eq!(badges.len(), 2, "оба бейджа смапплены по icon");
+		assert_eq!(badges[0].kind, BadgeKind::Moderator);
+		assert_eq!(badges[1].kind, BadgeKind::Broadcaster);
+	}
+
+	#[test]
+	fn tooltip_lenient_edge_forms() {
+		// Ленивый разбор tooltip: runs-форма, null, незнакомая форма
+		// (число) и отсутствие — всё парсится; маппинг бейджей не ломается.
+		let raw = r#"{"addChatItemAction":{"item":{"liveChatTextMessageRenderer":{
+			"id":"m-e","authorName":{"simpleText":"А"},
+			"authorBadges":[
+				{"liveChatAuthorBadgeRenderer":{"tooltip":{"runs":[{"text":"Мод"},{"text":"ератор"}]},"icon":{"iconType":"MODERATOR"}}},
+				{"liveChatAuthorBadgeRenderer":{"tooltip":null}},
+				{"liveChatAuthorBadgeRenderer":{"tooltip":42}},
+				{"liveChatAuthorBadgeRenderer":{"icon":{"iconType":"OWNER"}}}
+			]
+		}}}}"#;
+		let action: LiveChatAction =
+			serde_json::from_str(raw).expect("ленивые формы не роняют разбор");
+		let item = action.add_chat_item.expect("add").item.expect("item");
+		let text = item.text_message.expect("renderer");
+		let badges = text.all_badges();
+		assert_eq!(
+			badges.len(),
+			2,
+			"runs/null/незнакомая/нет tooltip — не помеха"
+		);
+		assert_eq!(badges[0].kind, BadgeKind::Moderator);
+		assert_eq!(badges[1].kind, BadgeKind::Broadcaster);
+	}
+
+	#[test]
+	fn unknown_action_shape_is_skipped_not_fatal() {
+		// Класс защиты (2026-12-22): одно действие в незнакомой форме —
+		// WARN и пропуск, а не смерть всей страницы (reconnect-петля).
+		let raw = r#"{"continuationContents":{"liveChatContinuation":{
+			"actions":[
+				{"addChatItemAction":{"item":{"liveChatTextMessageRenderer":{
+					"id":"m-1","message":{"runs":[{"text":"ок"}]},"authorName":{"simpleText":"Иван"}
+				}}}},
+				{"addChatItemAction":{"item":{"liveChatTextMessageRenderer":{"authorName":"Модератор"}}}},
+				{"tombstoneAction":{"marker":{"id":"x"}}}
+			],
+			"continuations":[{"timedContinuationData":{"continuation":"c","timeoutMs":5000}}]
+		}}}"#;
+		let response: LiveChatResponse =
+			serde_json::from_str(raw).expect("незнакомое действие не роняет страницу");
+		let chat = response.chat().expect("секция есть");
+		assert_eq!(
+			chat.actions.len(),
+			2,
+			"битое действие отброшено; живое и незнакомое-с-дефолтами остались"
+		);
+		let item = chat.actions[0]
+			.add_chat_item
+			.as_ref()
+			.expect("add")
+			.item
+			.as_ref()
+			.expect("item");
+		let text = item.text_message.as_ref().expect("renderer");
+		assert_eq!(text.message.plain_text(), "ок", "живое сообщение дошло");
+		assert!(chat.next().is_some(), "токен продолжения жив");
 	}
 
 	#[test]
