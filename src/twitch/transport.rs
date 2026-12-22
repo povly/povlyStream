@@ -36,10 +36,23 @@ fn normalize_channel(channel: &str) -> String {
 /// Бейджи Twitch → доменные `Badge`: тип + версия тега (тиры сабов
 /// 1–24, Task 18), незнакомые — `Other(name)`. Картинка/тултип
 /// разрешаются позже по кешу наборов (state, Task 18) — здесь `None`.
-fn map_badges(badges: Vec<twitch_irc::message::Badge>) -> Vec<Badge> {
+///
+/// Месяцы подписки — из `badge-info` (семантика доков IRC: `badges` —
+/// версия КАРТИНКИ бейджа, `badge-info` — накопленные месяцы; они
+/// расходятся — фикс 2026-12-22: у 2-месячного подписчика
+/// `badges=subscriber/0`, а месяцы только в `badge-info`).
+fn map_badges(
+	badges: Vec<twitch_irc::message::Badge>,
+	badge_info: &[twitch_irc::message::Badge],
+) -> Vec<Badge> {
+	let sub_months = badge_info
+		.iter()
+		.find(|info| info.name == "subscriber")
+		.and_then(|info| info.version.parse::<u64>().ok());
 	badges
 		.into_iter()
 		.map(|b| Badge {
+			months: (b.name == "subscriber").then_some(sub_months).flatten(),
 			kind: match b.name.as_str() {
 				"broadcaster" => BadgeKind::Broadcaster,
 				"moderator" => BadgeKind::Moderator,
@@ -304,13 +317,14 @@ fn map_native_emotes(raw_text: &str, emotes: &[twitch_irc::message::Emote]) -> V
 fn author_from_twitch(
 	user: &TwitchUserBasics,
 	badges: Vec<twitch_irc::message::Badge>,
+	badge_info: &[twitch_irc::message::Badge],
 	color: Option<RGBColor>,
 ) -> Author {
 	Author {
 		id: user.id.clone(),
 		login: user.login.clone(),
 		display: user.name.clone(),
-		badges: map_badges(badges),
+		badges: map_badges(badges, badge_info),
 		color: color.map(color_to_hex),
 	}
 }
@@ -323,7 +337,7 @@ fn server_message_to_event(msg: ServerMessage) -> Option<ChatEvent> {
 			// Хайлайты чата Twitch (запрос 2026-12-21): до разбора
 			// бейджей — бейджи двигаются в author_from_twitch.
 			let highlights = map_highlights(&m.source, m.bits);
-			let author = author_from_twitch(&m.sender, m.badges, m.name_color);
+			let author = author_from_twitch(&m.sender, m.badges, &m.badge_info, m.name_color);
 			let native = map_native_emotes(&m.message_text, &m.emotes);
 			let channel_id = m.channel_id.clone();
 			// Task 17: id сообщения — ключ CLEARMSG-удалений.
@@ -679,6 +693,36 @@ mod tests {
 		assert_eq!(platform, Platform::Twitch);
 		assert_eq!(channel, "povly");
 		assert_eq!(message_id, "abc123", "target-msg-id = id удаляемого");
+	}
+
+	#[test]
+	fn privmsg_subscriber_months_from_badge_info() {
+		// Фикс 2026-12-22: месяцы подписки живут в badge-info, версия в
+		// badges — версия КАРТИНКИ бейджа. У 2-месячного подписчика Twitch
+		// шлёт `badges=subscriber/0` + `badge-info=subscriber/2` — раньше
+		// тултип брал версию и показывал «0 мес.».
+		let raw = concat!(
+			"@badge-info=subscriber/2;badges=subscriber/0;color=;display-name=Sub2;",
+			"emotes=;id=sub2-msg;mod=0;room-id=111;subscriber=1;tmi-sent-ts=1700000006000;",
+			"user-id=200;user-type= ",
+			":sub2!sub2@sub2.tmi.twitch.tv PRIVMSG #povly :привет"
+		);
+		let event = server_message_to_event(parse_raw(raw)).expect("Privmsg маппится");
+		let ChatEvent::Message(message) = event else {
+			panic!("ожидали Message");
+		};
+		let sub = message
+			.author()
+			.badges
+			.iter()
+			.find(|b| b.kind == BadgeKind::Subscriber)
+			.expect("саб-бейдж");
+		assert_eq!(sub.months, Some(2), "месяцы из badge-info");
+		assert_eq!(
+			sub.version.as_deref(),
+			Some("0"),
+			"версия картинки не подменяется месяцами"
+		);
 	}
 
 	#[test]

@@ -94,19 +94,26 @@ impl BadgeKind {
 pub struct Badge {
 	pub kind: BadgeKind,
 	/// Версия из тега (`subscriber/12` → `Some("12")`); платформы
-	/// без версий — `None`.
+	/// без версий — `None`. У Twitch это версия КАРТИНКИ бейджа,
+	/// не месяцы (см. [`Badge::months`]).
 	pub version: Option<String>,
+	/// Накопленные месяцы подписки (Twitch `badge-info=subscriber/N`;
+	/// семантика из доков IRC: `badges` — версия картинки, `badge-info`
+	/// — месяцы, они расходятся). Тултип показывает именно это; `None` —
+	/// платформа не отдаёт (YouTube/Kick берут месяцы из версии).
+	pub months: Option<u64>,
 	/// Картинка + тултип (Task 18): `None` — набор не загружен или
 	/// неизвестен платформе.
 	pub image: Option<BadgeImage>,
 }
 
 impl Badge {
-	/// Бейдж без версии и картинки (адаптеры без версий, тесты).
+	/// Бейдж без версии, месяцев и картинки (адаптеры без версий, тесты).
 	pub fn of_kind(kind: BadgeKind) -> Self {
 		Self {
 			kind,
 			version: None,
+			months: None,
 			image: None,
 		}
 	}

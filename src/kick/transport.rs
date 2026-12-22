@@ -443,6 +443,7 @@ fn map_badge_classic(kind: &str, count: Option<u64>) -> Badge {
 		kind,
 		// Месяцы подписки у саб-бейджа (картинка — из channel-v2).
 		version: count.map(|count| count.to_string()),
+		months: count,
 		image: None,
 	}
 }

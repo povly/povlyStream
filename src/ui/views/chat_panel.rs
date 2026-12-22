@@ -583,12 +583,8 @@ pub(crate) fn badges_row(
 /// Спецификация иконки роли: путь Lucide-глифа, цвет и подпись
 /// тултипа (запрос 2026-12-21). Одна для значков без картинки
 /// платформы и для фолбэка неудачной картинки бейджа.
-fn role_icon_specs(
-	kind: &BadgeKind,
-	version: Option<&str>,
-	muted: Hsla,
-) -> (&'static str, Hsla, String) {
-	match kind {
+fn role_icon_specs(badge: &Badge, muted: Hsla) -> (&'static str, Hsla, String) {
+	match &badge.kind {
 		BadgeKind::Broadcaster => (
 			"icons/crown.svg",
 			Hsla::from(rgb(0xF5_9E_0B)),
@@ -605,8 +601,18 @@ fn role_icon_specs(
 			t!("chat.role.vip").to_string(),
 		),
 		BadgeKind::Subscriber => {
-			// Версия бейджа Twitch `subscriber/12` — месяцы подписки.
-			let months = version.and_then(|version| version.parse::<u64>().ok());
+			// Месяцы подписки: badge-info (`Badge::months`, фикс
+			// 2026-12-22) приоритетнее версии картинки — у Twitch
+			// `badges=subscriber/0` у 2-месячного подписчика; фолбэк —
+			// версия (у Kick она и есть месяцы), но версия «0» — базовый
+			// бейдж без счётчика, а не ноль месяцев.
+			let months = badge.months.or_else(|| {
+				badge
+					.version
+					.as_deref()
+					.and_then(|v| v.parse::<u64>().ok())
+					.filter(|months| *months > 0)
+			});
 			let title = match months {
 				Some(months) => t!("chat.role.subscriber_months", months = months).to_string(),
 				None => t!("chat.role.subscriber").to_string(),
@@ -662,7 +668,7 @@ fn role_icon_specs(
 }
 
 fn role_icon_element(badge: &Badge, unique_id: &str, muted: Hsla) -> AnyElement {
-	let (path, color, title) = role_icon_specs(&badge.kind, badge.version.as_deref(), muted);
+	let (path, color, title) = role_icon_specs(badge, muted);
 
 	svg()
 		.path(path)
@@ -829,9 +835,13 @@ fn badge_image_element(
 	// Фолбэк неудачной картинки — иконка роли (запрос 2026-12-21):
 	// пустое место в ряду бейджей не оставляем; цвет — читаемый
 	// foreground темы, не border (иконка «пустое поле» не видна).
-	let (fallback_path, fallback_color, _) =
-		role_icon_specs(&badge.kind, badge.version.as_deref(), muted);
-	let tooltip_title = image.title.clone();
+	// Тултип: у сабов Twitch месяцы из badge-info (фикс 2026-12-22 —
+	// каталог Helix месяцы не показывает), у остальных — титул каталога.
+	let (fallback_path, fallback_color, fallback_title) = role_icon_specs(badge, muted);
+	let tooltip_title = match badge.kind {
+		BadgeKind::Subscriber if badge.months.is_some() => fallback_title,
+		_ => image.title.clone(),
+	};
 	let tooltip_url = url.clone();
 	let zoom_id = badge_cache_id(&url);
 	img(path)
@@ -916,6 +926,47 @@ mod tests {
 	// Без glob `use super::*`: он тянет re-exports gpui_kit, и раскрытие
 	// #[test] в этом модуле падает по recursion limit (наблюдение Task 18).
 	use super::badge_cache_id;
+	use gpui_kit::{Hsla, rgb};
+	use rust_i18n::t;
+
+	#[test]
+	fn subscriber_role_title_uses_months_over_version() {
+		// Фикс 2026-12-22: месяцы подписки из badge-info (`Badge::months`)
+		// приоритетнее версии картинки — у 2-месячного подписчика Twitch
+		// шлёт `badges=subscriber/0`; фолбэк — версия (у Kick она и есть
+		// месяцы). `role_icon_specs` приватна — тот же модуль.
+		use super::role_icon_specs;
+		use crate::chat::models::{Badge, BadgeKind};
+
+		let mut badge = Badge {
+			kind: BadgeKind::Subscriber,
+			version: Some("0".to_owned()),
+			months: Some(2),
+			image: None,
+		};
+		let (_, _, title) = role_icon_specs(&badge, Hsla::from(rgb(0x00_00_00)));
+		assert_eq!(
+			title,
+			t!("chat.role.subscriber_months", months = 2).to_string(),
+			"месяцы из badge-info"
+		);
+
+		badge.months = None;
+		let (_, _, title) = role_icon_specs(&badge, Hsla::from(rgb(0x00_00_00)));
+		assert_eq!(
+			title,
+			t!("chat.role.subscriber").to_string(),
+			"без месяцев (версии 0 нет в теге) — без счётчика"
+		);
+
+		badge.version = Some("12".to_owned());
+		let (_, _, title) = role_icon_specs(&badge, Hsla::from(rgb(0x00_00_00)));
+		assert_eq!(
+			title,
+			t!("chat.role.subscriber_months", months = 12).to_string(),
+			"фолбэк: месяцы из версии бейджа"
+		);
+	}
 
 	#[test]
 	fn chip_text_color_picks_dark_on_bright_backgrounds() {

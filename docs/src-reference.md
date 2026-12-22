@@ -80,7 +80,7 @@ src/
 | `NativeEmote { id, start, end, url }` + `with_url` | родной смайл в тексте; `url` — прямая ссылка для платформ без CDN-шаблона (YouTube emoji-runs, Kick) | решение 2026-12-18: смайлы в сообщениях всех платформ |
 | `ChatMessage::with_id` | платформенный id сообщения (Twitch msg-id, Kick uuid, YouTube renderer id) | ключ реальных удалений (Task 17/20) |
 | `Author` (`display_name()`, `is_moderator()`) | богатая модель автора | бейджи/цвет приходят из адаптеров |
-| `Badge { kind, version, image }` / `BadgeImage` | бейдж автора: тип + версия тега (`subscriber/12` — тиры сабов 1–24) + картинка/тултип | Task 18: rich-структура вместо плоского enum |
+| `Badge { kind, version, months, image }` / `BadgeImage` | бейдж автора: тип + версия тега (`subscriber/12` — тиры сабов 1–24) + накопленные месяцы подписки (`badge-info`, они расходятся с версией картинки — фикс 2026-12-22) + картинка/тултип | Task 18: rich-структура вместо плоского enum; тултип саба — месяцы из badge-info |
 | `BadgeSet`/`BadgeVersion`, `resolve_badge_image` | наборы бейджей платформы (Helix `chat/badges/*`); резолв: канальные перекрывают глобальные, точная версия — иначе первая | чистая функция — тесты без сети |
 | `ChatEvent` | Message / System (+ `accent`) / Connected / Disconnected / `MessageDeleted` / `PlatformStatus` / `SuperChat` / `Ended` | lifecycle синтезирует хаб; SuperChat (Task 20) — структурированная сумма с цветом уровня YouTube; `Ended` — терминальный сигнал транспорта (стрим завершён платформой), хаб закрывает связь без переподключения |
 

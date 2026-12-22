@@ -806,6 +806,7 @@ mod tests {
 			badges: vec![crate::chat::models::Badge {
 				kind: crate::chat::models::BadgeKind::Other("test-seasonal-badge".to_owned()),
 				version: Some("1".to_owned()),
+				months: None,
 				image: None,
 			}],
 			color: None,
@@ -956,6 +957,7 @@ mod tests {
 		crate::chat::models::Badge {
 			kind: crate::chat::models::BadgeKind::Subscriber,
 			version: Some(version.to_owned()),
+			months: None,
 			image: None,
 		}
 	}
