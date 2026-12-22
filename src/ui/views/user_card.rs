@@ -225,14 +225,14 @@ impl Render for UserCardView {
 		);
 
 		// История сообщений сессии: свежие сверху, до 20 строк. Снимок
-		// собирается в render — данные уже готовы (никаких вычислений
-		// кроме фильтра/клона строк, Task 15.4 запрещает тяжёлое — тут его нет).
-		// Task (запрос 2026-12-19): история со смайлами и ссылками —
-		// полные сообщения, рендер через общий message_body чата.
-		let history: Vec<crate::state::ChatMessageView> = {
+		// собирается в render — данные уже готовы. Клон указателей (Arc),
+		// не строк: карточка открывается на каждый клик по нику (запрос
+		// 2026-12-19: история со смайлами и ссылками — полные сообщения,
+		// рендер через общий message_body чата).
+		let history: Vec<std::sync::Arc<crate::state::ChatMessageView>> = {
 			let state = self.state.read(cx);
 			state
-				.messages
+				.snapshot
 				.iter()
 				.rev()
 				.filter(|m| !m.system && self.matches_message(m))

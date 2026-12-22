@@ -15,6 +15,7 @@ use crate::twitch::eventsub::SuspiciousStatus;
 use crate::ui::platforms::{LinkState, Platform};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// Лимит истории сообщений: старше — батчево удаляются с головы
 /// (Task 15.6). Память ограничена, длинные стримы не раздувают UI.
@@ -105,7 +106,6 @@ pub struct StreamStatus {
 /// Общее состояние приложения.
 #[derive(Debug)]
 pub struct AppState {
-	pub messages: Vec<ChatMessageView>,
 	/// Статусы подключений по `Platform::ALL`.
 	pub links: [LinkState; Platform::ALL.len()],
 	/// Статусы стримов по `Platform::ALL` (Task 14); `None` — платформа
@@ -114,10 +114,18 @@ pub struct AppState {
 	/// Словарь смайлов для токенизации при рендере. Пустой до завершения
 	/// фоновой загрузки глобальных наборов (`emotes::bootstrap_dictionary`).
 	pub emote_dictionary: EmoteDictionary,
-	/// Rc-снапшот истории для рендера: пересобирается при добавлении
-	/// сообщения / обновлении словаря, render клонирует только указатель
-	/// (без него — клон всех сообщений на каждый кадр, Task 15.4).
-	pub snapshot: Rc<Vec<ChatMessageView>>,
+	/// Журнал сообщений — единственное хранилище истории, read-only
+	/// для рендера: тот берёт `Rc`-клон указателя (без клона сообщений,
+	/// Task 15.4). Мутации — через `Rc::make_mut` (copy-on-write): пока
+	/// прошлый кадр держит старый снапшот, копируется вектор указателей
+	/// (~24 КБ на 3000 строк), а не сами сообщения; после отпускания —
+	/// работа in-place, ноль копий. Раньше журнал и снапшот жили
+	/// раздельно, и каждый push делал глубокий клон всей истории
+	/// (строки/сегменты/бейджи × 3000) — аллокационный шум на живом
+	/// канале. Элементы `Arc`: история карточки зрителя и редкие правки
+	/// (словарь, бейджи) клонируют указатель, полная строка — только при
+	/// мутации (`Arc::make_mut`).
+	pub snapshot: Rc<Vec<Arc<ChatMessageView>>>,
 	/// Счётчик id сообщений (Task 15.6): после prune длина вектора
 	/// перестаёт быть уникальной — id живёт отдельно.
 	next_message_id: usize,
@@ -150,7 +158,6 @@ impl AppState {
 	pub fn new() -> Self {
 		tracing::info!("[app.state] состояние приложения создано");
 		Self {
-			messages: Vec::new(),
 			links: [LinkState::Offline; Platform::ALL.len()],
 			live: [None; Platform::ALL.len()],
 			emote_dictionary: EmoteDictionary::empty(),
@@ -166,9 +173,30 @@ impl AppState {
 		}
 	}
 
-	/// Пересобрать Rc-снапшот истории (после мутаций `messages`).
-	fn rebuild_snapshot(&mut self) {
-		self.snapshot = Rc::new(self.messages.clone());
+	/// Мутируемый доступ к журналу (copy-on-write): пока прошлый кадр
+	/// держит старый снапшот, `Rc::make_mut` клонирует вектор указателей
+	/// (не сами сообщения); журнал никем больше не занят — работа
+	/// in-place. Единственный способ получить `&mut` на журнал.
+	fn journal_mut(&mut self) -> &mut Vec<Arc<ChatMessageView>> {
+		Rc::make_mut(&mut self.snapshot)
+	}
+
+	/// Добавить строку в журнал и подрезать историю: батчевый prune с
+	/// головы при превышении лимита (Task 15.6). Единственная точка
+	/// вставки — инвариант «журнал не длиннее MAX_HISTORY» живёт здесь.
+	fn push_message(&mut self, view: ChatMessageView) {
+		let journal = self.journal_mut();
+		journal.push(Arc::new(view));
+		if journal.len() > MAX_HISTORY {
+			let excess = journal.len() - MAX_HISTORY;
+			journal.drain(0..excess);
+			self.pruned_total += excess;
+			tracing::debug!(
+				dropped = excess,
+				total_dropped = self.pruned_total,
+				"[app.state] история подрезана до {MAX_HISTORY}"
+			);
+		}
 	}
 
 	/// Заменить словарь смайлов (после фоновой загрузки наборов) и
@@ -181,7 +209,10 @@ impl AppState {
 		);
 		self.emote_dictionary = dictionary;
 
-		for message in &mut self.messages {
+		for message in Rc::make_mut(&mut self.snapshot) {
+			// Редкая операция (словарь меняется один-два раза за сессию):
+			// строка клонируется, только если её держит прошлый кадр.
+			let message = Arc::make_mut(message);
 			message.segments = segment_with_native(
 				&self.emote_dictionary,
 				&message.text,
@@ -189,10 +220,9 @@ impl AppState {
 			);
 		}
 		tracing::debug!(
-			count = self.messages.len(),
+			count = self.snapshot.len(),
 			"[app.state] сегменты истории пересобраны"
 		);
-		self.rebuild_snapshot();
 	}
 
 	/// Добавить сообщение: токенизация здесь — один раз на сообщение
@@ -220,7 +250,7 @@ impl AppState {
 		// не гарантирует (Task 15.6).
 		let id = self.next_message_id;
 		self.next_message_id += 1;
-		self.messages.push(ChatMessageView {
+		self.push_message(ChatMessageView {
 			id,
 			platform,
 			channel,
@@ -239,19 +269,6 @@ impl AppState {
 			superchat: None,
 			highlights,
 		});
-
-		// Батчевый prune с головы при превышении лимита (Task 15.6).
-		if self.messages.len() > MAX_HISTORY {
-			let excess = self.messages.len() - MAX_HISTORY;
-			self.messages.drain(0..excess);
-			self.pruned_total += excess;
-			tracing::debug!(
-				dropped = excess,
-				total_dropped = self.pruned_total,
-				"[app.state] история подрезана до {MAX_HISTORY}"
-			);
-		}
-		self.rebuild_snapshot();
 	}
 
 	/// Сколько сообщений удалено с головы за всё время — дельта нужна
@@ -302,14 +319,7 @@ impl AppState {
 			superchat: Some(SuperChatChip { amount, color }),
 			highlights: Vec::new(),
 		};
-		self.messages.push(view);
-		// Одинаковый prune с головы (Task 15.6).
-		if self.messages.len() > MAX_HISTORY {
-			let excess = self.messages.len() - MAX_HISTORY;
-			self.messages.drain(0..excess);
-			self.pruned_total += excess;
-		}
-		self.rebuild_snapshot();
+		self.push_message(view);
 	}
 
 	/// Забрать каналы, чей Twitch user id узнан впервые (Task 15.7):
@@ -408,7 +418,7 @@ impl AppState {
 	/// Пересобрать картинки бейджей истории (Task 18) — паттерн
 	/// `set_emote_dictionary`: наборы пришли позже сообщений, старые
 	/// строки тоже получают картинки. Резолвы считаются до записи,
-	/// чтобы не пересекаться borrow'ами `self.messages`.
+	/// чтобы не пересекаться borrow'ами журнала.
 	fn resolve_history_badges(&mut self) {
 		if self.badge_sets_global.is_empty()
 			&& self.badge_sets_channel.is_empty()
@@ -422,7 +432,7 @@ impl AppState {
 			image: crate::chat::models::BadgeImage,
 		}
 		let mut fixes = Vec::new();
-		for (message_ix, message) in self.messages.iter().enumerate() {
+		for (message_ix, message) in self.snapshot.iter().enumerate() {
 			if message.platform != Platform::Twitch {
 				continue;
 			}
@@ -462,11 +472,12 @@ impl AppState {
 			return;
 		}
 		let resolved = fixes.len();
+		let journal = Rc::make_mut(&mut self.snapshot);
 		for fix in fixes {
-			self.messages[fix.message_ix].badges[fix.badge_ix].image = Some(fix.image);
+			Arc::make_mut(&mut journal[fix.message_ix]).badges[fix.badge_ix].image =
+				Some(fix.image);
 		}
 		tracing::debug!(resolved, "[app.state] бейджи истории разрешены");
-		self.rebuild_snapshot();
 	}
 
 	/// Обновить статус suspicious зрителя (событие EventSub, Task 18).
@@ -574,9 +585,11 @@ impl AppState {
 				// Task 17: платформенный id — ключ реального удаления
 				// (Twitch CLEARMSG, Kick MessageDeleted).
 				if let Some(id) = m.id()
-					&& let Some(last) = self.messages.last_mut()
+					&& let Some(last) = Rc::make_mut(&mut self.snapshot).last_mut()
 				{
-					last.message_id = Some(id.to_owned());
+					// Arc свежий (push_message создал его только что,
+					// прошлый кадр им не владеет) — мутация in-place.
+					Arc::make_mut(last).message_id = Some(id.to_owned());
 				}
 			}
 			ChatEvent::System {
@@ -669,14 +682,13 @@ impl AppState {
 					message_id = %message_id,
 					"[app.state] удаление сообщения"
 				);
-				let before = self.messages.len();
-				self.messages.retain(|m| {
+				let before = self.snapshot.len();
+				Rc::make_mut(&mut self.snapshot).retain(|m| {
 					!(m.platform == *platform && m.message_id.as_deref() == Some(message_id))
 				});
-				if self.messages.len() != before {
-					self.rebuild_snapshot();
+				if self.snapshot.len() != before {
 					tracing::debug!(
-						removed = before - self.messages.len(),
+						removed = before - self.snapshot.len(),
 						"[app.state] удалено: {message_id}"
 					);
 				}
@@ -731,7 +743,7 @@ mod tests {
 		));
 		assert_eq!(
 			app_state
-				.messages
+				.snapshot
 				.last()
 				.and_then(|m| m.message_id.as_deref()),
 			None,
@@ -748,7 +760,7 @@ mod tests {
 		assert!(app_state.snapshot.len() < before, "сообщение исчезло");
 		assert!(
 			app_state
-				.messages
+				.snapshot
 				.iter()
 				.all(|m| m.message_id.as_deref() != Some("uuid-1")),
 			"удалённое не остаётся в истории"
@@ -829,7 +841,7 @@ mod tests {
 			.unwrap(),
 		));
 		assert!(
-			app_state.messages[0].highlights.is_empty(),
+			app_state.snapshot[0].highlights.is_empty(),
 			"без платформенного тега плашки нет — сессия не помечает"
 		);
 
@@ -840,7 +852,7 @@ mod tests {
 				.with_highlights(vec![MessageHighlight::FirstMessage]),
 		));
 		assert_eq!(
-			app_state.messages[1].highlights,
+			app_state.snapshot[1].highlights,
 			vec![MessageHighlight::FirstMessage],
 			"тег платформы доходит до рендера"
 		);
@@ -901,7 +913,7 @@ mod tests {
 			channel: "dQw4w9WgXcQ".to_owned(),
 		});
 
-		let last = app_state.messages.last().expect("сообщение добавлено");
+		let last = app_state.snapshot.last().expect("сообщение добавлено");
 		assert!(last.system, "терминальное — системное сообщение");
 		assert!(!last.accent, "без акцента — как обычная системная строка");
 		assert_eq!(
@@ -914,6 +926,33 @@ mod tests {
 			LinkState::Online,
 			"статусы связи не меняются"
 		);
+	}
+
+	#[test]
+	fn snapshot_is_stable_while_journal_grows() {
+		// COW-журнал: Rc-снапшот, взятый прошлым «кадром», мёртв для
+		// последующих мутаций — рендер всегда видит целостную историю,
+		// новые строки появляются только в свежем снапшоте.
+		let mut app_state = AppState::new();
+		let author = Author {
+			id: "1".to_owned(),
+			login: "viewer".to_owned(),
+			display: String::new(),
+			badges: Vec::new(),
+			color: None,
+		};
+		app_state.apply(&ChatEvent::Message(
+			ChatMessage::new(Platform::Twitch, "povly", author.clone(), "первое").unwrap(),
+		));
+		let old = Rc::clone(&app_state.snapshot);
+		app_state.apply(&ChatEvent::Message(
+			ChatMessage::new(Platform::Twitch, "povly", author, "второе").unwrap(),
+		));
+
+		assert_eq!(old.len(), 1, "прошлый кадр не видит новых строк");
+		assert_eq!(old[0].text, "первое", "старый снапшот не мутируется");
+		assert_eq!(app_state.snapshot.len(), 2, "свежий снапшот растёт");
+		assert_eq!(app_state.snapshot[1].text, "второе");
 	}
 
 	fn sub_badge(version: &str) -> crate::chat::models::Badge {

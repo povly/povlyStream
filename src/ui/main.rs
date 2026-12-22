@@ -599,7 +599,7 @@ impl Render for BaseRender {
 		let (visible_count, pruned_total) = {
 			let s = self.state.read(cx);
 			(
-				s.messages
+				s.snapshot
 					.iter()
 					.filter(|m| self.tab.matches(m.platform))
 					.count(),
