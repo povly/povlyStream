@@ -25,6 +25,8 @@ use std::process::Command;
 use anyhow::{Context as _, anyhow, bail};
 use rust_i18n::t;
 
+use super::no_window;
+
 /// «owner/name» публичного релизного репозитория. Дефолт — рабочий;
 /// при сборке переопределяется переменной окружения
 /// `POVLY_RELEASES_REPO` — для форков и переименований.
@@ -279,9 +281,10 @@ fn verify_sha256(path: &Path, checksums: &str) -> anyhow::Result<()> {
 fn sha256_of(path: &Path) -> anyhow::Result<String> {
 	let path_str = path.to_string_lossy().into_owned();
 	let output = if cfg!(target_os = "windows") {
-		Command::new("certutil")
-			.args(["-hashfile", &path_str, "SHA256"])
-			.output()?
+		let mut cmd = Command::new("certutil");
+		cmd.args(["-hashfile", &path_str, "SHA256"]);
+		no_window(&mut cmd); // CREATE_NO_WINDOW — без вспышки консоли на Windows
+		cmd.output()?
 	} else if cfg!(target_os = "macos") {
 		Command::new("shasum")
 			.args(["-a", "256", &path_str])
@@ -307,15 +310,15 @@ pub fn apply_archive(archive: &Path) -> anyhow::Result<()> {
 	let _ = std::fs::remove_dir_all(&tmp);
 	std::fs::create_dir_all(&tmp)?;
 
-	let status = Command::new("tar")
-		.args([
-			"-xzf",
-			&archive.to_string_lossy(),
-			"-C",
-			&tmp.to_string_lossy(),
-		])
-		.status()
-		.context(t!("updater.run_tar"))?;
+	let mut cmd = Command::new("tar");
+	cmd.args([
+		"-xzf",
+		&archive.to_string_lossy(),
+		"-C",
+		&tmp.to_string_lossy(),
+	]);
+	no_window(&mut cmd); // CREATE_NO_WINDOW — no-op вне Windows, защита на будущее
+	let status = cmd.status().context(t!("updater.run_tar"))?;
 	if !status.success() {
 		bail!("{}", t!("updater.tar_failed"));
 	}

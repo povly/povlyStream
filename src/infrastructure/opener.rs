@@ -5,6 +5,9 @@
 
 use std::process::Command;
 
+#[cfg(target_os = "windows")]
+use super::no_window;
+
 /// Открыть URL в браузере по умолчанию (клик по ссылке в чате).
 /// Неблокирующий spawn без ожидания завершения браузера.
 pub fn open_in_browser(raw_url: &str) {
@@ -19,7 +22,15 @@ pub fn open_in_browser(raw_url: &str) {
 	#[cfg(target_os = "linux")]
 	let result = Command::new("xdg-open").arg(url).spawn();
 	#[cfg(target_os = "windows")]
-	let result = Command::new("explorer").arg(url).spawn();
+	let result = {
+		// explorer — GUI-подсистема, вспышек консоли не даёт; флаг «для
+		// порядка» — защита от краевых конфигураций (переназначенные
+		// обработчики, сторонние шеллы).
+		let mut cmd = Command::new("explorer");
+		cmd.arg(url);
+		no_window(&mut cmd);
+		cmd.spawn()
+	};
 	#[cfg(target_os = "macos")]
 	let result = Command::new("open").arg(url).spawn();
 

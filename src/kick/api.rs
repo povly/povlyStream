@@ -13,6 +13,8 @@
 use serde::Deserialize;
 use thiserror::Error;
 
+use crate::infrastructure::no_window_tokio;
+
 /// Браузерный UA: kick.com отдаёт API и HTML только браузероподобным
 /// клиентам, иначе Cloudflare-челлендж.
 pub(crate) const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -167,21 +169,20 @@ impl KickApi {
 		// Эмпирика заголовков (2026-12-18): только UA → 200; полный
 		// браузерный набор → 200; ЧАСТИЧНЫЙ набор (accept/accept-language
 		// без sec-*) → 403. Поэтому — минимальный запрос, как у curl.
-		let output = tokio::process::Command::new("curl")
-			.arg("-sS")
+		let mut cmd = tokio::process::Command::new("curl");
+		cmd.arg("-sS")
 			.arg("--max-time")
 			.arg("15")
 			.arg("-A")
 			.arg(BROWSER_UA)
 			.arg("-w")
 			.arg("\n%{http_code}")
-			.arg(&url)
-			.output()
-			.await
-			.map_err(|err| {
-				tracing::error!("[kick.api] curl недоступен: {err}");
-				KickError::Network(format!("curl: {err}"))
-			})?;
+			.arg(&url);
+		no_window_tokio(&mut cmd); // CREATE_NO_WINDOW — без вспышки консоли на Windows
+		let output = cmd.output().await.map_err(|err| {
+			tracing::error!("[kick.api] curl недоступен: {err}");
+			KickError::Network(format!("curl: {err}"))
+		})?;
 
 		let stdout = String::from_utf8_lossy(&output.stdout).to_string();
 		let (body, code) = match stdout.rsplit_once('\n') {
@@ -314,21 +315,20 @@ impl KickApi {
 	/// GET через системный curl: статус + тело (общий хвост для
 	/// `chatroom_id` и `channel_profile`).
 	async fn get_status_body(&self, url: &str) -> Result<(u16, String), KickError> {
-		let output = tokio::process::Command::new("curl")
-			.arg("-sS")
+		let mut cmd = tokio::process::Command::new("curl");
+		cmd.arg("-sS")
 			.arg("--max-time")
 			.arg("15")
 			.arg("-A")
 			.arg(BROWSER_UA)
 			.arg("-w")
 			.arg("\n%{http_code}")
-			.arg(url)
-			.output()
-			.await
-			.map_err(|err| {
-				tracing::error!("[kick.api] curl недоступен: {err}");
-				KickError::Network(format!("curl: {err}"))
-			})?;
+			.arg(url);
+		no_window_tokio(&mut cmd); // CREATE_NO_WINDOW — без вспышки консоли на Windows
+		let output = cmd.output().await.map_err(|err| {
+			tracing::error!("[kick.api] curl недоступен: {err}");
+			KickError::Network(format!("curl: {err}"))
+		})?;
 
 		let stdout = String::from_utf8_lossy(&output.stdout).to_string();
 		let (body, code) = match stdout.rsplit_once('\n') {

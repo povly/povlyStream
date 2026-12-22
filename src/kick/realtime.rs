@@ -21,6 +21,8 @@ use serde::Deserialize;
 
 use super::api::KickError;
 
+use crate::infrastructure::no_window_tokio;
+
 const REALTIME_CONFIG_URL: &str = "https://web.kick.com/api/v1/realtime/connection";
 const REALTIME_AUTH_URL: &str = "https://web.kick.com/api/v1/realtime/auth/connection";
 
@@ -374,8 +376,8 @@ impl KickRealtimeApi {
 	/// POST JSON через системный curl (заголовки веб-клиента:
 	/// `x-app-platform: web` — эмпирика kickterino/KickTalk, 2026-11..12).
 	async fn post_json_curl(&self, url: &str, body: &str) -> Result<String, KickError> {
-		let output = tokio::process::Command::new("curl")
-			.arg("-sS")
+		let mut cmd = tokio::process::Command::new("curl");
+		cmd.arg("-sS")
 			.arg("--max-time")
 			.arg("15")
 			.arg("-X")
@@ -396,13 +398,12 @@ impl KickRealtimeApi {
 			.arg(body)
 			.arg("-w")
 			.arg("\n%{http_code}")
-			.arg(url)
-			.output()
-			.await
-			.map_err(|err| {
-				tracing::error!("[kick.realtime] curl недоступен: {err}");
-				KickError::Network(format!("curl: {err}"))
-			})?;
+			.arg(url);
+		no_window_tokio(&mut cmd); // CREATE_NO_WINDOW — без вспышки консоли на Windows
+		let output = cmd.output().await.map_err(|err| {
+			tracing::error!("[kick.realtime] curl недоступен: {err}");
+			KickError::Network(format!("curl: {err}"))
+		})?;
 
 		let stdout = String::from_utf8_lossy(&output.stdout).to_string();
 		let (resp_body, code) = match stdout.rsplit_once('\n') {
