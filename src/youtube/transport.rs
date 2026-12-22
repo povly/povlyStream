@@ -7,9 +7,9 @@
 //! **ровно `timeoutMs`** из ответа — темпом управляет сервер YouTube;
 //! быстрее опускаться нельзя (блокировки/капчи).
 //!
-//! Жизненный цикл (требования Task 22):
-//! - пустой `continuations` → INFO «стрим завершён» + `None`
-//!   (хаб перезапустит транспорт с backoff);
+//! Жизненный цикл (требования Task 22 + фикс переподключения):
+//! - пустой `continuations` → `Ended` (терминальное событие) затем `None`
+//!   — хаб завершает связь **без** переподключения;
 //! - невалидный continuation (API-ошибка, нет `continuationContents`) →
 //!   повторный bootstrap внутри транспорта; повторная неудача → `None`;
 //! - временная ошибка poll (сеть/разбор) → in-place retry с паузой
@@ -614,9 +614,16 @@ impl ChatTransport for YouTubeChatTransport {
 					continue;
 				}
 				PollOutcome::Ended => {
+					// Конец стрима: терминальное событие, затем закрытие
+					// потока (`None` на следующем вызове). Хаб завершает
+					// связь без переподключения — фабрика не вызывается.
 					tracing::info!("[youtube.transport] стрим завершён (пустой continuations)");
+					let video_id = state.video_id.clone();
 					self.connected = None;
-					return None;
+					return Some(ChatEvent::Ended {
+						platform: Platform::YouTube,
+						channel: video_id,
+					});
 				}
 				PollOutcome::InvalidContinuation => {
 					// Стрик невалидных continuation: лимит — teardown

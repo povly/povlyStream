@@ -10,6 +10,7 @@ platform:
     disconnecting: "disconnecting…"
     online: "online"
 state:
+  stream_ended: "Stream ended"
   demo:
     streamer_text: "starting the stream, hi everyone"
     author_youtube: "Ivan"

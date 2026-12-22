@@ -620,6 +620,29 @@ impl AppState {
 				tracing::info!("[app.state] связь онлайн: {}#{}", platform.label(), channel);
 				self.links[platform.index()] = LinkState::Online;
 			}
+			ChatEvent::Ended { platform, channel } => {
+				// Конец стрима платформы: причина отключения видна в чате.
+				// Статусы связи не трогаем — `Disconnected` придёт от хаба.
+				tracing::debug!(
+					platform = platform.label(),
+					channel = %channel,
+					"[app.state] стрим завершён"
+				);
+				self.push_view(
+					*platform,
+					channel.clone(),
+					String::new(),
+					String::new(),
+					None,
+					None,
+					t!("state.stream_ended").to_string(),
+					true,
+					false,
+					Vec::new(),
+					Vec::new(),
+					Vec::new(),
+				);
+			}
 			ChatEvent::Disconnected { platform, channel } => {
 				tracing::info!("[app.state] связь офлайн: {}#{}", platform.label(), channel);
 				self.links[platform.index()] = LinkState::Offline;
@@ -897,6 +920,35 @@ mod tests {
 			app_state.links[Platform::Kick.index()],
 			LinkState::Online,
 			"офлайн-стрим не рвёт подключение"
+		);
+	}
+
+	#[test]
+	fn stream_ended_adds_system_message_and_keeps_links() {
+		// Конец стрима: пользователь видит причину отключения системной
+		// строкой; статусы связи не меняются — `Disconnected` придёт от хаба.
+		let mut app_state = AppState::new();
+		app_state.apply(&ChatEvent::Connected {
+			platform: Platform::YouTube,
+			channel: "dQw4w9WgXcQ".to_owned(),
+		});
+		app_state.apply(&ChatEvent::Ended {
+			platform: Platform::YouTube,
+			channel: "dQw4w9WgXcQ".to_owned(),
+		});
+
+		let last = app_state.messages.last().expect("сообщение добавлено");
+		assert!(last.system, "терминальное — системное сообщение");
+		assert!(!last.accent, "без акцента — как обычная системная строка");
+		assert_eq!(
+			last.text,
+			t!("state.stream_ended"),
+			"текст причины отключения"
+		);
+		assert_eq!(
+			app_state.links[Platform::YouTube.index()],
+			LinkState::Online,
+			"статусы связи не меняются"
 		);
 	}
 

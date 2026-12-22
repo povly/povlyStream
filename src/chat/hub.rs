@@ -9,7 +9,9 @@
 //!
 //! Переподключение — экспоненциальный backoff внутри задачи связи:
 //! обрыв потока (`next_event → None`) или неудача `connect` перезапускают
-//! подключение через фабрику, пока не придёт `Disconnect`.
+//! подключение через фабрику, пока не придёт `Disconnect`. Исключение —
+//! `Ended` (стрим завершён самой платформой): терминальное событие, связь
+//! закрывается без переподключения.
 //!
 //! Хаб не знает конкретных адаптеров (DIP): наружу — фабрика
 //! `TransportFactory`, которую даёт Composition Root.
@@ -465,6 +467,25 @@ async fn run_connection(
 							}).await;
 							break; // к фазе «транспорт» — фабрика даст новый клиент
 						}
+						Ok(Some(event @ ChatEvent::Ended { .. })) => {
+							// Конец стрима платформы: терминальное событие —
+							// связь закрывается БЕЗ переподключения (фабрика
+							// не вызывается; `return`, не `break`).
+							if event_tx.send(event).await.is_err() {
+								// Приёмник событий дропнут (UI закрылся) — жить незачем.
+								tracing::warn!("[chat.hub] {label}: приёмник событий закрыт");
+								return;
+							}
+							tracing::info!(
+								"[chat.hub] {label}: стрим завершён — связь закрыта (без переподключения)"
+							);
+							// paired-событие: Connected уже был отправлен.
+							let _ = event_tx.send(ChatEvent::Disconnected {
+								platform: key.platform,
+								channel: key.channel.clone(),
+							}).await;
+							return;
+						}
 						Ok(Some(event)) => {
 							if event_tx.send(event).await.is_err() {
 								// Приёмник событий дропнут (UI закрылся) — жить незачем.
@@ -686,6 +707,59 @@ mod tests {
 		);
 
 		hub.disconnect(&key).await.unwrap();
+	}
+
+	#[tokio::test]
+	async fn stream_ended_event_closes_link_without_reconnect() {
+		// Терминальное событие `Ended` (стрим завершён платформой):
+		// Connected → Ended → Disconnected; фабрика НЕ вызывается
+		// повторно — переподключения нет (регресс-пара к
+		// stream_end_triggers_reconnect_with_backoff, где поток просто
+		// закрылся `None`).
+		let attempts = Arc::new(AtomicUsize::new(0));
+		let attempts_for_factory = attempts.clone();
+		let factory: TransportFactory = Box::new(move || {
+			attempts_for_factory.fetch_add(1, Ordering::SeqCst);
+			Box::new(MockTransport::new(vec![ChatEvent::Ended {
+				platform: Platform::YouTube,
+				channel: "ytchan".to_owned(),
+			}]))
+		});
+
+		let (event_tx, mut event_rx) = mpsc::channel(256);
+		let mut hub = ChatHub::new(event_tx, Backoff::test());
+		let key = ConnectionKey::new(Platform::YouTube, "ytchan");
+		hub.connect(key.clone(), factory).unwrap();
+
+		assert!(matches!(
+			next_event(&mut event_rx).await,
+			ChatEvent::Connected { .. }
+		));
+		assert!(matches!(
+			next_event(&mut event_rx).await,
+			ChatEvent::Ended { .. }
+		));
+		assert!(matches!(
+			next_event(&mut event_rx).await,
+			ChatEvent::Disconnected { .. }
+		));
+
+		// Пауза больше тестового backoff (10–50 мс): задача связи уже
+		// завершена `return`-ом, переподключений нет.
+		tokio::time::sleep(Duration::from_millis(200)).await;
+		assert_eq!(
+			attempts.load(Ordering::SeqCst),
+			1,
+			"фабрика не вызывалась повторно"
+		);
+		assert!(
+			event_rx.try_recv().is_err(),
+			"канал событий пуст — ничего лишнего не отправлено"
+		);
+		assert!(
+			!hub.is_connected(&key),
+			"связь закрыта (запись подчищается лениво)"
+		);
 	}
 
 	#[tokio::test]
