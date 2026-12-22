@@ -157,7 +157,7 @@ settings:
     themes: "Тема оформления — наборы из каталога конфига (povly-stream/themes)"
     updates: "Обновления — текущая версия %{version} (проверка при старте и по кнопке)"
     diagnostics: "Диагностика — последние 500 строк логов для разработчика"
-    contacts: "Контакты / Сообщить о проблеме"
+    contacts: "Контакты / Поддержка / Сообщить о проблеме"
   logs:
     copy_button: "Скопировать логи для разработчика"
     copy_done: "Логи скопированы в буфер обмена"
@@ -166,7 +166,10 @@ settings:
     save_failed: "Не удалось сохранить логи: %{err}"
   contacts:
     issues: "GitHub Issues — сообщить о проблеме"
-    telegram: "Telegram — канал проекта"
+    telegram: "Telegram — связаться с автором"
+    boosty: "Boosty — поддержать проект"
+    donatepay: "DonatePay — донаты картой / СБП"
+    memealerts: "MemAlerts — поддержка мемами"
   updater:
     check_button: "Проверить обновления"
     checking: "Проверяем…"

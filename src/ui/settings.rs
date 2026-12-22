@@ -140,15 +140,27 @@ impl Render for SettingsView {
 				},
 			);
 
-		// Контакты (Task 26): «Сообщить о проблеме». GitHub issues —
-		// репозиторий релизов из единого RELEASES_REPO (updater.rs);
-		// Telegram/email — плейсхолдеры.
+		// Контакты и поддержка (Task 26): GitHub issues — репозиторий
+		// релизов из единого RELEASES_REPO (updater.rs); Telegram — связь
+		// с автором; Boosty — донаты на поддержку проекта.
 		let issues_url = format!("https://github.com/{}/issues", updater::RELEASES_REPO);
 		let contacts = [
 			(t!("settings.contacts.issues"), issues_url),
 			(
 				t!("settings.contacts.telegram"),
-				"https://t.me/povly_stream".to_owned(),
+				"https://t.me/povly0".to_owned(),
+			),
+			(
+				t!("settings.contacts.boosty"),
+				"https://boosty.to/povly0".to_owned(),
+			),
+			(
+				t!("settings.contacts.donatepay"),
+				"https://donatepay.ru/don/povly0".to_owned(),
+			),
+			(
+				t!("settings.contacts.memealerts"),
+				"https://memealerts.com/povly".to_owned(),
 			),
 		];
 		let mut contacts_list = div().flex().flex_col().gap_px();

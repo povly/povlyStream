@@ -136,6 +136,16 @@ MVP читает чаты **без токенов**. Единственный о
 | [docs/app-guide.md](docs/app-guide.md) | гайд: настройка, темы, обновления, каталоги |
 | [docs/packaging.md](docs/packaging.md) | пакетные менеджеры всех дистрибутивов |
 
+## Поддержка / Донат
+
+Если povly-stream полезен — расскажите о нём другим стримерам, поставьте
+звезду репозиторию или поддержите разработку донатом:
+
+- **Boosty (бусти)** — [boosty.to/povly0](https://boosty.to/povly0)
+- **DonatePay** — [donatepay.ru/don/povly0](https://donatepay.ru/don/povly0) (карты, СБП)
+- **MemAlerts** — [memealerts.com/povly](https://memealerts.com/povly) — поддержка мемами
+- **Telegram** — [t.me/povly0](https://t.me/povly0) — обратная связь и вопросы
+
 ## Лицензия
 
 Код — [GPL-3.0](LICENSE): свободная лицензия — использовать, изменять

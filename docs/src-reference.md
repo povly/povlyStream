@@ -198,7 +198,7 @@ src/
 | `platforms.rs` | `pub use Platform` + `ALL/index/color/placeholder/label` + `LinkState` | UI-методы доменного типа без дублей |
 | `view_models.rs::Tab` | `All / Channel(Platform)` + `matches/label` | фильтр при построении дерева |
 | `view_models.rs::message_belongs_to_viewer` | сообщение принадлежит зрителю: по user id, иначе по логину | чистая функция под тестами |
-| `settings.rs::SettingsView` | темы, диагностика, контакты (секция «Twitch API» скрыта — решение 2026-12-19, ждёт OAuth на платформах) | токен читается только из `twitch.json` при старте |
+| `settings.rs::SettingsView` | темы, диагностика, контакты и донаты (Issues/Telegram/Boosty/DonatePay/MemAlerts; секция «Twitch API» скрыта — решение 2026-12-19, ждёт OAuth на платформах) | токен читается только из `twitch.json` при старте |
 | `theme.rs` | `available_themes`/`apply_theme` из `ThemeRegistry` | каталог `themes/` — 21 набор, правки на лету |
 
 ## Куда расти (без ломки описанного)

@@ -138,6 +138,16 @@ logs. Environment variables / secrets are never committed to the repository.
 | [docs/app-guide.md](docs/app-guide.md) | guide: settings, themes, updates, directories |
 | [docs/packaging.md](docs/packaging.md) | package managers for every distro |
 
+## Support / Donate
+
+If povly-stream is useful to you — tell other streamers about it, star the
+repo, or support the development with a donation:
+
+- **Boosty** — [boosty.to/povly0](https://boosty.to/povly0)
+- **DonatePay** — [donatepay.ru/don/povly0](https://donatepay.ru/don/povly0) (cards, SBP)
+- **MemAlerts** — [memealerts.com/povly](https://memealerts.com/povly) — support via memes
+- **Telegram** — [t.me/povly0](https://t.me/povly0) — feedback and questions
+
 ## License
 
 The code is [GPL-3.0](LICENSE): a free license — use, modify and distribute

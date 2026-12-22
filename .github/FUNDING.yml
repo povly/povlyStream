@@ -1,0 +1,7 @@
+# Кнопка «Sponsor this project» в сайдбаре репозитория.
+# Boosty и DonatePay — не встроенные платформы GitHub Sponsors,
+# поэтому идут как custom-ссылки (до 4 штук).
+custom:
+  - https://boosty.to/povly0
+  - https://donatepay.ru/don/povly0
+  - https://memealerts.com/povly

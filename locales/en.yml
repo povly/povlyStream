@@ -157,7 +157,7 @@ settings:
     themes: "Theme — sets from the config catalog (povly-stream/themes)"
     updates: "Updates — current version %{version} (checked at startup and on demand)"
     diagnostics: "Diagnostics — last 500 log lines for the developer"
-    contacts: "Contacts / Report a problem"
+    contacts: "Contacts / Support / Report a problem"
   logs:
     copy_button: "Copy logs for developer"
     copy_done: "Logs copied to clipboard"
@@ -166,7 +166,10 @@ settings:
     save_failed: "Failed to save logs: %{err}"
   contacts:
     issues: "GitHub Issues — report a problem"
-    telegram: "Telegram — project channel"
+    telegram: "Telegram — contact the author"
+    boosty: "Boosty — support the project"
+    donatepay: "DonatePay — donations by card / SBP"
+    memealerts: "MemAlerts — support via memes"
   updater:
     check_button: "Check for updates"
     checking: "Checking…"
