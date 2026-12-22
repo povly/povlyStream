@@ -146,6 +146,9 @@ main:
   error:
     no_reply: "connection task did not respond"
     disconnect_timeout: "disconnect timeout (5 s)"
+emote:
+  tooltip:
+    native: "emoji"
 settings:
   title: "Settings"
   theme:

@@ -423,6 +423,24 @@ fn emote_element(
 	cx: &mut App,
 	images: &Arc<ImageCache>,
 ) -> AnyElement {
+	// Нативные эмодзи-символы (стандарт Unicode, YouTube): рисуются
+	// шрифтом — картинка и загрузка не нужны; крупный глиф в строке и
+	// тултип с символом (A, 2026-12-22). Кастомные (":party:") — картинкой.
+	if emote.provider() == Provider::Native && is_emoji_char(emote.code()) {
+		let tooltip_code = emote.code().to_owned();
+		let tooltip_provider = t!("emote.tooltip.native").to_string();
+		return div()
+			.id(format!("emoji-{message_id}-{index}"))
+			.flex()
+			.items_center()
+			.text_size(px(26.))
+			.child(emote.code().to_owned())
+			.tooltip(move |window, cx| {
+				emote_tooltip(None, &tooltip_code, &tooltip_provider, window, cx)
+			})
+			.into_any_element();
+	}
+
 	// Строка рендерится в 28px — хватает масштаба 2x (56px на HiDPI).
 	// Декодированные кадры гифки живут в памяти всё время (RGBA на кадр):
 	// 4x-вариант (256px) — это ~8МБ на одну гифку против ~0.5МБ у 2x.
@@ -453,7 +471,10 @@ fn emote_element(
 
 	let fallback_code = emote.code().to_owned();
 	let tooltip_code = emote.code().to_owned();
-	let tooltip_provider = emote.provider().slug().to_owned();
+	let tooltip_provider = match emote.provider() {
+		Provider::Native => t!("emote.tooltip.native").to_string(),
+		other => other.slug().to_owned(),
+	};
 	let tooltip_url = emote.best_url().unwrap_or(url).to_owned();
 
 	img(path)
@@ -473,7 +494,13 @@ fn emote_element(
 				.into_any_element()
 		})
 		.tooltip(move |window, cx| {
-			emote_tooltip(&tooltip_url, &tooltip_code, &tooltip_provider, window, cx)
+			emote_tooltip(
+				Some(&tooltip_url),
+				&tooltip_code,
+				&tooltip_provider,
+				window,
+				cx,
+			)
 		})
 		.into_any_element()
 }
@@ -520,33 +547,47 @@ fn start_image_download(cx: &mut App, images: &Arc<ImageCache>, url: &str, path:
 	.detach();
 }
 
-/// Тултип-превью смайла: крупная картинка + код + провайдер (Task 15.2).
+/// Тултип-превью смайла: крупная картинка (или символ эмодзи шрифтом —
+/// нативные Unicode-эмодзи, A 2026-12-22) + код + провайдер (Task 15.2).
 fn emote_tooltip(
-	url: &str,
+	url: Option<&str>,
 	code: &str,
 	provider: &str,
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyView {
-	let url = url.to_owned();
+	let url = url.map(str::to_owned);
 	let code = code.to_owned();
 	let caption = format!("{code} · {provider}");
 
 	Tooltip::element(move |_, _| {
-		div()
-			.flex()
-			.flex_col()
-			.items_center()
-			.gap_1()
-			.child(
+		let mut col = div().flex().flex_col().items_center().gap_1();
+		if let Some(url) = &url {
+			col = col.child(
 				img(url.clone())
 					.id(format!("emote-zoom-{code}"))
 					.size(px(128.)),
-			)
-			.child(caption.clone())
-			.into_any_element()
+			);
+		} else {
+			// Символьное превью: эмодзи рисуется шрифтом, без загрузки.
+			col = col.child(div().text_size(px(72.)).child(code.clone()));
+		}
+		col.child(caption.clone()).into_any_element()
 	})
 	.build(window, cx)
+}
+
+/// Код — одиночный эмодзи-символ Unicode (стандартные эмодзи платформ):
+/// блоки Symbols/Pictographs + до пары селекторов. Для превью шрифтом.
+fn is_emoji_char(code: &str) -> bool {
+	let mut chars = code.chars();
+	let Some(first) = chars.next() else {
+		return false;
+	};
+	let symbolic = ('\u{1F000}'..='\u{1FAFF}').contains(&first)
+		|| ('\u{2600}'..='\u{27BF}').contains(&first)
+		|| ('\u{2B00}'..='\u{2BFF}').contains(&first);
+	symbolic && chars.count() <= 2
 }
 
 /// Ряд бейджей автора (Task 18 + роли 2026-12-21): слева от ника

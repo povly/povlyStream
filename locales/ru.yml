@@ -146,6 +146,9 @@ main:
   error:
     no_reply: "задача связи не ответила"
     disconnect_timeout: "таймаут отключения (5 с)"
+emote:
+  tooltip:
+    native: "эмодзи"
 settings:
   title: "Настройки"
   theme:

@@ -838,6 +838,46 @@ mod tests {
 	}
 
 	#[tokio::test]
+	#[ignore = "живая сеть: инспекция формата бейджей/эмодзи YouTube (запуск вручную с --nocapture)"]
+	async fn inspect_live_badge_shape() {
+		let http = YouTubeChatTransport::build_http_client().unwrap();
+		// Живой стрим с активными модераторами в чате.
+		let boot = match bootstrap(&YoutubeTarget::VideoId("DkTy823qUas".to_owned()), &http).await {
+			Ok(boot) => boot,
+			Err(_) => bootstrap(&YoutubeTarget::VideoId("jfKfPfyJRdk".to_owned()), &http)
+				.await
+				.expect("второй живой стрим"),
+		};
+		println!("VIDEO_ID={}", boot.video_id);
+
+		let body = serde_json::json!({
+			"context": boot.ytcfg.context,
+			"continuation": boot.continuation,
+		});
+		let response = http
+			.post(LIVE_CHAT_URL)
+			.header("User-Agent", BROWSER_UA)
+			.header("Content-Type", "application/json")
+			.json(&body)
+			.send()
+			.await
+			.unwrap();
+		let text = response.text().await.unwrap();
+		println!("PAGE_LEN={}", text.len());
+
+		for marker in ["liveChatAuthorBadgeRenderer", "\"emoji\"", "authorBadges"] {
+			match text.find(marker) {
+				Some(index) => {
+					let start = index.saturating_sub(220);
+					let end = (index + 780).min(text.len());
+					println!("--- {marker} @{index}\n{}", &text[start..end]);
+				}
+				None => println!("--- {marker}: НЕ НАЙДЕНО"),
+			}
+		}
+	}
+
+	#[tokio::test]
 	async fn send_is_unsupported_in_read_only_mvp() {
 		let mut transport = YouTubeChatTransport::with_client(reqwest::Client::new());
 		let err = transport.send("привет").await.unwrap_err();
