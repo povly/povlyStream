@@ -9,7 +9,7 @@
 ## Технологический стек
 
 - **Язык:** Rust (edition 2024)
-- **UI-фреймворк:** gpui-kit 1.0.0 (движок gpui 0.3.0 и платформа gpui_platform_linux 0.3.0 вендорятся с патчами — см. `vendor/patches`)
+- **UI-фреймворк:** gpui-kit 1.1.0 (движок gpui 0.3.0 и платформы gpui_platform_linux/windows 0.3.0 вендорятся с патчами — см. `vendor/patches`)
 - **Интеграции:** twitch-irc 6.2.0 (IRC Twitch); Kick и VK Видео Live — WS-адаптеры на tokio-tungstenite (Centrifugo); YouTube — innertube через reqwest
 - **База данных:** нет
 - **ORM:** нет
