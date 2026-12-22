@@ -57,6 +57,7 @@ povly-stream/
 - Composition Root в `main.rs`: конкретные адаптеры платформ создаются и связываются только там.
 - Порты (traits) в доменных модулях: `ChatTransport` (`chat`), `EmoteProvider` (`emotes`); адаптеры `twitch`, `kick`, `youtube`, `vk` реализуют порты — UI сетевых API не знает.
 - Состояние — GPUI `Entity` (`state::AppState`), мутации только через `entity.update`; сетевой поток пишет в состояние через UI-pump задачу.
+- Настройки чата — `<config>/povly-stream/chat.json` (`ui/preferences.rs`, `ChatPrefsGlobal`): каждая категория предпочтений — отдельный файл конфиг-каталога (`theme.json`, `language.json`, `chat.json`); толерантная загрузка (нет файла/битый JSON → дефолты).
 - Логирование: `tracing` с тегами `[module.tag]` в сообщениях; gpui пишет через `log`, мост `tracing-log` сводит всё в один подписчик.
 - Форматирование: табы (`rustfmt.toml`, `hard_tabs = true`).
 - Сборка/запуск через Cargo (`cargo build`, `cargo run`); `RUST_LOG` управляет уровнем логов (по умолчанию `debug`).

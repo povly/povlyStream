@@ -43,7 +43,9 @@ src/
     ├── view_models.rs     — Tab (вкладки), CardHistoryEntry, принадлежность зрителю
     ├── views/chat_panel.rs — рендер списка сообщений
     ├── views/user_card.rs — карточка зрителя (досье)
-    ├── settings.rs        — окно настроек: темы, диагностика
+    ├── preferences.rs     — настройки чата (chat.json) + ChatPrefsGlobal
+    ├── settings.rs        — окно настроек: темы, размер текста, диагностика
+    ├── locale.rs          — локализация (language.json, EN⇄RU на лету)
     └── theme.rs           — хелперы ThemeRegistry
 ```
 Фикстуры тестов — `src/<модуль>/tests/fixtures/` (у всех адаптеров и emotes).
@@ -191,14 +193,17 @@ src/
 | `badges_catalog` | сезонные/ивентовые бейджи Twitch без токена: при старте pump качает живой каталог трекера (`fetch_runtime` → нормализация — только официальные CDN-URL, базовые наборы исключены), кладёт в `AppState::runtime_badges` (история излечивается); офлайн — встроенный срез; тултип — крупное превью 72px + имя | полное автоматизация: никаких ручных UUID; `badges.twitch.tv` закрыт, GQL-каталога нет (api-notes) |
 | `user_card.rs` | карточка зрителя: профиль/история (Helix), suspicious-статусы; локальная история без токена | досье Task 19; открытие — из chat_panel |
 
-## `src/ui/platforms.rs`, `view_models.rs`, `settings.rs`, `theme.rs`
+## `src/ui/platforms.rs`, `preferences.rs`, `view_models.rs`, `settings.rs`, `theme.rs`
 
 | Элемент | Что делает | Почему так |
 |---------|-----------|------------|
 | `platforms.rs` | `pub use Platform` + `ALL/index/color/placeholder/label` + `LinkState` | UI-методы доменного типа без дублей |
-| `view_models.rs::Tab` | `All / Channel(Platform)` + `matches/label` | фильтр при построении дерева |
+| `view_models.rs::Tab` | `All / Channel(Platform)` + `matches/label` (`tabs.all` — локализовано) + `is_mention_token` | фильтр при построении дерева; предикат упоминаний — чистая функция |
 | `view_models.rs::message_belongs_to_viewer` | сообщение принадлежит зрителю: по user id, иначе по логину | чистая функция под тестами |
-| `settings.rs::SettingsView` | темы, диагностика, контакты и донаты (Issues/Telegram/Boosty/DonatePay/MemAlerts; секция «Twitch API» скрыта — решение 2026-12-19, ждёт OAuth на платформах) | токен читается только из `twitch.json` при старте |
+| `preferences.rs::ChatPrefs/ChatTextSize` | настройки чата (`chat.json`): размер текста (Small/Normal/Large); битый JSON → дефолты + WARN | файл может отсутствовать/битым быть — запуск не роняем |
+| `preferences.rs::ChatPrefsGlobal` | GPUI-глобал настроек (Entity) | отдельный глобал, не поле AppState: ARCHITECTURE запрещает тиражировать state→ui |
+| `preferences.rs::update_global/chat_render_prefs` | мутация + сохранение + refresh окон; снимок (ники упоминаний, размер) для render | мутации только `entity.update`; render — чистая функция от снапшотов |
+| `settings.rs::SettingsView` | темы, **размер текста чата**, диагностика, контакты и донаты (Issues/Telegram/Boosty/DonatePay/MemAlerts; секция «Twitch API» скрыта — решение 2026-12-19, ждёт OAuth на платформах) | токен читается только из `twitch.json` при старте; окно 500×680 по центру главного, скролл всей страницы |
 | `theme.rs` | `available_themes`/`apply_theme` из `ThemeRegistry` | каталог `themes/` — 21 набор, правки на лету |
 
 ## Куда расти (без ломки описанного)

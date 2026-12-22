@@ -33,8 +33,10 @@ povly-stream/
 │   └── ui/               # UI-модуль (gpui-kit); корень модуля — src/ui.rs
 │       ├── main.rs       # корневой view: сайдбар, вкладки, чат, подключения, фабрика транспортов
 │       ├── platforms.rs  # реэкспорт доменного Platform + цвета/подсказки, LinkState
-│       ├── settings.rs   # окно настроек: темы, Helix-токен, обновление, диагностика
-│       ├── view_models.rs# вкладки-фильтры (Tab)
+│       ├── preferences.rs # настройки чата (chat.json) + ChatPrefsGlobal, размер текста
+│       ├── settings.rs   # окно настроек: темы, размер текста чата, обновление, диагностика
+│       ├── locale.rs     # локализация (language.json), переключение EN⇄RU
+│       ├── view_models.rs# вкладки-фильтры (Tab), предикат упоминаний
 │       ├── views/        # chat_panel + user_card: рендер чата и карточки зрителя
 │       ├── chat.rs       # пустая заготовка (объявлена в ui.rs, содержимого нет)
 │       └── theme.rs      # темы gpui-kit: поставка + каталог пользователя, выбор в theme.json
