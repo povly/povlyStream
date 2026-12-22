@@ -1,6 +1,5 @@
 //! Точка входа povly-stream: логирование → приложение (Composition Root).
 
-
 // GUI-приложение: в release-сборках Windows без консольного окна
 // (в debug консоль остаётся — там живёт вывод логов).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]

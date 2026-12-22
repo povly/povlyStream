@@ -279,10 +279,7 @@ impl Render for SettingsView {
 								updater::LinuxChannel::Flatpak => {
 									// Песочница: бинарник и терминалы хоста недоступны.
 									window.push_notification(
-										(
-											NotificationType::Warning,
-											t!("settings.updater.flatpak"),
-										),
+										(NotificationType::Warning, t!("settings.updater.flatpak")),
 										cx,
 									);
 									crate::infrastructure::opener::open_in_browser(&format!(
@@ -298,7 +295,13 @@ impl Render for SettingsView {
 											window.push_notification(
 												(
 													NotificationType::Info,
-													t!("settings.updater.terminal_opened", helper = helper.as_deref().unwrap_or("sudo pacman"), package = package),
+													t!(
+														"settings.updater.terminal_opened",
+														helper = helper
+															.as_deref()
+															.unwrap_or("sudo pacman"),
+														package = package
+													),
 												),
 												cx,
 											);
@@ -310,7 +313,10 @@ impl Render for SettingsView {
 											window.push_notification(
 												(
 													NotificationType::Warning,
-													t!("settings.updater.terminal_failed", err = err),
+													t!(
+														"settings.updater.terminal_failed",
+														err = err
+													),
 												),
 												cx,
 											);
@@ -405,7 +411,10 @@ impl Render for SettingsView {
 															window_handle,
 															cx,
 															NotificationType::Error,
-															t!("settings.updater.failed_releases", err = err),
+															t!(
+																"settings.updater.failed_releases",
+																err = err
+															),
 														);
 														crate::infrastructure::opener::open_in_browser(&format!(
 															"https://github.com/{}/releases/latest",
@@ -425,7 +434,10 @@ impl Render for SettingsView {
 													window_handle,
 													cx,
 													NotificationType::Error,
-													t!("settings.updater.update_task_aborted", err = join_err),
+													t!(
+														"settings.updater.update_task_aborted",
+														err = join_err
+													),
 												);
 												let _ = cx.update(|app| {
 													view.update(app, |s, s_cx| {
@@ -453,7 +465,10 @@ impl Render for SettingsView {
 							s_cx.notify();
 						});
 						window.push_notification(
-							(NotificationType::Info, t!("settings.updater.downloading", tag = tag.as_str())),
+							(
+								NotificationType::Info,
+								t!("settings.updater.downloading", tag = tag.as_str()),
+							),
 							cx,
 						);
 						cx.spawn(async move |cx| {
@@ -609,11 +624,13 @@ impl Render for SettingsView {
 							.items_center()
 							.gap_2()
 							.child(dark_switch)
-							.child(div().text_color(foreground).child(t!("settings.theme.dark_switch"))),
+							.child(
+								div()
+									.text_color(foreground)
+									.child(t!("settings.theme.dark_switch")),
+							),
 					)
-					.child(div().text_color(muted).child(
-						t!("settings.section.themes"),
-					))
+					.child(div().text_color(muted).child(t!("settings.section.themes")))
 					.child(
 						div()
 							.id("themes-list")
@@ -621,7 +638,10 @@ impl Render for SettingsView {
 							.overflow_y_scroll()
 							.child(grid),
 					)
-					.child(div().text_color(muted).child(t!("settings.section.updates", version = env!("CARGO_PKG_VERSION"))))
+					.child(div().text_color(muted).child(t!(
+						"settings.section.updates",
+						version = env!("CARGO_PKG_VERSION")
+					)))
 					.child(updates_row)
 					.child(
 						div()
