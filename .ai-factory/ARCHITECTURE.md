@@ -33,7 +33,10 @@ src/
 ├── state/                         # AppState (GPUI Entity): сообщения, статусы связей, словарь смайлов
 ├── infrastructure/                # кросс-модульная инфраструктура:
 │   ├── logging.rs                 #   tracing + мост log→tracing (gpui пишет через log)
-│   └── http_client.rs             #   мост gpui→reqwest (единый HTTP-клиент для UI-картинок)
+│   ├── http_client.rs             #   мост gpui→reqwest (единый HTTP-клиент для UI-картинок)
+│   ├── opener.rs                  #   открытие ссылок в системном браузере
+│   ├── update_check.rs / updater.rs #   проверка и установка обновлений
+│   └── process.rs                 #   спавн дочерних процессов без консольных окон (CREATE_NO_WINDOW, no-op вне Windows)
 ├── twitch/                        # ── АДАПТЕР TWITCH ── transport.rs (IRC), helix.rs, eventsub.rs
 ├── kick/                          # ── АДАПТЕР KICK ── api.rs, realtime.rs (гостевой JWT), transport.rs (Centrifugo-WS)
 ├── youtube/                       # ── АДАПТЕР YOUTUBE ── bootstrap.rs, models.rs, transport.rs (innertube)
