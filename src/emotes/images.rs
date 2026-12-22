@@ -30,6 +30,12 @@ const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 const RETRY_INITIAL: Duration = Duration::from_secs(60);
 const RETRY_MAX: Duration = Duration::from_secs(600);
 
+/// Потолок негативного кеша: записи с истёкшим окном backoff
+/// семантически равны отсутствию записи (`request()` разрешает попытку),
+/// поэтому вытеснение поведение не меняет — потолок лишь не даёт карте
+/// расти бесконечно на потоке уникальных мёртвых URL.
+const FAILURE_CACHE_CAP: usize = 1024;
+
 /// Лимит дискового кеша картинок (Task 9): 512 МБ; при превышении
 /// старейшие по mtime файлы удаляются при старте приложения.
 pub const DISK_CACHE_LIMIT: u64 = 512 * 1024 * 1024;
@@ -238,6 +244,46 @@ impl ImageCache {
 				next_at: Instant::now() + delay,
 				attempts,
 			},
+		);
+		Self::evict_failures(&mut failures);
+	}
+
+	/// Вытеснение при переполнении негативного кеша: сначала записи с
+	/// истёкшим окном backoff (равнозначны отсутствию), затем — с
+	/// ближайшим истечением. Потеря ещё активного backoff под штормом
+	/// означает «попытка раньше, а не позже» — деградация безопасная.
+	/// В норме потолок не достигается: это тысячи уникальных битых URL
+	/// за ~10 минут.
+	fn evict_failures(failures: &mut HashMap<String, FailureState>) {
+		if failures.len() < FAILURE_CACHE_CAP {
+			return;
+		}
+		let now = Instant::now();
+		failures.retain(|_, state| now < state.next_at);
+		let excess = failures
+			.len()
+			.saturating_sub(FAILURE_CACHE_CAP - FAILURE_CACHE_CAP / 4);
+		if excess == 0 {
+			return;
+		}
+		let mut by_expiry: Vec<(&String, Instant)> = failures
+			.iter()
+			.map(|(url, state)| (url, state.next_at))
+			.collect();
+		by_expiry.sort_by_key(|(_, next_at)| *next_at);
+		let doomed: Vec<String> = by_expiry
+			.into_iter()
+			.take(excess)
+			.map(|(url, _)| url.clone())
+			.collect();
+		let removed = doomed.len();
+		for url in doomed {
+			failures.remove(&url);
+		}
+		tracing::warn!(
+			removed,
+			cap = FAILURE_CACHE_CAP,
+			"[emotes.images] негативный кеш переполнен — вытеснено {removed} URL"
 		);
 	}
 
@@ -508,6 +554,35 @@ mod tests {
 				.saturating_mul(2u32.saturating_pow(5))
 				.min(RETRY_MAX),
 			RETRY_MAX
+		);
+	}
+
+	#[test]
+	fn failure_cache_is_bounded_under_url_storm() {
+		// Потолок негативного кеша: тысячи уникальных мёртвых URL не
+		// раздувают карту; самая свежая запись вытесняется последней.
+		let cache = ImageCache {
+			root: std::env::temp_dir().clone(),
+			http: reqwest::Client::new(),
+			in_flight: Mutex::new(HashSet::new()),
+			failures: Mutex::new(HashMap::new()),
+			retry_initial: RETRY_INITIAL,
+		};
+		let fresh = "https://cdn.test/fresh.png";
+		for i in 0..FAILURE_CACHE_CAP * 2 {
+			cache.mark_failed(&format!("https://cdn.test/dead-{i}.png"));
+		}
+		cache.mark_failed(fresh);
+
+		let failures = cache.failures.lock().unwrap();
+		assert!(
+			failures.len() <= FAILURE_CACHE_CAP,
+			"карта ограничена потолком: {}",
+			failures.len()
+		);
+		assert!(
+			failures.contains_key(fresh),
+			"свежая запись вытесняется последней"
 		);
 	}
 }
