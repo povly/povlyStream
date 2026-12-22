@@ -62,7 +62,7 @@
 
 ### 3.1 Без токена (рекомендуемый путь для чтения) — innertube
 
-> **Статус: реализовано** — модуль `src/youtube/` (bootstrap → транспорт, пейсинг `timeoutMs`). Ниже — справочник протокола, без изменений.
+> **Статус: реализовано** — модуль `src/youtube/` (bootstrap → транспорт, пейсинг `timeoutMs`; retry временных ошибок poll 1с → 2с → 4с, лимит re-bootstrap 3 подряд с паузой `timeoutMs` после re-bootstrap, конец стрима — терминальное событие `Ended` без переподключения). Ниже — справочник протокола, без изменений.
 
 Работает для любого публичного стрима, без OAuth, без квот. Ограниченно = неофициально: YouTube может менять контракт в любой момент.
 
@@ -70,7 +70,7 @@
 2. Из HTML вытащить `ytInitialData = {...};` (JSON) и `ytcfg.set({...})` → `INNERTUBE_API_KEY`, `INNERTUBE_CONTEXT` (clientName/clientVersion).
 3. Начальный continuation: `ytInitialData.contents.twoColumnWatchNextResults.conversationBar.liveChatRenderer.continuations[0].reloadContinuationData.continuation`.
 4. Polling: `POST https://www.youtube.com/youtubei/v1/live_chat/get_live_chat?prettyPrint=false`, тело = `{context: INNERTUBE_CONTEXT, continuation}`. В ответе: `continuationContents.liveChatContinuation.actions[]` → `addChatItemAction.item.liveChatTextMessageRenderer` (автор, `message.runs[]` — текст/эмодзи), новый `continuation` и `timeoutMs` — **спать ровно timeoutMs** (обычно ~5-10 c), не быстрее.
-5. Конец стрима: пустой `continuations`. Невалидный токен → перечитать watch-страницу.
+5. Конец стрима: пустой `continuations` → терминальное событие `Ended` (в чате «Стрим завершён», связь закрывается **без** переподключения). Невалидный токен/continuation → re-bootstrap (перечитать watch-страницу), пауза перед следующим poll = последний `timeoutMs` (не 0); 3 re-bootstrap подряд без успешного poll → связь закрыта (иначе горячая петля при блокировке/капче). Временные ошибки poll (сеть/разбор) — in-place retry с паузой 1с → 2с → 4с (`RetryPolicy`, бюджет 3 попытки); исчерпание бюджета → закрытие связи (дальше хаб со своим backoff).
 
 Референсы-реализации: Go — `abhinavxd/youtube-live-chat-downloader`, `pedrosatin/ttv-tui` (internal/youtube); JS — `LinaTsukusu/youtube-chat` (и его живой форк `youtube-chat-next`). В Rust крейта-обёртки нет — писать на `reqwest` + `serde_json` (JSON из HTML доставать аккуратным сканом `{...}`/serde, не жадным regex).
 
@@ -88,7 +88,7 @@
 
 ### 4.1 REST
 
-- Канал: `GET https://kick.com/api/v2/channels/<slug>` → `chatroom.id`, `user.profile_pic`, `followers_count` (строка!), `livestream`, `follower_badges`/`subscriber_badges`. Через системный **curl** (kick.com режет reqwest по TLS-отпечатку; эмпирика 2026-12-18/19).
+- Канал: `GET https://kick.com/api/v2/channels/<slug>` → `chatroom.id`, `user.profile_pic`, `followers_count` (строка!), `livestream`, `follower_badges`/`subscriber_badges`. Через системный **curl** (kick.com режет reqwest по TLS-отпечатку; эмпирика 2026-12-18/19). Все curl-спавны (`api.rs` ×2, `realtime.rs` fallback) на Windows идут с флагом `CREATE_NO_WINDOW` (`infrastructure::process`) — консольное окно не вспыхивает при подключении.
 - Realtime-конфиг: `POST https://web.kick.com/api/v1/realtime/connection`, тело `{"client":{"id":"<uuid>","type":"web"},"capabilities":{"accepted_providers":[{"provider":"pusher"},{"provider":"centrifugo"}]}}` → URL `wss://realtime.<region>.platform.kick.com/connection/websocket`. **web.kick.com reqwest пропускает** (проба 2026-12-19: HTTP 200) — reqwest основной, curl — fallback.
 - Токен: `POST https://web.kick.com/api/v1/realtime/auth/connection`, `{"client_id":"<тот же uuid>"}` → guest-JWT (`sub:"guest:<uuid>"`, ttl 2700 с, аккаунт не нужен).
 

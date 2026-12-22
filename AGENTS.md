@@ -24,7 +24,7 @@ povly-stream/
 │   ├── app/              # каркас приложения: tokio-рантайм, хаб, окно (глобалы GPUI)
 │   ├── chat/             # ядро чата (фича): модели, порт ChatTransport, хаб
 │   ├── emotes/           # смайлы BTTV/7TV/FFZ: модели, порт EmoteProvider, кеш (память+диск)
-│   ├── infrastructure/   # кросс-модульная инфраструктура: логирование, HTTP-мост gpui→reqwest, открытие ссылок, проверка/установка обновлений
+│   ├── infrastructure/   # кросс-модульная инфраструктура: логирование, HTTP-мост gpui→reqwest, открытие ссылок, проверка/установка обновлений, спавн процессов без консоли (CREATE_NO_WINDOW)
 │   ├── kick/             # адаптер Kick: публичный API канала + Centrifugo-транспорт чата (гостевой JWT), фикстуры
 │   ├── state/            # AppState: сообщения + статусы связей (Entity)
 │   ├── twitch/           # адаптер Twitch (IRC twitch-irc, Helix REST, EventSub WS) — единственный знающий API Twitch
@@ -65,7 +65,7 @@ povly-stream/
 | `src/youtube/` | YouTube-чат (innertube, без токена): `bootstrap.rs` → `transport.rs` (порт `ChatTransport`), модели, фикстуры |
 | `src/kick/` | Kick-чат: `api.rs` + `realtime.rs` (публичный API, guest-JWT) → Centrifugo-транспорт `transport.rs` |
 | `src/vk/` | VK Видео Live: `transport.rs` — Centrifugo v2, чтение анонимно |
-| `src/infrastructure/` | `logging.rs` — логи (tracing + мост `log`); `http_client.rs` — HTTP-мост gpui→reqwest; `opener.rs` — открытие ссылок; `update_check.rs`/`updater.rs` — проверка и установка обновлений |
+| `src/infrastructure/` | `logging.rs` — логи (tracing + мост `log`); `http_client.rs` — HTTP-мост gpui→reqwest; `opener.rs` — открытие ссылок; `update_check.rs`/`updater.rs` — проверка и установка обновлений; `process.rs` — спавн дочерних процессов без консольных окон (CREATE_NO_WINDOW) |
 | `Cargo.toml` | Манифест пакета: имя, версия, зависимости |
 | `opencode.json` | Конфигурация MCP-серверов проекта |
 

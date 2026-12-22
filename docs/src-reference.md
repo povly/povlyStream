@@ -82,7 +82,7 @@ src/
 | `Author` (`display_name()`, `is_moderator()`) | богатая модель автора | бейджи/цвет приходят из адаптеров |
 | `Badge { kind, version, image }` / `BadgeImage` | бейдж автора: тип + версия тега (`subscriber/12` — тиры сабов 1–24) + картинка/тултип | Task 18: rich-структура вместо плоского enum |
 | `BadgeSet`/`BadgeVersion`, `resolve_badge_image` | наборы бейджей платформы (Helix `chat/badges/*`); резолв: канальные перекрывают глобальные, точная версия — иначе первая | чистая функция — тесты без сети |
-| `ChatEvent` | Message / System (+ `accent`) / Connected / Disconnected / `MessageDeleted` / `PlatformStatus` / `SuperChat` | lifecycle синтезирует хаб; SuperChat (Task 20) — структурированная сумма с цветом уровня YouTube |
+| `ChatEvent` | Message / System (+ `accent`) / Connected / Disconnected / `MessageDeleted` / `PlatformStatus` / `SuperChat` / `Ended` | lifecycle синтезирует хаб; SuperChat (Task 20) — структурированная сумма с цветом уровня YouTube; `Ended` — терминальный сигнал транспорта (стрим завершён платформой), хаб закрывает связь без переподключения |
 
 ## `src/chat/transport.rs` — порт
 
@@ -91,6 +91,7 @@ src/
 | `trait ChatTransport` (`connect`/`disconnect`/`send`/`next_event`) | порт; `send` → `Unsupported` до фазы авторизации | DIP; `next_event` блокируется — только из tokio-задачи |
 | `TransportError` | Unsupported / NotConnected / AlreadyConnected / Connection | типизированные ошибки адаптеров |
 | `next_event → None` | поток завершён | хаб перезапускает связь с backoff |
+| `next_event → Ended` | терминальное событие перед `None` (стрим завершён платформой) | содержательный конец стрима: хаб завершает связь **без** переподключения (фабрика не вызывается); `Connected`/`Disconnected` по-прежнему синтезирует хаб |
 | `MockTransport` | мок-скрипт для тестов | тесты без сети |
 
 ## `src/chat/hub.rs` — хаб
@@ -98,6 +99,8 @@ src/
 Актор на связь: задача-владелец транспорта `select`-ит команды (Send/Disconnect) и
 `next_event`. `Connected/Disconnected` синтезирует хаб (парность гарантируется);
 обрыв/неудачный connect → backoff (1 c → ×2 → 30 c, `Backoff::test` — 10 мс в тестах).
+Исключение — `Ended` (стрим завершён платформой): терминальное событие форвардится
+в UI, за ним парный `Disconnected`, связь закрывается без переподключения.
 `handle_cmd_while_offline` — Disconnect в offline-фазе не теряется. Подробная схема —
 `docs/ui.md` §6.
 
@@ -118,14 +121,14 @@ src/
 | `bootstrap.rs::bootstrap(target, http)` | GET `watch?v=` или `/@handle/live`; скан `ytInitialData`/`ytcfg` подсчётом скобок (не жадный regex); cookie `CONSENT=YES+` | без токена; лимит тела 16 МБ |
 | `models.rs::normalize_input` | video id (11 симв.) / `@хэндл` / URL → `YoutubeTarget` | три формы ввода пользователя |
 | `models.rs` (renderer'ы) | `LiveChatTextMessageRenderer` (+header-форма), PaidMessage/PaidSticker/Membership — `#[serde(default)]`; `id` renderer'а + `authorBadges`/`badges` (Task 20) | неполные ответы не роняют парсер; бейджи → доменный `Badge` |
-| `transport.rs::YouTubeChatTransport` | polling `get_live_chat`, пауза **ровно `timeoutMs`** (дедлайн между `next_event`); суперчат/стикер → `SuperChat` (сумма + цвет уровня `superchat_color`), мембершип → System; пустой `continuations` → None; невалидный токен → re-bootstrap | темпом управляет сервер YouTube |
+| `transport.rs::YouTubeChatTransport` | polling `get_live_chat`, пауза **ровно `timeoutMs`** (дедлайн между `next_event`); суперчат/стикер → `SuperChat` (сумма + цвет уровня `superchat_color`), мембершип → System; пустой `continuations` → `Ended` затем `None` (без переподключения); временные ошибки poll — in-place retry (`RetryPolicy` 1с/2с/4с, бюджет 3), невалидный токен → re-bootstrap (лимит 3 подряд, пауза после = последний `timeoutMs`); общий HTTP-клиент фабрики (`with_client`) вместо сборки на каждый reconnect | темпом управляет сервер YouTube; обрыв сети переживается без «переподключено» в UI |
 
 ## `src/kick/` — Kick
 
 | Элемент | Что делает | Почему так |
 |---------|-----------|------------|
-| `api.rs::KickApi` | `chatroom_id` + `channel_profile` (`GET /api/v2/channels/<slug>`: аватар, followers, livestream); **через системный curl** (`tokio::process`) | WAF Kick блокирует reqwest на kick.com по TLS-отпечатку (эмпирика 2026-12-18/19) |
-| `realtime.rs::KickRealtimeApi` | `resolve_connection` (WS-URL) + `guest_token` (JWT 45 мин) — `web.kick.com/api/v1/realtime/*`; reqwest-основной, curl-fallback; uuid client_id без зависимостей; JWT не логируется | web.kick.com reqwest пропускает (проба 2026-12-19); full-протокол — `docs/research/api-notes.md` |
+| `api.rs::KickApi` | `chatroom_id` + `channel_profile` (`GET /api/v2/channels/<slug>`: аватар, followers, livestream); **через системный curl** (`tokio::process`, флаг `CREATE_NO_WINDOW` — без вспышки консоли на Windows) | WAF Kick блокирует reqwest на kick.com по TLS-отпечатку (эмпирика 2026-12-18/19) |
+| `realtime.rs::KickRealtimeApi` | `resolve_connection` (WS-URL) + `guest_token` (JWT 45 мин) — `web.kick.com/api/v1/realtime/*`; reqwest-основной, curl-fallback (с `CREATE_NO_WINDOW`); uuid client_id без зависимостей; JWT не логируется | web.kick.com reqwest пропускает (проба 2026-12-19); full-протокол — `docs/research/api-notes.md` |
 | `transport.rs::KickChatTransport` | Centrifugo-WS: connect/subscribe `chatrooms.<id>.v2` + `channel.<id>` (live) + `chatroom_<id>` (подарки/награды, Task 19), ping `{}`↔`{}`, refresh JWT, коды закрытия; `ChatMessageEvent`/`MessageDeleted`/`Subscription`/`UserBanned` + подарки/пины → System с акцентом (lenient-парсеры); emote-токены `[emote:<id>:<name>]` → `fullsize`; Origin+UA на handshake | гостевой протокол без аккаунта (KICK.md §6.1, живая проба 2026-12-19); native-tls для WS (kickterino) |
 
 ## `src/vk/` — VK Видео Live
@@ -152,7 +155,7 @@ src/
 | Элемент | Что делает | Почему так |
 |---------|-----------|------------|
 | `ChatMessageView` | строка UI: платформа, канал, автор, `author_login`/`author_id` (досье), цвет, текст, сегменты смайлов, время, system, `badges` (Task 18), `superchat` (Task 20), `message_id` (Task 17) | render только отрисовывает — всё подготовлено заранее |
-| `AppState::apply(&ChatEvent)` | единственная точка входа сетевых данных (включая удаление по id и суперчат-плашки) | фильтрация по вкладкам — при построении дерева |
+| `AppState::apply(&ChatEvent)` | единственная точка входа сетевых данных (включая удаление по id, суперчат-плашки и `Ended` → системное «Стрим завершён» без смены статуса связи) | фильтрация по вкладкам — при построении дерева |
 | `set_global_badges / set_channel_badges` | кеш наборов бейджей Twitch (Task 18); история перевычисляет картинки | паттерн `set_emote_dictionary` — наборы приходят позже сообщений |
 | `set_suspicious / suspicious_for / twitch_channel_ids` | статусы EventSub → карточка; дренаж узнанных каналов | контроллер досье в `app/mod.rs` |
 | `links: [LinkState; N]` | статусы связей сайдбара | точка честная: из pump, не по факту клика |
@@ -163,6 +166,7 @@ src/
 |---------|-----------|------------|
 | `logging.rs` | `LogTracer` + `EnvFilter` (`RUST_LOG`, default debug) + `set_global_default` | один бэкенд на gpui-`log` и наш `tracing` |
 | `http_client.rs` | мост gpui `http_client` → reqwest | `img(url)` gpui качает тем же клиентом, что и адаптеры |
+| `process.rs` | `no_window`/`no_window_tokio` + `CREATE_NO_WINDOW`: спавн дочерних процессов (curl Kick, certutil/tar обновления, explorer) без консольных окон на Windows, no-op на других ОС | вспышки консоли на пару секунд при подключении/обновлении раздражали стримера |
 
 ## `src/ui/main.rs` — корневой view
 
@@ -170,7 +174,7 @@ src/
 |---------|-----------|------------|
 | `BaseRender` (`state`, `tab`, `chat_only`, `window_handle`, ленивые инпуты) | корень; pump `cx.spawn`: recv → `apply` → notify; Connected/Disconnected → toast через `update_window` | render — чистая функция; клоны entity уходят в замыкания |
 | `connect_button` | Offline/Connecting/Online/Disconnecting: «Подключить» (пустой канал → Warning), во время Connecting — красная «Отключить» (запрос 2026-12-18), «Отключение…» | hub.disconnect работает и в offline-фазе хаба |
-| `transport_factory` | Twitch → irc; YouTube → innertube (`default()`); Kick → Centrifugo; VkLive → Centrifugo | конкретные типы — в Composition Root ветки фабрики |
+| `transport_factory` | Twitch → irc; YouTube → innertube (общий HTTP-клиент строится один раз на фабрику, reconnect клонирует `with_client(http.clone())`; ошибка сборки — fallback на `new()`); Kick → Centrifugo; VkLive → Centrifugo | каждый reconnect внутри связи не собирает новый TLS-клиент; конкретные типы — в Composition Root ветки фабрики |
 | `tab_button` | вкладки `Tab::All` + по платформе | активная подчёркивается цветом платформы |
 | `chat_only` | сайдбар/вкладки исключаются из дерева | state-driven вёрстка |
 
