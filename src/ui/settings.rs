@@ -11,6 +11,7 @@
 //! `<config>/povly-stream/twitch.json`.
 
 use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{
 	Theme, ThemeMode, TitleBar, WindowExt, button::Button, label::Label,
 	notification::NotificationType, switch::Switch,
@@ -52,10 +53,12 @@ impl Default for SettingsView {
 impl Render for SettingsView {
 	fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let theme_colors = &cx.theme().colors;
-		let (background, foreground, muted) = (
+		let (background, foreground, muted, link, link_hover) = (
 			theme_colors.background,
 			theme_colors.foreground,
 			theme_colors.muted_foreground,
+			theme_colors.link,
+			theme_colors.link_hover,
 		);
 
 		let view = cx.entity();
@@ -174,12 +177,55 @@ impl Render for SettingsView {
 						tracing::debug!(url = %url, "[ui.settings] открытие ссылки контакта");
 						crate::infrastructure::opener::open_in_browser(&url);
 					})
-					.text_color(rgb(0x3B82F6))
+					.text_color(link)
 					.underline()
-					.hover(|style| style.bg(rgba(0x3B82F620)))
+					.hover(move |style| {
+						style
+							.text_color(link_hover)
+							.bg(crate::ui::views::chat_panel::link_hover_bg(link))
+					})
 					.child(label),
 			);
 		}
+
+		// Настройки чата (запрос 2026-12-22): размер текста сообщений.
+		// Ник для упоминаний не настраивается (фидбек 2026-12-22) —
+		// выводится автоматически из подключённых Twitch-каналов.
+		let current_size = cx
+			.global::<crate::ui::preferences::ChatPrefsGlobal>()
+			.prefs
+			.read(cx)
+			.text_size;
+		let mut chat_size_row = div().flex().flex_row().gap_1().items_center();
+		for size in crate::ui::preferences::ChatTextSize::ALL {
+			let size_label = match size {
+				crate::ui::preferences::ChatTextSize::Small => t!("settings.chat.size.small"),
+				crate::ui::preferences::ChatTextSize::Normal => t!("settings.chat.size.normal"),
+				crate::ui::preferences::ChatTextSize::Large => t!("settings.chat.size.large"),
+			};
+			// Активный размер помечаем галочкой в тексте — контраст
+			// кнопок не трогаем (тема сама различает primary/secondary).
+			let label = if size == current_size {
+				format!("✓ {size_label}")
+			} else {
+				size_label.to_string()
+			};
+			chat_size_row = chat_size_row.child(
+				Button::new(format!("chat-size-{:?}", size))
+					.label(label)
+					.on_click(move |_, _, cx| {
+						crate::ui::preferences::update_global(cx, |prefs| {
+							prefs.text_size = size;
+						});
+					}),
+			);
+		}
+		let chat_section = div()
+			.flex()
+			.flex_col()
+			.gap_1()
+			.child(div().text_color(muted).child(t!("settings.chat.text_size")))
+			.child(chat_size_row);
 
 		// Обновления (infrastructure/updater.rs): проверка по кнопке и
 		// установка с учётом способа установки — portable: самообновление,
@@ -620,72 +666,101 @@ impl Render for SettingsView {
 			// TitleBar обязателен в дереве: он рисует контролы окна
 			// (закрыть/растянуть); window_options только отдаёт ему drag.
 			.child(TitleBar::new().child(Label::new(t!("settings.title"))))
+			// Вся страница скроллится с видимым скроллбаром (фидбек
+			// 2026-12-22: overflow_y_scroll рисовал полосу невидимой).
 			.child(
 				div()
-					.flex()
-					.flex_col()
+					.id("settings-scroll")
 					.flex_1()
 					.min_h_0()
-					.p_4()
-					.gap_3()
-					.text_color(foreground)
+					.overflow_y_scrollbar()
 					.child(
 						div()
 							.flex()
-							.flex_row()
-							.items_center()
-							.gap_2()
-							.child(dark_switch)
+							.flex_col()
+							.p_4()
+							.gap_3()
+							.text_color(foreground)
 							.child(
 								div()
-									.text_color(foreground)
-									.child(t!("settings.theme.dark_switch")),
-							),
-					)
-					.child(div().text_color(muted).child(t!("settings.section.themes")))
-					.child(
-						div()
-							.id("themes-list")
-							.flex_1()
-							.overflow_y_scroll()
-							.child(grid),
-					)
-					.child(div().text_color(muted).child(t!(
-						"settings.section.updates",
-						version = env!("CARGO_PKG_VERSION")
-					)))
-					.child(updates_row)
-					.child(
-						div()
-							.text_color(muted)
-							.child(t!("settings.section.diagnostics")),
-					)
-					.child(
-						div()
-							.flex()
-							.flex_row()
-							.gap_2()
-							.child(copy_logs_button)
-							.child(save_logs_button),
-					)
-					.child(
-						div()
-							.text_color(muted)
-							.child(t!("settings.section.contacts")),
-					)
-					.child(contacts_list),
+									.flex()
+									.flex_row()
+									.items_center()
+									.gap_2()
+									.child(dark_switch)
+									.child(
+										div()
+											.text_color(foreground)
+											.child(t!("settings.theme.dark_switch")),
+									),
+							)
+							.child(div().text_color(muted).child(t!("settings.section.themes")))
+							// Скролл всей страницы — списку тем он больше не нужен
+							// (вложенные скроллы перехватывают колесо мыши).
+							.child(grid)
+							.child(div().text_color(muted).child(t!("settings.section.chat")))
+							.child(chat_section)
+							.child(div().text_color(muted).child(t!(
+								"settings.section.updates",
+								version = env!("CARGO_PKG_VERSION")
+							)))
+							.child(updates_row)
+							.child(
+								div()
+									.text_color(muted)
+									.child(t!("settings.section.diagnostics")),
+							)
+							.child(
+								div()
+									.flex()
+									.flex_row()
+									.gap_2()
+									.child(copy_logs_button)
+									.child(save_logs_button),
+							)
+							.child(
+								div()
+									.text_color(muted)
+									.child(t!("settings.section.contacts")),
+							)
+							.child(contacts_list),
+					),
 			)
 	}
 }
 
-/// Открыть отдельное окно настроек (можно несколько — каждое независимо).
+/// Открыть отдельное окно настроек (можно несколько — каждые независимо).
+/// Компактное окно по центру основного (фидбек 2026-12-22): ширина 500
+/// по умолчанию, высота 680 — влезает на большинство экранов; контент
+/// скроллится целиком (см. render), окно можно растянуть.
 pub fn open_settings_window(cx: &mut App) {
 	tracing::info!("[ui.settings] открытие окна настроек");
-	let mut options = TitleBar::window_options();
-	// Тот же app_id, что у главного окна: таскбар группирует все окна
-	// приложения под одной иконкой (см. app/mod.rs).
+	let mut options = centered_window_options(cx, 500.0, 680.0);
 	options.app_id = Some("povly-stream".into());
 	open_window(options, cx, |_, cx| cx.new(|_| SettingsView::new())).detach_and_log_err(cx);
+}
+
+/// Варианты окна с bounds по центру главного окна (первого в списке):
+/// общий хелпер дополнительных окон — настройки, история сессии.
+/// Главное окно открывается при старте раньше всех дополнительных,
+/// поэтому `windows().first()` — оно.
+pub(crate) fn centered_window_options(cx: &mut App, width: f32, height: f32) -> WindowOptions {
+	let mut options = TitleBar::window_options();
+	if let Some(main) = cx.windows().first()
+		&& let Ok(main_bounds) = main.update(cx, |_, window, _| window.bounds())
+	{
+		let center_x = main_bounds.origin.x + main_bounds.size.width / 2.0;
+		let center_y = main_bounds.origin.y + main_bounds.size.height / 2.0;
+		let origin_x = (center_x - px(width / 2.0)).max(px(0.0));
+		let origin_y = (center_y - px(height / 2.0)).max(px(0.0));
+		options.window_bounds = Some(WindowBounds::Windowed(Bounds {
+			origin: point(origin_x, origin_y),
+			size: size(px(width), px(height)),
+		}));
+	} else {
+		tracing::debug!("[ui.settings] главное окно не найдено — окно в дефолтной позиции");
+	}
+	options
 }
 
 /// Уведомление в конкретное окно из фоновой задачи обновления.

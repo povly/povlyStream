@@ -493,6 +493,16 @@ impl AppState {
 		ids
 	}
 
+	/// Логины подключённых Twitch-каналов (ключи карты login → user id;
+	/// канал попадает сюда, когда от него пришло первое сообщение).
+	/// Фидбек 2026-12-22: упоминания @логин подсвечиваются автоматически —
+	/// «свой ник» это логин канала, настраивать вручную не нужно.
+	pub fn twitch_channel_logins(&self) -> Vec<String> {
+		let mut logins: Vec<String> = self.twitch_channel_ids.keys().cloned().collect();
+		logins.sort();
+		logins
+	}
+
 	/// Применить событие хаба к состоянию. Логи отбраковки — WARN.
 	pub fn apply(&mut self, event: &ChatEvent) {
 		match event {
@@ -691,53 +701,6 @@ impl AppState {
 				});
 			}
 		}
-	}
-
-	/// Демо-сообщения: чтобы UI был живым до первого реального подключения
-	/// (сценарий из docs/ui.md; заменяется событиями хаба).
-	pub fn with_demo(mut self) -> Self {
-		for (platform, author, color, text) in [
-			(
-				Platform::Twitch,
-				"povly".to_owned(),
-				Some("#0000FF"),
-				t!("state.demo.streamer_text").to_string(),
-			),
-			(
-				Platform::YouTube,
-				t!("state.demo.author_youtube").to_string(),
-				None,
-				t!("state.demo.youtube_text").to_string(),
-			),
-			(
-				Platform::Kick,
-				"streamfan".to_owned(),
-				Some("#53FC18"),
-				t!("state.demo.kick_text").to_string(),
-			),
-			(
-				Platform::Twitch,
-				t!("state.demo.author_moderator").to_string(),
-				Some("#1E90FF"),
-				t!("state.demo.moderator_text").to_string(),
-			),
-		] {
-			self.push_view(
-				platform,
-				String::new(),
-				author.clone(),
-				author,
-				None,
-				color.map(|c| c.to_owned()),
-				text,
-				false,
-				false,
-				Vec::new(),
-				Vec::new(),
-				Vec::new(),
-			);
-		}
-		self
 	}
 }
 

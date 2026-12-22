@@ -229,6 +229,32 @@ pub(crate) struct KickBadgeV2 {
 	/// Месяцы подписки у саб-бейджа (lenient: формат не зафиксирован).
 	#[serde(default)]
 	pub count: Option<u64>,
+	/// Прямая ссылка на картинку канального/глобального бейджа
+	/// (KICK.md §6.2: `badges_v2` несёт `image_url` — рендерим сразу,
+	/// каталог не нужен; фидбек 2026-12-22 «иконки перед ником не те»).
+	#[serde(default)]
+	pub image_url: Option<String>,
+	/// `metadata {level}` — уровень зрителя (фидбек 2026-12-22).
+	/// Картинки у уровня нет: Kick рисует SVG в вебе сам; у нас —
+	/// медаль + «Уровень N» в тултипе.
+	#[serde(default)]
+	pub metadata: Option<KickBadgeMetadata>,
+}
+
+/// `metadata` бейджа badges_v2: пока известен только `level`
+/// (число или строка — lenient, формат не зафиксирован).
+#[derive(Debug, Clone, Deserialize, Default)]
+pub(crate) struct KickBadgeMetadata {
+	#[serde(default)]
+	pub level: Option<serde_json::Value>,
+}
+
+impl KickBadgeV2 {
+	/// Уровень зрителя из metadata.level (число или строка).
+	fn level(&self) -> Option<u64> {
+		let value = self.metadata.as_ref()?.level.as_ref()?;
+		value.as_u64().or_else(|| value.as_str()?.parse().ok())
+	}
 }
 
 /// `data` `MessageDeletedEvent` (Pusher-эпоха: `DeleteMessageEvent`).
@@ -467,7 +493,24 @@ fn map_badges(
 					.as_deref()
 					.filter(|t| !t.is_empty())
 					.unwrap_or(&badge.name);
-				map_badge_classic(kind, badge.count)
+				let mut mapped = map_badge_classic(kind, badge.count);
+				// Картинка бейджа из tags_v2 (фидбек 2026-12-22): канальные
+				// и глобальные бейджи Kick несут готовый `image_url` —
+				// рисуем его, каталог (как у Twitch) не нужен.
+				if let Some(url) = badge.image_url.as_deref().filter(|url| !url.is_empty()) {
+					mapped.image = Some(BadgeImage {
+						url: url.to_owned(),
+						title: badge.name.clone(),
+					});
+				}
+				// Уровень зрителя (фидбек 2026-12-22): картинки нет —
+				// рендерится медалью вида «Уровень N» (role_icon_specs).
+				if mapped.image.is_none()
+					&& let Some(level) = badge.level()
+				{
+					mapped.kind = BadgeKind::Other(format!("level-{level}"));
+				}
+				mapped
 			})
 			.collect()
 	} else {
@@ -1526,6 +1569,8 @@ async fn refresh_token(state: &mut Connected) -> bool {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::chat::models::BadgeKind;
+	use std::collections::HashMap;
 
 	fn unwrap_message(event: &ChatEvent) -> (&str, &str, &crate::chat::models::Author) {
 		let ChatEvent::Message(message) = event else {
@@ -1540,6 +1585,65 @@ mod tests {
 		};
 		assert_eq!(*platform, Platform::Kick);
 		text.clone()
+	}
+
+	#[test]
+	fn badges_v2_maps_image_url_and_viewer_level() {
+		// Фидбек 2026-12-22: канальный бейдж badges_v2 несёт готовый
+		// `image_url` — рисуем его без каталога; у уровня зрителя
+		// картинки нет — kind `level-N` (медаль + «Уровень N»).
+		let identity = Identity {
+			color: None,
+			badges: Vec::new(),
+			badges_v2: vec![
+				KickBadgeV2 {
+					name: "GoldenK".to_owned(),
+					badge_type: None,
+					selected: Some(true),
+					count: None,
+					image_url: Some(
+						"https://ext.cdn.kick.com/chat/badges/GoldenK_019f.png".to_owned(),
+					),
+					metadata: None,
+				},
+				KickBadgeV2 {
+					name: "Level52".to_owned(),
+					badge_type: None,
+					selected: Some(true),
+					count: None,
+					image_url: None,
+					metadata: Some(KickBadgeMetadata {
+						level: Some(serde_json::json!(52)),
+					}),
+				},
+				KickBadgeV2 {
+					name: "Скрытый".to_owned(),
+					badge_type: None,
+					selected: Some(false),
+					count: None,
+					image_url: Some("https://example/hidden.png".to_owned()),
+					metadata: None,
+				},
+			],
+		};
+
+		let badges = map_badges(&identity, &HashMap::new());
+		assert_eq!(badges.len(), 2, "selected:false скрыт");
+
+		assert_eq!(
+			badges[0]
+				.image
+				.as_ref()
+				.expect("канальный бейдж с картинкой")
+				.url,
+			"https://ext.cdn.kick.com/chat/badges/GoldenK_019f.png"
+		);
+		assert!(
+			matches!(&badges[1].kind, BadgeKind::Other(name) if name == "level-52"),
+			"уровень зрителя → kind level-52, kind: {:?}",
+			badges[1].kind
+		);
+		assert!(badges[1].image.is_none(), "у уровня нет картинки");
 	}
 
 	#[test]

@@ -1,6 +1,7 @@
 //! Вью-модели UI: вкладки-фильтры и утилиты отображения.
 
 use crate::ui::platforms::Platform;
+use rust_i18n::t;
 
 /// Активная вкладка-фильтр списка сообщений. Enum, а не `Option<Platform>`:
 /// «Все» — отдельное осмысленное состояние, матч исчерпывающий.
@@ -22,10 +23,29 @@ impl Tab {
 	/// Текст вкладки.
 	pub fn label(self) -> String {
 		match self {
-			Tab::All => "Все".to_owned(),
+			// Локализация (запрос 2026-12-22): хардкод «Все» не переводился.
+			Tab::All => t!("tabs.all").to_string(),
 			Tab::Channel(platform) => platform.label().to_owned(),
 		}
 	}
+}
+
+/// Упоминание ли это зрителя (запрос 2026-12-22): токен `@nick`,
+/// возможно с висячей пунктуацией (`,.` и т.п.), сравнение без
+/// регистра. Пустой ник — никогда не упоминание (чтобы пустая
+/// настройка не подсвечивала весь чат). Чистая функция — тесты ниже.
+pub fn is_mention_token(token: &str, nick: &str) -> bool {
+	let nick = nick.trim();
+	if nick.is_empty() {
+		return false;
+	}
+	let mut word = token.trim_matches(|c: char| c.is_whitespace() || c.is_ascii_punctuation());
+	if let Some(stripped) = word.strip_prefix('@') {
+		word = stripped;
+	}
+	// После среза пунктуации токен может опустеть («@», «!») —
+	// пустое слово ником быть не может.
+	!word.is_empty() && word.eq_ignore_ascii_case(nick)
 }
 
 /// Принадлежит ли сообщение этому зрителю (карточка, Task 19): по user id
@@ -104,5 +124,57 @@ mod tests {
 			"viewer42"
 		));
 		assert!(!message_belongs_to_viewer(&row("", None), None, ""));
+	}
+
+	#[test]
+	fn mention_token_matches_nick_case_insensitive() {
+		// Запрос 2026-12-22: @упоминания зрителя — без регистра, с @ или без.
+		use super::is_mention_token;
+
+		assert!(is_mention_token("@povly", "povly"));
+		assert!(is_mention_token("@PovLy", "povly"), "регистр не важен");
+		assert!(is_mention_token("povly", "povly"), "токен без @ — тоже ник");
+	}
+
+	#[test]
+	fn mention_token_trims_trailing_punctuation() {
+		// Запрос 2026-12-22: висячая пунктуация не ломает совпадение.
+		use super::is_mention_token;
+
+		assert!(is_mention_token("@povly,", "povly"), "запятая после ника");
+		assert!(is_mention_token("@povly!", "povly"), "восклицательный знак");
+		assert!(is_mention_token("@povly.", "povly"), "точка после ника");
+	}
+
+	#[test]
+	fn mention_token_rejects_partial_and_empty_nick() {
+		// Запрос 2026-12-22: частичное совпадение — не упоминание;
+		// пустой/пробельный ник выключает подсветку полностью.
+		use super::is_mention_token;
+
+		assert!(!is_mention_token("@povlyfan", "povly"), "подстрока ника");
+		assert!(!is_mention_token("@", "povly"), "голый @");
+		assert!(!is_mention_token("@povly", ""), "пустой ник");
+		assert!(!is_mention_token("@povly", "   "), "пробельный ник");
+		assert!(!is_mention_token("не_ник", "povly"), "обычное слово");
+	}
+
+	#[test]
+	fn mention_token_inside_word_is_not_a_mention() {
+		// Запрос 2026-12-22: @в середине слова (email-подобное) — не упоминание:
+		// слово-токен «mail@povly» не равно нику после среза пунктуации.
+		use super::is_mention_token;
+
+		assert!(!is_mention_token("mail@povly", "povly"));
+	}
+
+	#[test]
+	fn tab_all_label_is_localized_not_raw_key() {
+		// Запрос 2026-12-22: «Все» локализовано (tabs.all); сырой ключ
+		// в метке — признак отсутствующей записи в локалях.
+		let label = Tab::All.label();
+		assert!(!label.is_empty(), "метка вкладки пуста");
+		assert_ne!(label, "tabs.all", "ключ локализации не подставился");
+		assert!(!Tab::Channel(Platform::Twitch).label().is_empty());
 	}
 }

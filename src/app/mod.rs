@@ -220,8 +220,10 @@ pub fn run() {
 				std::mem::forget(subscription);
 			}
 
-			// 3. Состояние приложения (демо-сообщения до первого подключения).
-			let state_entity = cx.new(|_| AppState::new().with_demo());
+			// 3. Состояние приложения: пустой журнал — живые сообщения
+			// приходят от подключённых платформ (демо-чат убран,
+			// фидбек 2026-12-22).
+			let state_entity = cx.new(|_| AppState::new());
 			cx.set_global(StateGlobal {
 				state: state_entity,
 			});
@@ -256,6 +258,16 @@ pub fn run() {
 			}
 			cx.set_global(helix_global);
 			spawn_helix_controller(cx);
+
+			// 3.3. Настройки чата (запрос 2026-12-22): ник упоминаний +
+			// размер текста, отдельный глобал (ARCHITECTURE: state→ui
+			// не тиражируем). chat.json может отсутствовать — норма.
+			let chat_prefs = crate::ui::preferences::load();
+			let chat_prefs_entity = cx.new(|_| chat_prefs);
+			cx.set_global(crate::ui::preferences::ChatPrefsGlobal {
+				prefs: chat_prefs_entity,
+			});
+			tracing::debug!("[app.init] настройки чата загружены");
 
 			// Смоулы — контент стримерского чата, а не декорация интерфейса:
 			// системная настройка «уменьшить движение» (GNOME enable-animations,

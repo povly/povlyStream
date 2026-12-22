@@ -39,6 +39,11 @@ mod tests {
 			"icons/badge-check.svg",
 			"icons/heart.svg",
 			"icons/award.svg",
+			// Замена эмодзи-глифов на Lucide (запрос 2026-12-22):
+			// вкладка-зрители, Kick-шапка (фолловеры/live), empty state.
+			"icons/users.svg",
+			"icons/radio.svg",
+			"icons/messages-square.svg",
 		] {
 			let resolved = AppAssets.load(path).expect("load не должен ошибаться");
 			assert!(

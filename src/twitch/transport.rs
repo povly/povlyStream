@@ -99,6 +99,12 @@ fn map_highlights(source: &IRCMessage, bits: Option<u64>) -> Vec<MessageHighligh
 	if let Some(bits) = bits.filter(|bits| *bits > 0) {
 		highlights.push(MessageHighlight::Cheer { bits });
 	}
+	// Награда за баллы канала (запрос 2026-12-22): PRIVMSG с тегом
+	// `custom-reward-id` — зритель активировал награду с сообщением.
+	if tag("custom-reward-id").is_some() {
+		tracing::debug!("[twitch.transport] хайлайт: награда за баллы канала");
+		highlights.push(MessageHighlight::Reward);
+	}
 	highlights
 }
 
@@ -567,6 +573,29 @@ mod tests {
 		"turbo=0;user-id=100;user-type= ",
 		":cheerer!cheerer@cheerer.tmi.twitch.tv PRIVMSG #povly :Cheer100 отлично!"
 	);
+
+	const PRIVMSG_REWARD: &str = concat!(
+		"@badge-info=;badges=;color=;custom-reward-id=1a2b3c4d-5e6f-7a8b-9c0d-11ee22ff33aa;",
+		"display-name=Rewarded;emotes=;id=fff333;mod=0;room-id=111;subscriber=0;",
+		"tmi-sent-ts=1700000004000;turbo=0;user-id=101;user-type= ",
+		":rewarded!rewarded@rewarded.tmi.twitch.tv PRIVMSG #povly :моя награда!"
+	);
+
+	#[test]
+	fn privmsg_maps_reward_redemption_highlight() {
+		// Запрос 2026-12-22: активация награды за баллы канала — PRIVMSG
+		// с тегом `custom-reward-id` получает хайлайт Reward (в IRC
+		// приходят только награды с текстом зрителя).
+		let event = server_message_to_event(parse_raw(PRIVMSG_REWARD)).expect("Privmsg маппится");
+		let ChatEvent::Message(message) = event else {
+			panic!("ожидали ChatEvent::Message");
+		};
+		assert_eq!(
+			message.highlights(),
+			[MessageHighlight::Reward],
+			"награда за баллы — хайлайт Reward"
+		);
+	}
 
 	#[test]
 	fn privmsg_maps_highlight_tags_and_cheer() {

@@ -155,6 +155,9 @@ impl UserCardView {
 			.user_id
 			.as_deref()
 			.and_then(|id| self.state.read(cx).suspicious_for(id))?;
+		// Красный ошибок темы (запрос 2026-12-22): захардкоженный
+		// 0xE06C5A выбивался из палитры активной темы.
+		let red = cx.theme().colors.red;
 
 		let mut facts = Vec::new();
 		if status.shared_ban_channels > 0 {
@@ -192,7 +195,7 @@ impl UserCardView {
 				.border_1()
 				.border_color(border)
 				.rounded_md()
-				.text_color(rgb(0xE06C5A))
+				.text_color(red)
 				.child(Label::new(t!("card.suspicious.title").to_string()))
 				.children(facts)
 				.into_any_element(),
@@ -213,11 +216,12 @@ fn other_debug(state: &ProfileState) -> &'static str {
 impl Render for UserCardView {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let theme_colors = &cx.theme().colors;
+		let panel = crate::ui::views::chat_panel::PanelColors::from_theme(theme_colors);
 		let (background, foreground, border, muted) = (
-			theme_colors.background,
-			theme_colors.foreground,
-			theme_colors.border,
-			theme_colors.muted_foreground,
+			panel.background,
+			panel.foreground,
+			panel.border,
+			panel.muted_foreground,
 		);
 
 		// История сообщений сессии: свежие сверху, до 20 строк. Снимок
@@ -279,7 +283,9 @@ impl Render for UserCardView {
 				.child(t!("card.profile.loading").to_string())
 				.into_any_element(),
 			ProfileState::Failed(reason) => div()
-				.text_color(rgb(0xE06C5A))
+				// Красный ошибок темы: захардкоженный 0xE06C5A не
+				// согласовывался с палитрой (запрос 2026-12-22).
+				.text_color(panel.red)
 				.child(t!("card.profile.failed", reason = reason).to_string())
 				.into_any_element(),
 			ProfileState::Loaded(user) => {
@@ -350,6 +356,7 @@ impl Render for UserCardView {
 					.child(t!("card.history.empty").to_string()),
 			);
 		} else {
+			let chat_prefs = crate::ui::preferences::chat_render_prefs(cx);
 			for message in history {
 				history_list = history_list.child(
 					div()
@@ -359,8 +366,8 @@ impl Render for UserCardView {
 						.child(div().text_color(muted).child(message.time.clone()))
 						.child(crate::ui::views::chat_panel::message_body(
 							&message,
-							foreground,
-							border,
+							panel,
+							&chat_prefs,
 							crate::ui::views::chat_panel::space_width(window),
 							cx,
 							&images,

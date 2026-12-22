@@ -1,3 +1,5 @@
+tabs:
+  all: "Все"
 platform:
   placeholder:
     twitch: "ник канала"
@@ -11,13 +13,6 @@ platform:
     online: "онлайн"
 state:
   stream_ended: "Стрим завершён"
-  demo:
-    streamer_text: "запускаем стрим, всем привет"
-    author_youtube: "Иван"
-    youtube_text: "первый!"
-    kick_text: "привет из кика"
-    author_moderator: "МодераторНика"
-    moderator_text: "напоминаю про правила чата"
 updater:
   available: "Доступна новая версия povly-stream %{tag} — установить можно в настройках, раздел «Обновления»"
   no_tag_name: "в ответе нет tag_name"
@@ -49,6 +44,7 @@ updater:
 chat:
   empty:
     no_messages: "Сообщений пока нет — подключите платформу в сайдбаре"
+    hint: "Новые сообщения появятся здесь автоматически"
   scroll:
     jump_to_latest: "К свежим"
   author:
@@ -62,6 +58,7 @@ chat:
     sub_gifter: "Подарил подписки"
     premium: "Twitch Prime"
     founder: "Основатель канала"
+    level: "Уровень %{level}"
     hype_train: "Хайп-поезд"
     verified: "Проверенный"
     sponsor: "Спонсор канала"
@@ -73,6 +70,7 @@ chat:
     first_message: "Первое сообщение"
     returning_chatter: "Возвращается"
     cheer: "Чир · %{bits}"
+    reward: "Награда"
   event:
     sub: "🌟 %{user} — новая подписка (%{plan}), %{months} мес."
     resub: "🌟 %{user} — %{months} мес. подряд (%{plan})! %{text}"
@@ -118,6 +116,7 @@ main:
   online: "онлайн: %{count}/%{total}"
   tooltip:
     settings: "Настройки"
+    viewers: "Зрителей сейчас"
     chat_only_on: "Только чат"
     chat_only_off: "Показать весь интерфейс"
     locale_switch_to_en: "Переключить на английский"
@@ -153,7 +152,14 @@ settings:
   title: "Настройки"
   theme:
     dark_switch: "Тёмная тема"
+  chat:
+    text_size: "Размер текста сообщений"
+    size:
+      small: "Маленький"
+      normal: "Обычный"
+      large: "Крупный"
   section:
+    chat: "Чат — упоминания и размер текста (сохраняется в chat.json)"
     themes: "Тема оформления — наборы из каталога конфига (povly-stream/themes)"
     updates: "Обновления — текущая версия %{version} (проверка при старте и по кнопке)"
     diagnostics: "Диагностика — последние 500 строк логов для разработчика"

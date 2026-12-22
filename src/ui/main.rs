@@ -20,6 +20,7 @@ use futures::FutureExt as _;
 use rust_i18n::t;
 
 use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::*;
 
 use tokio::sync::mpsc::Receiver;
@@ -420,12 +421,7 @@ impl Render for BaseRender {
 
 		// 3. Цвета активной темы.
 		let theme_colors = &cx.theme().colors;
-		let panel = PanelColors {
-			background: theme_colors.background,
-			border: theme_colors.border,
-			foreground: theme_colors.foreground,
-			muted_foreground: theme_colors.muted_foreground,
-		};
+		let panel = PanelColors::from_theme(theme_colors);
 
 		// 4. Сайдбар: счётчик + ПРОКРУЧИВАЕМЫЙ список карточек платформ.
 		// Платформы будут добавляться (мультиплатформенный мультичат) —
@@ -484,7 +480,11 @@ impl Render for BaseRender {
 					.border_color(panel.border)
 					.rounded_md()
 					.child(status_row)
-					.child(Input::new(&input))
+					// Инпут заблокирован, пока связь активна (фидбек
+					// 2026-12-22): иначе можно поменять канал и подключить
+					// новый, потеряв старое соединение. Редактирование —
+					// только после disconnect.
+					.child(Input::new(&input).disabled(link != LinkState::Offline))
 					.child(connect),
 			);
 		}
@@ -504,7 +504,9 @@ impl Render for BaseRender {
 			.child(platform_list);
 
 		// 5. Вкладки: «Все» + по платформе; активная — с подчёркиванием.
-		// В режиме «только чат» вкладки скрыты.
+		// В режиме «только чат» вкладки скрыты. Горизонтальный скролл
+		// (фидбек 2026-12-22): на узком окне 6 кнопок не влезают —
+		// прокручиваются вбок со скроллбаром вместо выезда за границы.
 		let mut tabs = div().flex().flex_row().gap_1().p_2();
 		let all_tabs = [Tab::All]
 			.into_iter()
@@ -517,22 +519,75 @@ impl Render for BaseRender {
 			};
 			tabs = tabs.child(tab_button(view.clone(), tab, self.tab, live));
 		}
+		let tabs = div()
+			.id("tabs-scroll")
+			.min_w_0()
+			.overflow_x_scrollbar()
+			.child(tabs);
 
 		// Task 15: профиль Kick-канала — строка-шапка под вкладками
 		// (титул, фолловеры, live), только на активной Kick-вкладке.
+		// Lucide-иконки users/radio вместо эмодзи 👥/🔴 (запрос
+		// 2026-12-22); live — фирменный зелёный Kick, закреплён справа
+		// и не сжимается, левая часть переносится и сжимается
+		// (фидбек 2026-12-22: в узком окне шапка вылезала за границы).
 		let kick_header = if self.tab == Tab::Channel(Platform::Kick) {
 			self.kick_profile.as_ref().map(|profile| {
 				let title = profile.title.clone().unwrap_or_default();
-				let followers = profile
-					.followers_count
-					.map(|n| format!(" · 👥 {n}"))
-					.unwrap_or_default();
-				let live_tag = if profile.is_live { " · 🔴 live" } else { "" };
-				div()
+				let followers = profile.followers_count;
+				let is_live = profile.is_live;
+
+				// Левая часть: титул словами (перенос, как в чате) +
+				// фолловеры; сжимается в узком окне (min_w_0 + flex_1).
+				let mut left = div()
+					.flex()
+					.flex_row()
+					.flex_wrap()
+					.items_center()
+					.gap_1()
+					.flex_1()
+					.min_w_0();
+				for word in title.split_whitespace() {
+					left = left.child(word.to_owned());
+				}
+				if let Some(n) = followers {
+					left = left
+						.child(svg().path("icons/users.svg").size(px(12.)))
+						.child(format!("{n}"));
+				}
+
+				let mut row = div()
+					.flex()
+					.flex_row()
+					.items_center()
+					.gap_2()
 					.px_2()
-					.text_size(px(12.))
-					.text_color(rgb(0x808080))
-					.child(format!("{title}{followers}{live_tag}"))
+					.min_w_0()
+					.text_size(px(13.))
+					.text_color(theme_colors.muted_foreground)
+					.child(left);
+				if is_live {
+					let kick_green = rgb(Platform::Kick.color());
+					row = row.child(
+						// Правая часть: live-бейдж не сжимается и не
+						// переносится — заметный сигнал статуса.
+						div()
+							.flex_shrink_0()
+							.flex()
+							.flex_row()
+							.items_center()
+							.gap_1()
+							.text_color(kick_green)
+							.child(
+								svg()
+									.path("icons/radio.svg")
+									.size(px(12.))
+									.text_color(kick_green),
+							)
+							.child("live"),
+					);
+				}
+				row
 			})
 		} else {
 			None
@@ -651,20 +706,28 @@ impl Render for BaseRender {
 			.flex_row()
 			.gap_2()
 			.p_2()
-			.child(div().flex_1().child(Input::new(&message_input)))
+			.min_w_0()
+			.child(div().flex_1().min_w_0().child(Input::new(&message_input)))
 			.child(send);
 
 		// 8. Чат-область: список + поле ввода (в «только чат» — на всю ширину).
+		// min_w_0 по всей цепочке (фидбек 2026-12-22: ниже 300px вкладки
+		// не сжимались и расталкивали колонку за границы окна).
 		let chat_area = div()
 			.flex()
 			.flex_col()
 			.flex_1()
 			.min_h_0()
+			.min_w_0()
 			.child(
 				div()
 					.flex()
 					.flex_col()
-					.child(if self.chat_only { div() } else { tabs })
+					.min_w_0()
+					// Вкладки-фильтры сообщений видны и в режиме «только
+					// чат» (фидбек 2026-12-22): переключение платформ
+					// туда-сюда без выхода из режима.
+					.child(tabs)
 					.children(kick_header),
 			)
 			.child(list)
@@ -1076,12 +1139,22 @@ fn connect_button(
 /// Кнопка вкладки с активным подчёркиванием.
 fn tab_button(view: Entity<BaseRender>, tab: Tab, active: Tab, live: Option<StreamStatus>) -> Div {
 	// Вкладка канала — с иконкой платформы (Task 15.9); «Все» — без.
-	// Task 14: live-стрим — счётчик зрителей в подписи вкладки.
+	// Task 14: live-стрим — счётчик зрителей в подписи вкладки, прямо
+	// внутри кнопки (фидбек 2026-12-22: отдельно от названия нельзя —
+	// «дети» Button рендерятся в корне кнопки и уезжают к её краю,
+	// поэтому счётчик — часть текста кнопки, рядом с названием).
+	let live_viewers = matches!(
+		live,
+		Some(StreamStatus {
+			live: true,
+			viewers: Some(_)
+		})
+	);
 	let label = match live {
 		Some(StreamStatus {
 			live: true,
 			viewers: Some(n),
-		}) => format!("{} · 👁 {n}", tab.label()),
+		}) => format!("{} · {n}", tab.label()),
 		_ => tab.label(),
 	};
 	let button = match tab {
@@ -1089,6 +1162,12 @@ fn tab_button(view: Entity<BaseRender>, tab: Tab, active: Tab, live: Option<Stre
 		Tab::Channel(p) => Button::new(format!("tab-{}", tab.label()))
 			.icon(Icon::default().path(p.icon_path()))
 			.label(label),
+	};
+	// На живой вкладке со зрителями подсказываем, что это за число.
+	let button = if live_viewers {
+		button.tooltip(t!("main.tooltip.viewers"))
+	} else {
+		button
 	};
 	// Активная вкладка — сама кнопка в активном стиле (Task 15.9):
 	// не подчёркивание, а состояние кнопки.

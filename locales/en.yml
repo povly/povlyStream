@@ -1,3 +1,5 @@
+tabs:
+  all: "All"
 platform:
   placeholder:
     twitch: "channel nickname"
@@ -11,13 +13,6 @@ platform:
     online: "online"
 state:
   stream_ended: "Stream ended"
-  demo:
-    streamer_text: "starting the stream, hi everyone"
-    author_youtube: "Ivan"
-    youtube_text: "first!"
-    kick_text: "hi from Kick"
-    author_moderator: "ModeratorNika"
-    moderator_text: "a reminder about the chat rules"
 updater:
   available: "New version povly-stream %{tag} is available — install it in Settings, section “Updates”"
   no_tag_name: "no tag_name in the release response"
@@ -48,7 +43,8 @@ updater:
   run_pkexec: "running pkexec"
 chat:
   empty:
-    no_messages: "No messages yet — connect a platform in the sidebar"
+    no_messages: "No messages yet - connect a platform in the sidebar"
+    hint: "New messages will appear here automatically"
   scroll:
     jump_to_latest: "Jump to latest"
   author:
@@ -62,6 +58,7 @@ chat:
     sub_gifter: "Gifted subs"
     premium: "Twitch Prime"
     founder: "Channel founder"
+    level: "Level %{level}"
     hype_train: "Hype Train"
     verified: "Verified"
     sponsor: "Channel sponsor"
@@ -73,6 +70,7 @@ chat:
     first_message: "First message"
     returning_chatter: "Returning chatter"
     cheer: "Cheer · %{bits}"
+    reward: "Reward"
   event:
     sub: "🌟 %{user} subscribed (%{plan}), %{months} months"
     resub: "🌟 %{user} — %{months} months in a row (%{plan})! %{text}"
@@ -118,6 +116,7 @@ main:
   online: "online: %{count}/%{total}"
   tooltip:
     settings: "Settings"
+    viewers: "Viewers now"
     chat_only_on: "Chat only"
     chat_only_off: "Show full interface"
     locale_switch_to_en: "Switch to English"
@@ -153,7 +152,14 @@ settings:
   title: "Settings"
   theme:
     dark_switch: "Dark theme"
+  chat:
+    text_size: "Message text size"
+    size:
+      small: "Small"
+      normal: "Normal"
+      large: "Large"
   section:
+    chat: "Chat — mentions and text size (stored in chat.json)"
     themes: "Theme — sets from the config catalog (povly-stream/themes)"
     updates: "Updates — current version %{version} (checked at startup and on demand)"
     diagnostics: "Diagnostics — last 500 log lines for the developer"
