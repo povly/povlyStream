@@ -7,6 +7,7 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::tooltip::Tooltip;
@@ -462,11 +463,7 @@ fn emote_element(
 		if request == ImageRequest::Started {
 			start_image_download(cx, images, url, path);
 		}
-		return div()
-			.size(px(28.))
-			.rounded_sm()
-			.bg(skeleton)
-			.into_any_element();
+		return loading_skeleton(format!("emote-skel-{message_id}-{index}"), 28., skeleton);
 	}
 
 	let fallback_code = emote.code().to_owned();
@@ -481,11 +478,7 @@ fn emote_element(
 		.id(format!("emote-{message_id}-{index}"))
 		.size(px(28.))
 		.with_loading(move || {
-			div()
-				.size(px(28.))
-				.rounded_sm()
-				.bg(skeleton)
-				.into_any_element()
+			loading_skeleton(format!("emote-load-{message_id}-{index}"), 28., skeleton)
 		})
 		.with_fallback(move || {
 			div()
@@ -502,6 +495,25 @@ fn emote_element(
 				cx,
 			)
 		})
+		.into_any_element()
+}
+
+/// Заглушка-скелетон на время загрузки картинки/эмодзи: мягкая пульсация
+/// прозрачности вместо статичного бокса (запрос 2026-12-22). Фаза синхронна
+/// у всех заглушек (`repeat_synced`), перерисовки ограничены 30 fps; при
+/// включённом `reduce_motion` анимация отключается сама (gpui).
+fn loading_skeleton(id: impl Into<ElementId>, size: f32, skeleton: Hsla) -> AnyElement {
+	div()
+		.size(px(size))
+		.rounded_sm()
+		.bg(skeleton)
+		.with_animation(
+			id,
+			Animation::new(Duration::from_millis(1200))
+				.repeat_synced()
+				.with_max_fps(30.),
+			move |el, delta| el.opacity(0.45 + 0.4 * (delta * std::f32::consts::PI).sin().abs()),
+		)
 		.into_any_element()
 }
 
@@ -866,11 +878,7 @@ fn badge_image_element(
 		if request == ImageRequest::Started {
 			start_image_download(cx, images, &url, path);
 		}
-		return div()
-			.size(px(18.))
-			.rounded_sm()
-			.bg(skeleton)
-			.into_any_element();
+		return loading_skeleton(format!("badge-skel-{unique_id}"), 18., skeleton);
 	}
 
 	// Фолбэк неудачной картинки — иконка роли (запрос 2026-12-21):
@@ -885,16 +893,11 @@ fn badge_image_element(
 	};
 	let tooltip_url = url.clone();
 	let zoom_id = badge_cache_id(&url);
+	let load_id = format!("badge-load-{unique_id}");
 	img(path)
 		.id(format!("badge-{unique_id}"))
 		.size(px(18.))
-		.with_loading(move || {
-			div()
-				.size(px(18.))
-				.rounded_sm()
-				.bg(skeleton)
-				.into_any_element()
-		})
+		.with_loading(move || loading_skeleton(load_id.clone(), 18., skeleton))
 		.with_fallback(move || {
 			svg()
 				.path(fallback_path)
