@@ -83,25 +83,25 @@ echo test | gpg --homedir "$GNUPGHOME" --batch "${PINENTRY_ARGS[@]}" --clearsign
 log_debug "gpg-ключ готов"
 
 # Репозиторий.
-REPO="$TMP_DIR/rpmrepo"; mkdir -p "$REPO"
-cp "$RPM_FILE" "$REPO/"
+RPM_REPO="$TMP_DIR/rpmrepo"; mkdir -p "$RPM_REPO"
+cp "$RPM_FILE" "$RPM_REPO/"
 log_info "createrepo_c"
-createrepo_c "$REPO" >/dev/null
-[ -f "$REPO/repodata/repomd.xml" ] || die "repodata/repomd.xml не создан"
-gpg --homedir "$GNUPGHOME" --batch "${PINENTRY_ARGS[@]}" --detach-sign --armor "$REPO/repodata/repomd.xml"
-[ -f "$REPO/repodata/repomd.xml.asc" ] || die "repomd.xml.asc не создан"
+createrepo_c "$RPM_REPO" >/dev/null
+[ -f "$RPM_REPO/repodata/repomd.xml" ] || die "repodata/repomd.xml не создан"
+gpg --homedir "$GNUPGHOME" --batch "${PINENTRY_ARGS[@]}" --detach-sign --armor "$RPM_REPO/repodata/repomd.xml"
+[ -f "$RPM_REPO/repodata/repomd.xml.asc" ] || die "repomd.xml.asc не создан"
 # Публичный ключ — рядом с репозиторием для gpgcheck/gpgkey.
-gpg --homedir "$GNUPGHOME" --batch --export --armor > "$REPO/KEY.gpg"
+gpg --homedir "$GNUPGHOME" --batch --export --armor > "$RPM_REPO/KEY.gpg"
 log_debug "repomd подписан, KEY.gpg выгружен"
 
-gpg --homedir "$GNUPGHOME" --verify "$REPO/repodata/repomd.xml.asc" "$REPO/repodata/repomd.xml" >/dev/null 2>&1 \
+gpg --homedir "$GNUPGHOME" --verify "$RPM_REPO/repodata/repomd.xml.asc" "$RPM_REPO/repodata/repomd.xml" >/dev/null 2>&1 \
 	|| die "self-verify подписи repomd.xml не прошёл"
 log_info "repodata подписан и проверен"
 
 DRY_RUN_ARGS=()
 if [ "$DRY_RUN" = yes ]; then DRY_RUN_ARGS=(--dry-run); fi
 
-bash "$PAGES_PUBLISH" --dir "$REPO" --prefix "$RPM_PREFIX" \
+bash "$PAGES_PUBLISH" --dir "$RPM_REPO" --prefix "$RPM_PREFIX" \
 	--message "rpm: povly-stream v$VERSION" \
 	"${DRY_RUN_ARGS[@]}" "${FIXTURE_ARGS[@]}"
 exit 0
