@@ -4,11 +4,11 @@
 <component type="desktop-application">
   <id>io.github.PovlyStream.PovlyStream</id>
   <name>PovlyStream</name>
-  <summary>Чаты стримов в одном окне</summary>
+  <summary>Stream chats in one window</summary>
   <description>
-    <p>Мультичат стримов: Twitch, YouTube, Kick и VK Video Live в одном окне —
-    вкладки по платформам, родные смайлы (BTTV/7TV/FFZ и платформенные),
-    карточки зрителей, темы оформления.</p>
+    <p>A multichat for streamers: Twitch, YouTube, Kick and VK Video Live in
+    one desktop window — platform tabs, native emotes (BTTV/7TV/FFZ and
+    platform emotes), viewer cards, color themes.</p>
   </description>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-only</project_license>

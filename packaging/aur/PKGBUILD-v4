@@ -6,7 +6,7 @@
 pkgname=povly-stream-v4-bin
 pkgver=0.1.0
 pkgrel=1
-pkgdesc="Мультичат стримов (вариант x86-64-v4: AVX-512, CachyOS-стиль)"
+pkgdesc="Stream multichat (x86-64-v4 variant: AVX-512, CachyOS-style)"
 arch=('x86_64')
 url="https://github.com/povly/povlyStream"
 license=('GPL3')

@@ -6,7 +6,8 @@ Publisher: Povly
 PublisherUrl: {package_url}
 PackageName: PovlyStream
 Moniker: povly-stream
-License: LicenseRef-Proprietary
+License: GPL-3.0-only
+LicenseUrl: https://github.com/povly/povlyStream/blob/main/LICENSE
 Copyright: Copyright (C) 2026 Anatoly Porshnyov
 ShortDescription: Stream chats in one window - Twitch, YouTube, Kick, VK Video.
 Tags:
