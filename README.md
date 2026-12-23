@@ -9,7 +9,10 @@ with native emotes (BTTV / 7TV / FFZ) and a Twitch viewer dossier. Watching
 needs **no tokens or accounts**; sending messages is a future authorization
 phase. Free and open source.
 
-**[⬇ Download the latest release](https://github.com/povly/povlyStream/releases/latest)**
+[![Download for Windows](https://img.shields.io/badge/%E2%AC%87%20Download-Windows-0078D4?logo=windows&logoColor=white)](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64-setup.exe)
+[![Download for macOS](https://img.shields.io/badge/%E2%AC%87%20Download-macOS-111111?logo=apple&logoColor=white)](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-macos-arm64.dmg)
+[![Get for Linux](https://img.shields.io/badge/%E2%AC%87%20Get-Linux-f9bc00?logo=linux&logoColor=black)](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.deb)
+**[All downloads →](https://github.com/povly/povlyStream/releases/latest)**
 
 ---
 
@@ -54,6 +57,15 @@ Pick your distro — every package is a ready download, no building required:
   (`curl … | bash`) detects your CPU level and installs the fastest compatible
   variant; or grab a [portable tar.gz](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.tar.gz)
   manually (keep `themes/` next to the binary)
+
+**Debian / Ubuntu / Mint via apt repository** — connect once, updates come
+with `apt upgrade`:
+
+```bash
+curl -fsSL https://povly.github.io/povlyStream/apt/KEY.gpg | sudo gpg --dearmor -o /usr/share/keyrings/povly-stream.gpg
+echo "deb [signed-by=/usr/share/keyrings/povly-stream.gpg] https://povly.github.io/povlyStream/apt stable main" | sudo tee /etc/apt/sources.list.d/povly-stream.list
+sudo apt update && sudo apt install povly-stream
+```
 
 ### ❓ Which build for my CPU?
 

@@ -9,7 +9,10 @@
 токены и аккаунты**; отправка сообщений — будущая фаза авторизации.
 Бесплатно и с открытым кодом.
 
-**[⬇ Скачать последний релиз](https://github.com/povly/povlyStream/releases/latest)**
+[![Скачать для Windows](https://img.shields.io/badge/%E2%AC%87%20%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C-Windows-0078D4?logo=windows&logoColor=white)](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64-setup.exe)
+[![Скачать для macOS](https://img.shields.io/badge/%E2%AC%87%20%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C-macOS-111111?logo=apple&logoColor=white)](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-macos-arm64.dmg)
+[![Взять для Linux](https://img.shields.io/badge/%E2%AC%87%20%D0%92%D0%B7%D1%8F%D1%82%D1%8C-Linux-f9bc00?logo=linux&logoColor=black)](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.deb)
+**[Все загрузки →](https://github.com/povly/povlyStream/releases/latest)**
 
 ---
 
@@ -54,6 +57,15 @@
   (`curl … | bash`) определит уровень CPU и поставит самую быструю совместимую
   сборку; или возьми [портативный .tar.gz](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.tar.gz)
   вручную (держи `themes/` рядом с бинарником)
+
+**Debian / Ubuntu / Mint через apt-репозиторий** — подключи один раз, обновления
+приходят вместе с `apt upgrade`:
+
+```bash
+curl -fsSL https://povly.github.io/povlyStream/apt/KEY.gpg | sudo gpg --dearmor -o /usr/share/keyrings/povly-stream.gpg
+echo "deb [signed-by=/usr/share/keyrings/povly-stream.gpg] https://povly.github.io/povlyStream/apt stable main" | sudo tee /etc/apt/sources.list.d/povly-stream.list
+sudo apt update && sudo apt install povly-stream
+```
 
 ### ❓ Какую сборку брать под мой CPU?
 
