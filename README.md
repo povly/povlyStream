@@ -22,8 +22,6 @@ phase. Free and open source.
 
 - Don't want to install? Grab the
   [portable .zip](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64.zip) — unpack and run.
-- Prefer a package manager: `winget install PovlyStream.PovlyStream`, or
-  `scoop bucket add povly https://github.com/povly/scoop-bucket` → `scoop install povly-stream`.
 - Works on any 64-bit CPU. Have a newer one (Intel 2013+, any Ryzen)? The
   faster [-v3 installer](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64-v3-setup.exe)
   is for you.
@@ -40,19 +38,22 @@ phase. Free and open source.
 
 ### 🐧 Linux
 
-Pick your distro (not sure? — `install.sh` detects your CPU itself):
+Pick your distro — every package is a ready download, no building required:
 
-- **Arch / Manjaro / CachyOS** — `paru -S povly-stream-bin` (AUR); newer CPUs:
-  `povly-stream-v3-bin` / `povly-stream-v4-bin`
-- **Ubuntu / Debian / Mint** — APT repository `povly.github.io/povlyStream/apt`
-  (steps in [docs/packaging.md](docs/packaging.md))
-- **Fedora / openSUSE** — RPM repository or COPR ([docs/packaging.md](docs/packaging.md))
+- **Ubuntu / Debian / Mint** — [download the .deb](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.deb)
+  → `sudo apt install ./povly-stream-linux-amd64.deb` (icon lands in the app menu)
+- **Fedora / openSUSE** — [download the .rpm](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.rpm)
+  → `sudo dnf install ./povly-stream-linux-amd64.rpm`
+- **Arch / Manjaro / CachyOS** — from AUR: `paru -S povly-stream-bin`;
+  newer CPUs: `paru -S povly-stream-v3-bin` / `povly-stream-v4-bin`
+- **Any distro** — [AppImage](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.AppImage):
+  one file, `chmod +x` and run · or [Flatpak](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.flatpak):
+  `flatpak install ./povly-stream-linux-amd64.flatpak`
 - **NixOS** — `nix run github:povly/povlyStream`
-- **Any distro** — [install.sh](https://github.com/povly/povlyStream/releases/latest)
-  from a release (`curl … | bash`), or grab a
-  [portable .tar.gz](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.tar.gz),
-  [.AppImage](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.AppImage)
-  or [.deb](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.deb) / [.rpm](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.rpm)
+- **Wanna the fastest build?** [install.sh](https://github.com/povly/povlyStream/releases/latest/download/install.sh)
+  (`curl … | bash`) detects your CPU level and installs the fastest compatible
+  variant; or grab a [portable tar.gz](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.tar.gz)
+  manually (keep `themes/` next to the binary)
 
 ### ❓ Which build for my CPU?
 

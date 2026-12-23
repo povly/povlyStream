@@ -14,9 +14,9 @@
 | Канал | Платформа | Первая подача | Последующие релизы | Исходники |
 |-------|-----------|---------------|--------------------|-----------|
 | AUR `povly-stream-bin` | Arch/Manjaro/CachyOS | 🖐 аккаунт + SSH-ключ + первый push | ✅ CI (git push в AUR) | нет |
-| winget | Windows | 🖐 PR в microsoft/winget-pkgs + ревью | ✅ CI (winget-releaser) | нет |
-| Homebrew tap (свой) | macOS | 🖐 репо `homebrew-tap` + первый cask | ✅ CI (коммит в tap) | нет |
-| Scoop bucket (свой) | Windows | 🖐 репо `scoop-bucket` + первый манифест | ✅ CI (коммит в bucket) | нет |
+| ~~winget~~ | Windows | — | ❌ убран 2026-12-23 (прямые загрузки setup.exe/zip) | — |
+| ~~Homebrew tap~~ | macOS | — | ❌ убран 2026-12-23 (DMG вместо tap) | — |
+| ~~Scoop bucket~~ | Windows | — | ❌ убран 2026-12-23 (прямая загрузка zip) | — |
 | APT-репозиторий | Debian/Ubuntu/Mint | 🖐 GPG-ключ в секреты CI | ✅ CI (reprepro + gh-pages) | нет |
 | RPM-репозиторий | Fedora/openSUSE | 🖐 тот же GPG-ключ | ✅ CI (createrepo_c + gh-pages) | нет |
 | Nix flake | NixOS | 🖐 `nix/` в релизном репо | ✅ CI (version+hash) | нет |

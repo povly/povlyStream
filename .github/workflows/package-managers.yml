@@ -62,52 +62,6 @@ jobs:
           AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
         run: packaging/aur/publish.sh --tag "${{ needs.meta.outputs.tag }}"
 
-  winget:
-    name: winget (releaser)
-    needs: meta
-    if: needs.meta.outputs.ok == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Guards (token / first PR merged)
-        id: guard
-        env:
-          HAS_TOKEN: ${{ secrets.WINGET_TOKEN != '' }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          if [ "$HAS_TOKEN" != "true" ]; then
-            echo "::notice::winget-releaser skipped (no WINGET_TOKEN)"
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if ! gh api "repos/microsoft/winget-pkgs/contents/manifests/p/PovlyStream/PovlyStream" --jq 'length' >/dev/null 2>&1; then
-            echo "::notice::winget-releaser skipped (первый PR в winget-pkgs ещё не принят)"
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "::notice::winget-releaser: пакет присутствует в winget-pkgs, открываем PR новой версии"
-      - name: Publish to WinGet
-        uses: vedantmgoyal9/winget-releaser@v2
-        if: steps.guard.outputs.skip != 'true'
-        with:
-          identifier: PovlyStream.PovlyStream
-          max-versions-to-keep: 5
-          token: ${{ secrets.WINGET_TOKEN }}
-          fork-user: povly
-
-  bucket:
-    name: Scoop bucket
-    needs: meta
-    if: needs.meta.outputs.ok == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Update manifest
-        env:
-          REPO: ${{ github.repository }}
-          BUCKET_TOKEN: ${{ secrets.BUCKET_TOKEN }}
-        run: packaging/scoop/publish.sh --tag "${{ needs.meta.outputs.tag }}"
-
   apt:
     name: APT repository
     needs: meta

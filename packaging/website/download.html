@@ -77,6 +77,9 @@
       <p class="hint">Не уверены в CPU — берите .deb/.rpm: они всегда совместимы. Установщик install.sh в шапке сам определит уровень процессора.</p>
       <details><summary>Пакетные менеджеры</summary>
         <div class="cmd"><span>paru -S povly-stream-bin        <span class="tag"># AUR / Arch / CachyOS</span></span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
+        <div class="cmd"><span>paru -S povly-stream-v3-bin     <span class="tag"># AUR: новые CPU (AVX2)</span></span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
+        <div class="cmd"><span>paru -S povly-stream-v4-bin     <span class="tag"># AUR: AVX-512 (Ryzen 7000+)</span></span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
+        <div class="cmd"><span>flatpak install ./povly-stream-linux-amd64.flatpak</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
         <div class="cmd"><span>nix run github:povly/povlyStream</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
       </details>
     </div>
@@ -85,18 +88,12 @@
       <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64-setup.exe">Установщик — скачал, запустил, приложение в «Пуске»</a>
       <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64.zip">Портативная zip — без установки, распаковать и запускать</a>
       <p class="hint">Работает на любом 64-битном CPU. Новый Intel/Ryzen? Возьмите побыстрее -v3 (в карточке «Ещё»).</p>
-      <details><summary>Пакетные менеджеры</summary>
-        <div class="cmd"><span>winget install PovlyStream.PovlyStream</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
-        <div class="cmd"><span>scoop bucket add povly https://github.com/povly/scoop-bucket &amp;&amp; scoop install povly-stream</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
-      </details>
     </div>
     <div class="card">
       <h2>🍎 macOS 12+ (Apple Silicon)</h2>
-      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-macos-arm64.tar.gz">Для Mac — распаковать и перетащить в «Программы»</a>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-macos-arm64.dmg">DMG-образ — открыть и перетащить PovlyStream в «Программы»</a>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-macos-arm64.tar.gz">Портативная tar.gz — бинарник для терминала</a>
       <p class="hint">Первый запуск: правый клик по приложению → «Открыть» (или <code>xattr -d com.apple.quarantine povly-stream</code>).</p>
-      <details><summary>Пакетные менеджеры</summary>
-        <div class="cmd"><span>brew tap povly/tap &amp;&amp; brew install --cask povly-stream</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
-      </details>
     </div>
     <div class="card">
       <h2>Ещё</h2>
@@ -137,8 +134,8 @@ try { pvApplyTheme(localStorage.getItem("povly-theme") || "dark"); } catch (e) {
 
   function pick(os) {
     var m = {
-      windows: ["Установщик Windows", BASE + "povly-stream-windows-amd64-setup.exe", "Установится в %LOCALAPPDATA%, ярлык в «Пуск». Тихо: winget install PovlyStream.PovlyStream"],
-      macos:   ["povly-stream для macOS (Apple Silicon)", BASE + "povly-stream-macos-arm64.tar.gz", "Распаковать и запустить. Первый запуск: снять quarantine — xattr -d com.apple.quarantine povly-stream"],
+      windows: ["Установщик Windows", BASE + "povly-stream-windows-amd64-setup.exe", "Установится в %LOCALAPPDATA%, ярлык в «Пуск»"],
+      macos:   ["PovlyStream для macOS (DMG)", BASE + "povly-stream-macos-arm64.dmg", "Открыть образ и перетащить приложение в «Программы». Первый запуск: правый клик → Открыть"],
       linux:   ["Установить одной командой (install.sh)", null, "Скрипт сам определит уровень CPU (v1–v4) и поставит в ~/.local или --system"]
     }[os];
     if (!m) return;
