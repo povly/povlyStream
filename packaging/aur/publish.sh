@@ -123,9 +123,18 @@ update_variant() {
 		'useradd -m builder && chown -R builder:builder /work && su builder -c "makepkg --printsrcinfo"' \
 		> .SRCINFO ); then
 		notice "AUR $pkg: makepkg --printsrcinfo упал — skip"
+		# Контейнер оставил файлы от root/builder — вернуть владение раннеру,
+		# иначе cleanup tmp падает с Permission denied (репорт 2026-12-23).
+		docker run --rm -v "$clone:/work" archlinux:base \
+			chown -R "$(id -u):$(id -g)" /work >/dev/null 2>&1 || true
 		return 0
 	fi
-	if ! grep -q "^pkgver = $VERSION$" .SRCINFO; then
+	# То же после успешного прогона: builder в контейнере != пользователь раннера.
+	docker run --rm -v "$clone:/work" archlinux:base \
+		chown -R "$(id -u):$(id -g)" /work >/dev/null 2>&1 || true
+	# .SRCINFO лежит в клоне: grep — с явным путём (cwd после субшелла — репо-корень,
+	# там .SRCINFO нет: «No such file or directory» → ложный skip, репорт 2026-12-23).
+	if ! grep -q "^pkgver = $VERSION$" "$clone/.SRCINFO"; then
 		notice "AUR $pkg: .SRCINFO без pkgver = $VERSION — skip"
 		return 0
 	fi
