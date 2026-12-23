@@ -1,0 +1,44 @@
+<!-- povly-stream download widget — вставить в любое место сайта.
+     Все ссылки «вечные» (всегда последний релиз), версия подтягивается
+     с Pages latest.json, fallback api.github.com, кеш на час в localStorage.
+     Стили — минимальные, подгоните под свой сайт. -->
+<div id="povly-download" style="display:inline-block;padding:12px 16px;border:1px solid #d0d4da;border-radius:10px;font:15px/1.5 system-ui,sans-serif;">
+  <a id="povly-main-btn" style="font-weight:600;color:#e0533d;text-decoration:none;"
+     href="https://github.com/povly/povlyStream/releases">Скачать povly-stream</a>
+  <span id="povly-ver" style="color:#666;margin-left:8px;"></span>
+  <span id="povly-extra" style="margin-left:12px;color:#666;"></span>
+</div>
+<script>
+(function () {
+  var REPO = "povly/povlyStream";
+  var ua = navigator.userAgent;
+  var os = /Windows/.test(ua) ? "windows" : /Mac/.test(ua) ? "macos" : "linux";
+  var link = {
+    windows: "https://github.com/" + REPO + "/releases/latest/download/povly-stream-windows-amd64-setup.exe",
+    macos:   "https://github.com/" + REPO + "/releases/latest/download/povly-stream-macos-arm64.tar.gz",
+    linux:   "https://github.com/" + REPO + "/releases/latest/download/povly-stream-linux-amd64.tar.gz"
+  }[os];
+  document.getElementById("povly-main-btn").href = link;
+  var alt = os === "windows" ? '<a style="color:#666" href="https://github.com/' + REPO + '/releases/latest/download/povly-stream-windows-amd64.zip">portable</a>'
+    : os === "linux" ? '<a style="color:#666" href="https://github.com/' + REPO + '/releases/latest/download/povly-stream-linux-amd64.AppImage">AppImage</a>'
+    : "";
+  document.getElementById("povly-extra").innerHTML = alt;
+  function setV(v) {
+    document.getElementById("povly-ver").textContent = "v" + v;
+    try { localStorage.setItem("povly-ver", JSON.stringify({ v: v, at: Date.now() })); } catch (e) {}
+  }
+  try {
+    var c = JSON.parse(localStorage.getItem("povly-ver") || "null");
+    if (c && Date.now() - c.at < 3600e3) setV(c.v);
+  } catch (e) {}
+  fetch("https://povly.github.io/povlyStream/latest.json")
+    .then(function (r) { if (!r.ok) throw 0; return r.json(); })
+    .then(function (j) { return j.version; })
+    .catch(function () {
+      return fetch("https://api.github.com/repos/" + REPO + "/releases/latest")
+        .then(function (r) { if (!r.ok) throw 0; return r.json(); })
+        .then(function (j) { return (j.tag_name || "").replace(/^v/, ""); });
+    })
+    .then(function (v) { if (v) setV(v); }).catch(function () {});
+})();
+</script>
