@@ -78,7 +78,10 @@ jobs:
             installer: true
             rustflags: -C target-feature=+crt-static -C target-cpu=x86-64-v4
           # ── macOS: Apple Silicon; apple-m1 — база всех M-серии ──
-          - os: macos-latest
+          # Intel-раннер macos-13: arm64-раннеры GitHub перегружены
+          # (capacity, репорт 2026-12-23), а сборка КРОСС-компилирует
+          # под aarch64 — результат тот же ARM64-бинарник.
+          - os: macos-13
             target: macos-arm64
             triple: aarch64-apple-darwin
             archive: tar.gz
