@@ -104,9 +104,11 @@ Windows v3:      …/releases/latest/download/povly-stream-windows-amd64-v3-setu
 раз и навсегда.
 
 **Номер последней версии** — `release.yml` публикует `latest.json`
-(ассет релиза), `package-managers.yml` копирует его на Pages:
-`https://povly.github.io/povlyStream/latest.json`. JS на
-сайте пробует сначала Pages (без API-лимитов), затем `api.github.com`
+(ассет релиза), `package-managers.yml` копирует его на Pages — вместе со
+страницей скачивания: `packaging/website/download.html` кладётся как
+`index.html`, поэтому по корню `https://povly.github.io/povlyStream/`
+сразу открывается страница с кнопками, рядом `embed.html` и `latest.json`.
+JS на сайте пробует сначала Pages (без API-лимитов), затем `api.github.com`
 (CORS открыт, лимит 60/час/IP) с `localStorage`-кешем на час. Если оба
 недоступны — кнопки работают, пропадает только цифра. Pages включается
 в релизном репо: Settings → Pages → Deploy from a branch → `gh-pages`.

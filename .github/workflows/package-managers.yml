@@ -160,7 +160,7 @@ jobs:
         run: packaging/rpm/publish.sh --tag "${{ needs.meta.outputs.tag }}"
 
   pages-latest:
-    name: GitHub Pages (latest.json)
+    name: GitHub Pages (latest.json + сайт скачивания)
     needs: meta
     if: needs.meta.outputs.ok == 'true'
     runs-on: ubuntu-latest
@@ -177,8 +177,12 @@ jobs:
           curl -sfL -o "$work/latest.json" \
             "https://github.com/$repo/releases/download/${{ needs.meta.outputs.tag }}/latest.json"
           python3 -c "import json; json.load(open('$work/latest.json'))"
+          # Сайт скачивания: download.html как index.html — по корню Pages
+          # сразу открывается страница с кнопками (запрос 2026-12-23).
+          cp packaging/website/download.html "$work/index.html"
+          cp packaging/website/embed.html "$work/embed.html"
           packaging/common/publish_pages.sh --dir "$work" --prefix . \
-            --message "pages: latest.json ${{ needs.meta.outputs.tag }}"
+            --message "pages: latest.json + download page ${{ needs.meta.outputs.tag }}"
   nix:
     name: Nix flake
     needs: meta
