@@ -5,7 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Скачать povly-stream — чаты стримов в одном окне</title>
 <style>
-  :root { --bg:#0f1216; --card:#171b21; --line:#242a33; --fg:#e8eaf0; --dim:#9aa3af; --acc:#e0533d; --ok:#3fb96b; }
+  :root { --bg:#0f1216; --card:#171b21; --line:#242a33; --fg:#e8eaf0; --dim:#9aa3af;
+          --acc:#e0533d; --ok:#3fb96b; --code-bg:#1d232c; }
+  /* Светлая — по клику на переключатель; по умолчанию тёмная (запрос 2026-12-23). */
+  html[data-theme="light"] { --bg:#f6f7f9; --card:#ffffff; --line:#d9dee5; --fg:#1a2028;
+          --dim:#5b6470; --code-bg:#eaeef3; }
   * { box-sizing:border-box; margin:0; }
   body { background:var(--bg); color:var(--fg); font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; min-height:100vh; }
   .wrap { max-width:880px; margin:0 auto; padding:48px 20px 64px; }
@@ -18,8 +22,8 @@
          padding:14px 28px; border-radius:10px; margin-top:14px; font-size:18px; }
   .btn:hover { filter:brightness(1.1); }
   .hint { color:var(--dim); font-size:13px; margin-top:12px; }
-  code { background:#1d232c; border:1px solid var(--line); border-radius:6px; padding:2px 7px; font-size:14px; }
-  .cmd { display:flex; gap:8px; align-items:center; background:#1d232c; border:1px solid var(--line);
+  code { background:var(--code-bg); border:1px solid var(--line); border-radius:6px; padding:2px 7px; font-size:14px; }
+  .cmd { display:flex; gap:8px; align-items:center; background:var(--code-bg); border:1px solid var(--line);
          border-radius:8px; padding:10px 12px; margin:6px 0; font-family:ui-monospace,Consolas,monospace; font-size:13.5px; overflow-x:auto; }
   .cmd button { background:none; border:1px solid var(--line); color:var(--dim); border-radius:6px;
                 cursor:pointer; padding:4px 10px; font-size:12px; flex-shrink:0; }
@@ -37,11 +41,18 @@
   .footer { color:var(--dim); font-size:13px; margin-top:30px; }
   .footer a { color:var(--dim); }
   .one-liner { margin-top:16px; }
+  .head-row { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+  .theme-btn { background:none; border:1px solid var(--line); color:var(--dim); border-radius:8px;
+               padding:7px 14px; cursor:pointer; font-size:14px; flex-shrink:0; }
+  .theme-btn:hover { color:var(--fg); border-color:var(--acc); }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <h1>Скачать povly-stream</h1>
+  <div class="head-row">
+    <h1>Скачать povly-stream</h1>
+    <button class="theme-btn" id="povly-theme" onclick="pvToggleTheme()" title="Переключить тему">☀️ Светлая</button>
+  </div>
   <p class="sub">Чаты Twitch, YouTube, Kick и VK Видео Live в одном окне — родные смайлы, вкладки, темы.
   Без токенов и аккаунтов: добавил канал — и чат пошёл.</p>
   <p class="ver">Последняя версия: <b id="povly-version">…</b></p>
@@ -106,6 +117,19 @@
 </div>
 
 <script>
+function pvApplyTheme(t) {
+  if (t === "light") document.documentElement.setAttribute("data-theme", "light");
+  else document.documentElement.removeAttribute("data-theme");
+  var b = document.getElementById("povly-theme");
+  if (b) b.textContent = t === "light" ? "🌙 Тёмная" : "☀️ Светлая";
+}
+function pvToggleTheme() {
+  var next = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
+  pvApplyTheme(next);
+  try { localStorage.setItem("povly-theme", next); } catch (e) {}
+}
+try { pvApplyTheme(localStorage.getItem("povly-theme") || "dark"); } catch (e) {}
+
 (function () {
   var REPO = "povly/povlyStream";
   var PAGES = "https://povly.github.io/povlyStream/latest.json";
