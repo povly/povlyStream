@@ -12,6 +12,7 @@
 //! слабой ссылке.
 
 use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{
 	WindowExt,
 	button::{Button, ButtonVariants},
@@ -68,7 +69,9 @@ impl Render for ConnectView {
 		let links = &cx.global::<StateGlobal>().state.read(cx).links;
 
 		// 3. Строка на платформу: иконка + статус + инпут канала + кнопка.
-		let mut rows = div().flex().flex_col().gap_2();
+		// Зазор между карточками 10px (запрос 2026-12-23: «между ними
+		// тоже») — ступени gap_2_5 нет, берём px.
+		let mut rows = div().flex().flex_col().gap(px(10.));
 		for (idx, platform) in Platform::ALL.iter().enumerate() {
 			let link = links[idx];
 			let input = self.channel_inputs[idx]
@@ -103,8 +106,12 @@ impl Render for ConnectView {
 			let row = div()
 				.flex()
 				.flex_col()
-				.gap_1()
-				.p_1()
+				// Зазор между статусом/инпутом/кнопкой: 6px (запрос
+				// 2026-12-23: «отступ между инпутом и кнопкой добавить»).
+				.gap(px(6.))
+				// Отступы карточки: 6px (запрос 2026-12-23: «на 2-3 пикселя
+				// больше») — ступени p_1_5 в вендорном gpui нет, берём px.
+				.p(px(6.))
 				.border_1()
 				.border_color(panel.border)
 				.rounded_md()
@@ -117,8 +124,25 @@ impl Render for ConnectView {
 			rows = rows.child(row);
 		}
 
-		// Заголовок диалога задаётся при открытии (Task 4); здесь — контент.
-		div().flex().flex_col().gap_2().p_2().child(rows)
+		// Корень окна подключения: фон темы, на всю площадь окна
+		// (окно отдельное, перетаскиваемое; решение 2026-12-23 —
+		// Dialog не перетаскивается, окно инициализируется по центру).
+		// Скролл: сузил окно — карточки не влезают, полоса видимая
+		// («скроллбар нужен везде», запрос 2026-12-23).
+		div()
+			.flex()
+			.flex_col()
+			.size_full()
+			.bg(theme_colors.background)
+			.p_3()
+			.child(
+				div()
+					.id("connect-scroll")
+					.flex_1()
+					.min_h_0()
+					.overflow_y_scrollbar()
+					.child(rows),
+			)
 	}
 }
 
@@ -460,4 +484,15 @@ fn transport_factory(platform: Platform, _channel: &str) -> TransportFactory {
 			Box::new(|| Box::new(crate::vk::transport::VkChatTransport::new()))
 		}
 	}
+}
+
+/// Открыть окно подключения платформ (можно несколько — каждые
+/// независимо): отдельное перетаскиваемое окно, инициализируется
+/// по центру главного (запрос 2026-12-23; Dialog не перетаскивается).
+pub fn open_connect_window(cx: &mut App, root: WeakEntity<BaseRender>) {
+	tracing::info!("[ui.connect] открытие окна подключения");
+	let mut options = crate::ui::settings::centered_window_options(cx, 420.0, 500.0);
+	options.app_id = Some("povly-stream".into());
+	open_window(options, cx, move |_, cx| cx.new(|_| ConnectView::new(root)))
+		.detach_and_log_err(cx);
 }

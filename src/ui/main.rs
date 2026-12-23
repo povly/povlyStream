@@ -30,7 +30,7 @@ use crate::chat::models::ChatEvent;
 use crate::emotes::tokenize::EmoteDictionary;
 use crate::state::{AppState, StateGlobal, StreamStatus};
 use crate::ui::platforms::{LinkState, Platform};
-use crate::ui::view_models::Tab;
+use crate::ui::view_models::{DotTone, Tab, channel_tabs, status_dot};
 use crate::ui::views::chat_panel::{PanelColors, messages_list};
 
 /// Корневой view приложения.
@@ -39,13 +39,8 @@ pub struct BaseRender {
 	state: Entity<AppState>,
 	/// Активная вкладка-фильтр.
 	tab: Tab,
-	/// Режим «только чат»: сайдбар и вкладки скрыты.
-	chat_only: bool,
 	/// Поле ввода сообщения (ленивое: нужен `window`).
 	message_input: Option<Entity<InputState>>,
-	/// Окно подключения платформ: поля «канал» + строки статусов
-	/// (переехали из сайдбара, план platform-connect-modal Task 2).
-	connect: Entity<crate::ui::connect::ConnectView>,
 	/// Состояние чатового скроллера (виртуализация + скроллбар + follow-tail,
 	/// Task 15.4).
 	chat_scroller: Entity<MessageScrollerState>,
@@ -371,34 +366,17 @@ impl BaseRender {
 		})
 		.detach();
 
-		// Слабая ссылка на корневой view для окна подключения (kick_profile).
-		let root_view = cx.entity().downgrade();
-
 		let chat_scroller =
 			cx.new(|cx| MessageScrollerState::new(0, cx).with_alignment(ListAlignment::Bottom));
 
 		Self {
 			state: cx.global::<StateGlobal>().state.clone(),
 			tab: Tab::All,
-			chat_only: false,
 			message_input: None,
-			connect: cx.new(|_| crate::ui::connect::ConnectView::new(root_view)),
 			chat_scroller,
 			kick_profile: None,
 			synced_pruned: 0,
 		}
-	}
-
-	/// Счётчик онлайна «онлайн: N/4».
-	fn online_counter(&self, cx: &Context<Self>) -> String {
-		let online = self
-			.state
-			.read(cx)
-			.links
-			.iter()
-			.filter(|l| **l == LinkState::Online)
-			.count();
-		t!("main.online", count = online, total = Platform::ALL.len()).to_string()
 	}
 }
 
@@ -418,37 +396,47 @@ impl Render for BaseRender {
 		let theme_colors = &cx.theme().colors;
 		let panel = PanelColors::from_theme(theme_colors);
 
-		// 4. Сайдбар: карточки платформ переехали в окно подключения
-		// (ui/connect.rs, план platform-connect-modal); сам сайдбар будет
-		// удалён целиком в Task 4 — здесь пока только счётчик онлайна.
-		let sidebar = div()
-			.flex()
-			.flex_col()
-			.gap_2()
-			.p_2()
-			.h_full()
-			.min_h_0()
-			.child(
-				div()
-					.text_color(panel.foreground)
-					.child(self.online_counter(cx)),
-			);
+		// 4. Сайдбар удалён целиком (план platform-connect-modal; запрос
+		// пользователя 2026-12-23: «сайдбар вообще убираем, лишнее»):
+		// подключения — кнопка в тайтлбаре → Dialog (ui/connect.rs),
+		// статусы связей — точки на канальных вкладках (Task 5).
 
 		// 5. Вкладки: «Все» + по платформе; активная — с подчёркиванием.
-		// В режиме «только чат» вкладки скрыты. Горизонтальный скролл
+		// Вкладки видны всегда (фидбек 2026-12-22). Горизонтальный скролл
 		// (фидбек 2026-12-22): на узком окне 6 кнопок не влезают —
 		// прокручиваются вбок со скроллбаром вместо выезда за границы.
 		let mut tabs = div().flex().flex_row().gap_1().p_2();
-		let all_tabs = [Tab::All]
-			.into_iter()
-			.chain(Platform::ALL.iter().map(|p| Tab::Channel(*p)));
-		for tab in all_tabs {
+		// Динамические вкладки (план platform-connect-modal): «Все» всегда,
+		// канальная платформа — только пока связь не Offline.
+		let links = self.state.read(cx).links;
+		for tab in channel_tabs(&links) {
 			// Task 14: live-статус стрима платформы — для бейджа вкладки.
 			let live = match &tab {
 				Tab::Channel(p) => self.state.read(cx).live[p.index()],
 				Tab::All => None,
 			};
-			tabs = tabs.child(tab_button(view.clone(), tab, self.tab, live));
+			// Точка статуса — только у канальных вкладок; цвет — активная
+			// тема (yellow/green/danger), семантика — DotTone из вью-модели.
+			let dot_color = match &tab {
+				Tab::Channel(p) => status_dot(links[p.index()]).map(|tone| match tone {
+					DotTone::Online => theme_colors.green,
+					DotTone::Progress => theme_colors.yellow,
+					DotTone::Ending => theme_colors.danger,
+				}),
+				Tab::All => None,
+			};
+			let link = match &tab {
+				Tab::Channel(p) => links[p.index()],
+				Tab::All => LinkState::Offline,
+			};
+			tabs = tabs.child(tab_button(
+				view.clone(),
+				tab,
+				self.tab,
+				live,
+				link,
+				dot_color,
+			));
 		}
 		let tabs = div()
 			.id("tabs-scroll")
@@ -664,9 +652,8 @@ impl Render for BaseRender {
 			.child(list)
 			.child(composer);
 
-		// 9. TitleBar: заголовок + тумблер «только чат» (иконка меняется)
-		// + кнопка настроек. Контролы окна (закрыть/растянуть) рисует gpui-kit.
-		let view_toggle = view.clone();
+		// 9. TitleBar: заголовок + кнопки подключения/языка/настроек.
+		// Контролы окна (закрыть/растянуть) рисует gpui-kit.
 		let mut title_bar = TitleBar::new()
 			// Логотип + имя приложения. Иконка вшита rust-embed'ом
 			// (assets/ целиком), путь — от корня каталога assets.
@@ -679,27 +666,7 @@ impl Render for BaseRender {
 					.child(img("icon/povly-stream-128.png").size(px(16.)))
 					.child(Label::new("PovlyStream")),
 			)
-			.child(div().flex_1())
-			.child(
-				Button::new("toggle-chat-only")
-					.icon(if self.chat_only {
-						IconName::PanelRightOpen
-					} else {
-						IconName::PanelRightClose
-					})
-					.tooltip(if self.chat_only {
-						t!("main.tooltip.chat_only_off")
-					} else {
-						t!("main.tooltip.chat_only_on")
-					})
-					.on_click(move |_, _window, cx| {
-						view_toggle.update(cx, |root, rcx| {
-							root.chat_only = !root.chat_only;
-							tracing::debug!("[app.ui] режим «только чат»: {}", root.chat_only);
-							rcx.notify();
-						});
-					}),
-			);
+			.child(div().flex_1());
 
 		// Индикатор обновления: появляется, когда проверка при старте
 		// нашла новую версию (infrastructure/update_check.rs). Клик —
@@ -731,6 +698,18 @@ impl Render for BaseRender {
 					crate::ui::locale::toggle(cx);
 				}),
 		);
+		// Окно подключения платформ: отдельное перетаскиваемое окно,
+		// инициализируется по центру (запрос 2026-12-23: Dialog не
+		// перетаскивается). Иконка — plug-zap из каталога Lucide (AllAssets).
+		let open_connect_root = view.clone();
+		title_bar = title_bar.child(
+			Button::new("open-connect")
+				.icon(Icon::default().path("icons/plug-zap.svg"))
+				.tooltip(t!("main.tooltip.connect"))
+				.on_click(move |_, _window, cx| {
+					crate::ui::connect::open_connect_window(cx, open_connect_root.downgrade());
+				}),
+		);
 		title_bar = title_bar.child(
 			Button::new("open-settings")
 				.icon(IconName::Settings)
@@ -740,18 +719,9 @@ impl Render for BaseRender {
 				}),
 		);
 
-		// 10. Корень: TitleBar → (сайдбар? + чат-область).
-		let body = div()
-			.flex()
-			.flex_row()
-			.flex_1()
-			.min_h_0()
-			.child(if self.chat_only {
-				div()
-			} else {
-				sidebar.w(px(300.))
-			})
-			.child(chat_area);
+		// 10. Корень: TitleBar → чат-область на всю ширину (сайдбар удалён,
+		// план platform-connect-modal; запрос пользователя 2026-12-23).
+		let body = div().flex().flex_row().flex_1().min_h_0().child(chat_area);
 
 		div()
 			.flex()
@@ -762,8 +732,16 @@ impl Render for BaseRender {
 	}
 }
 
-/// Кнопка вкладки с активным подчёркиванием.
-fn tab_button(view: Entity<BaseRender>, tab: Tab, active: Tab, live: Option<StreamStatus>) -> Div {
+/// Кнопка вкладки с активным подчёркиванием. Для канальных вкладок —
+/// точка статуса связи (бейдж в углу) и подсказка со статусом.
+fn tab_button(
+	view: Entity<BaseRender>,
+	tab: Tab,
+	active: Tab,
+	live: Option<StreamStatus>,
+	link: LinkState,
+	dot_color: Option<Hsla>,
+) -> Div {
 	// Вкладка канала — с иконкой платформы (Task 15.9); «Все» — без.
 	// Task 14: live-стрим — счётчик зрителей в подписи вкладки, прямо
 	// внутри кнопки (фидбек 2026-12-22: отдельно от названия нельзя —
@@ -789,9 +767,13 @@ fn tab_button(view: Entity<BaseRender>, tab: Tab, active: Tab, live: Option<Stre
 			.icon(Icon::default().path(p.icon_path()))
 			.label(label),
 	};
-	// На живой вкладке со зрителями подсказываем, что это за число.
+	// Подсказка: на живой вкладке — что за число зрителей; на остальных
+	// канальных — текст статуса связи (запрос 2026-12-23: статус при
+	// наведении на вкладку с точкой).
 	let button = if live_viewers {
 		button.tooltip(t!("main.tooltip.viewers"))
+	} else if matches!(tab, Tab::Channel(_)) {
+		button.tooltip(link.label())
 	} else {
 		button
 	};
@@ -813,5 +795,20 @@ fn tab_button(view: Entity<BaseRender>, tab: Tab, active: Tab, live: Option<Stre
 		});
 	});
 
-	div().flex().flex_col().child(button)
+	// Точка статуса — абсолютный бейдж в углу вкладки. Дети Button
+	// рендерятся у её края (урок пача 2026-12-22) — поэтому точка —
+	// снаружи кнопки, в относительной обёртке ячейки вкладки.
+	let mut cell = div().flex().flex_col().relative().child(button);
+	if let Some(color) = dot_color {
+		cell = cell.child(
+			div()
+				.absolute()
+				.top(px(2.))
+				.right(px(2.))
+				.size(px(6.))
+				.rounded_full()
+				.bg(color),
+		);
+	}
+	cell
 }

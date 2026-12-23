@@ -17,6 +17,7 @@
 //! entity — из gpui-задачи (`cx.spawn`), как в pump-паттерне ui/main.rs.
 
 use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{TitleBar, label::Label};
 use gpui_kit::*;
 use rust_i18n::t;
@@ -341,13 +342,15 @@ impl Render for UserCardView {
 		};
 
 		// История: скролл-контейнер требует .id() (docs/gpui-kit.md §7).
+		// overflow_y_scrollbar — с видимой полосой (фидбек 2026-12-22:
+		// overflow_y_scroll рисовал полосу невидимой; запрос 2026-12-23).
 		let mut history_list = div()
 			.id("usercard-history")
 			.flex()
 			.flex_col()
 			.flex_1()
 			.min_h_0()
-			.overflow_y_scroll()
+			.overflow_y_scrollbar()
 			.gap_px();
 		if history.is_empty() {
 			history_list = history_list.child(
@@ -411,7 +414,11 @@ pub fn open_user_card_window(
 	platform: Platform,
 ) {
 	tracing::debug!(login = %login, "[ui.user_card] открытие окна");
-	open_window(TitleBar::window_options(), cx, move |_, cx| {
+	// Центрируем относительно главного окна (запрос 2026-12-23): окно
+	// появляется по центру, но остаётся обычным — можно перетащить.
+	let mut options = crate::ui::settings::centered_window_options(cx, 460.0, 640.0);
+	options.app_id = Some("povly-stream".into());
+	open_window(options, cx, move |_, cx| {
 		cx.new(|cx| UserCardView::new(login, display, user_id, platform, cx))
 	})
 	.detach_and_log_err(cx);

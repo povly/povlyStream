@@ -1,6 +1,6 @@
 //! Вью-модели UI: вкладки-фильтры и утилиты отображения.
 
-use crate::ui::platforms::Platform;
+use crate::ui::platforms::{LinkState, Platform};
 use rust_i18n::t;
 
 /// Активная вкладка-фильтр списка сообщений. Enum, а не `Option<Platform>`:
@@ -62,6 +62,46 @@ pub fn message_belongs_to_viewer(
 	!viewer_login.is_empty() && message.author_login.eq_ignore_ascii_case(viewer_login)
 }
 
+/// Тон точки статуса на канальной вкладке. Чистое перечисление: маппинг
+/// в цвета активной темы — в рендере (`ui/main.rs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DotTone {
+	/// Связь установлена — зелёная точка.
+	Online,
+	/// Устанавливается — жёлтая точка.
+	Progress,
+	/// Завершается — красная точка.
+	Ending,
+}
+
+/// Точка статуса канальной вкладки (запрос 2026-12-23): жёлтая =
+/// connecting, зелёная = online, красная = disconnecting. Offline —
+/// вкладка скрыта целиком (`channel_tabs`), точка не нужна → `None`.
+/// Чистая функция — покрывается тестами (Task 7).
+pub fn status_dot(link: LinkState) -> Option<DotTone> {
+	match link {
+		LinkState::Online => Some(DotTone::Online),
+		LinkState::Connecting => Some(DotTone::Progress),
+		LinkState::Disconnecting => Some(DotTone::Ending),
+		LinkState::Offline => None,
+	}
+}
+
+/// Видимые вкладки-фильтры: «Все» (мультичат) — всегда; канальная
+/// платформа — только пока её связь не Offline. Так при запуске виден
+/// только мультичат, а бейджи зрителей не теряются (план
+/// platform-connect-modal, Requirements Reconciliation).
+pub fn channel_tabs(links: &[LinkState]) -> Vec<Tab> {
+	let mut tabs = vec![Tab::All];
+	tabs.extend(
+		Platform::ALL
+			.iter()
+			.filter(|p| links[p.index()] != LinkState::Offline)
+			.map(|p| Tab::Channel(*p)),
+	);
+	tabs
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -87,6 +127,51 @@ mod tests {
 			superchat: None,
 			highlights: Vec::new(),
 		}
+	}
+
+	#[test]
+	fn channel_tabs_initially_only_multichat() {
+		// План platform-connect-modal: при запуске (все Offline) видна
+		// только вкладка «Все» — «изначально оставить только мультичат».
+		let links = [LinkState::Offline; Platform::ALL.len()];
+		assert_eq!(channel_tabs(&links), vec![Tab::All]);
+	}
+
+	#[test]
+	fn channel_tabs_visible_while_link_active() {
+		// Канальная вкладка видна в Connecting/Online/Disconnecting.
+		let mut links = [LinkState::Offline; Platform::ALL.len()];
+		links[Platform::Twitch.index()] = LinkState::Online;
+		links[Platform::Kick.index()] = LinkState::Connecting;
+		assert_eq!(
+			channel_tabs(&links),
+			vec![
+				Tab::All,
+				Tab::Channel(Platform::Twitch),
+				Tab::Channel(Platform::Kick)
+			]
+		);
+	}
+
+	#[test]
+	fn channel_tabs_hides_after_disconnect() {
+		// Disconnecting вкладка ещё видна (красная точка), после
+		// перехода в Offline — скрыта, остаётся только «Все».
+		let mut links = [LinkState::Offline; Platform::ALL.len()];
+		links[Platform::YouTube.index()] = LinkState::Disconnecting;
+		assert!(channel_tabs(&links).contains(&Tab::Channel(Platform::YouTube)));
+		links[Platform::YouTube.index()] = LinkState::Offline;
+		assert_eq!(channel_tabs(&links), vec![Tab::All]);
+	}
+
+	#[test]
+	fn status_dot_tones_match_link_state() {
+		// Запрос 2026-12-23: yellow = connecting, green = online,
+		// red = disconnecting; offline-вкладки скрыты — точки нет.
+		assert_eq!(status_dot(LinkState::Online), Some(DotTone::Online));
+		assert_eq!(status_dot(LinkState::Connecting), Some(DotTone::Progress));
+		assert_eq!(status_dot(LinkState::Disconnecting), Some(DotTone::Ending));
+		assert_eq!(status_dot(LinkState::Offline), None);
 	}
 
 	#[test]

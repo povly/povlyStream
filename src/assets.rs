@@ -44,6 +44,9 @@ mod tests {
 			"icons/users.svg",
 			"icons/radio.svg",
 			"icons/messages-square.svg",
+			// Кнопка окна подключения (план platform-connect-modal, Task 4;
+			// Prevention пача №3: новый svg-путь — в тест резолва ассетов).
+			"icons/plug-zap.svg",
 		] {
 			let resolved = AppAssets.load(path).expect("load не должен ошибаться");
 			assert!(

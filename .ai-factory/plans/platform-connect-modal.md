@@ -30,6 +30,7 @@ Authority: запрос пользователя (Original Request) + уточн
 - Окно открыто, Connecting/Disconnecting → кнопка «Disconnect» / неактивная «Disconnecting…», инпут заблокирован.
 - Окно открыто, Online → кнопка «Disconnect»; в окне можно сменить канал: disconnect текущего → connect нового.
 - Окно закрыто → подключения продолжаются; вкладки с точками обновляются от UI-pump.
+- Окна подключения/настроек/карточки зрителя — отдельные перетаскиваемые OS-окна, инициализируются по центру главного (уточнение 2026-12-23: «окно чтобы могли перетащить в любое место, или нельзя» — Dialog не перетаскивается); проверка — ручной прогон (Task 8).
 
 ## Tasks
 
@@ -49,21 +50,31 @@ Authority: запрос пользователя (Original Request) + уточн
   (depends on 2)
 
 ### Phase 3: Интеграция в корневой view
-- [ ] Task 4: Сайдбар удалить целиком (карточки перенесены в Task 2): убрать счётчик online_counter, контейнер сайдбара и ветку sidebar.w(px(300.)) в сборке body (main.rs §10) — body = только chat_area. Тумблер chat_only остаётся (теперь скрывает только вкладки). Кнопку «Подключить платформы» добавить в TitleBar рядом с open-settings (main.rs:803–810): иконка Icon::default().path("icons/plug-zap.svg") (полный каталог AllAssets, Task 1), tooltip из локали; клик — window.open_dialog (Task 1) с content = child(Entity<ConnectView>). kick_profile (Kick-шапка, main.rs:534–594) не трогать. По Prevention пача №3 добавить "icons/plug-zap.svg" в тест резолва ассетов (src/assets.rs).
+- [x] Task 4: Сайдбар удалить целиком (карточки перенесены в Task 2): убрать счётчик online_counter, контейнер сайдбара и ветку sidebar.w(px(300.)) в сборке body (main.rs §10) — body = только chat_area. Тумблер chat_only остаётся (теперь скрывает только вкладки). Кнопку «Подключить платформы» добавить в TitleBar рядом с open-settings (main.rs:803–810): иконка Icon::default().path("icons/plug-zap.svg") (полный каталог AllAssets, Task 1), tooltip из локали; клик — window.open_dialog (Task 1) с content = child(Entity<ConnectView>). kick_profile (Kick-шапка, main.rs:534–594) не трогать. По Prevention пача №3 добавить "icons/plug-zap.svg" в тест резолва ассетов (src/assets.rs).
   Files: src/ui/main.rs
   Logging: [ui] debug — открытие окна подключения.
   (depends on 3)
-- [ ] Task 5: Динамические вкладки с точкой-статусом. В src/ui/view_models.rs — чистые функции: channel_tabs(links) -> Vec<Tab> (канальная вкладка платформы видна только пока связь не Offline; «Все» — всегда, рендер в main.rs:510–526) и status_dot(link) -> цвет точки на вкладке (Connecting → yellow, Online → green, Disconnecting → red). Точка — svg/div кружок рядом с иконкой платформы на вкладке; tooltip — существующий LinkState::label(); бейдж зрителей на канальных вкладках (main.rs:1146–1159) сохранить рядом с точкой.
+- [x] Task 5: Динамические вкладки с точкой-статусом. В src/ui/view_models.rs — чистые функции: channel_tabs(links) -> Vec<Tab> (канальная вкладка платформы видна только пока связь не Offline; «Все» — всегда, рендер в main.rs:510–526) и status_dot(link) -> цвет точки на вкладке (Connecting → yellow, Online → green, Disconnecting → red). Точка — svg/div кружок рядом с иконкой платформы на вкладке; tooltip — существующий LinkState::label(); бейдж зрителей на канальных вкладках (main.rs:1146–1159) сохранить рядом с точкой.
   Files: src/ui/view_models.rs, src/ui/main.rs
   Logging: без новых логов (чистые функции); существующие логи вкладок не менять.
   (depends on 4)
-- [ ] Task 6: Локализация locales/en.yml + locales/ru.yml: новые ключи (tooltip кнопки тайтлбара, заголовок окна подключения, подписи в окне) по образцу существующих main.connect/disconnect, platform.placeholder.*, main.notif.* (en.yml:114–144); параметры — %{platform}. Переиспользовать существующие ключи; ничего не удалять без необходимости.
+- [x] Task 6: Локализация locales/en.yml + locales/ru.yml: новые ключи (tooltip кнопки тайтлбара, заголовок окна подключения, подписи в окне) по образцу существующих main.connect/disconnect, platform.placeholder.*, main.notif.* (en.yml:114–144); параметры — %{platform}. Переиспользовать существующие ключи; ничего не удалять без необходимости.
   Files: locales/en.yml, locales/ru.yml
   Logging: нет.
   (depends on 4)
 
+- [x] Task 10: Дополнительные окна — отдельные ПЕРЕТАСКИВАЕМЫЕ окна с центрированной инициализацией. История: сначала сделаны Dialog («настройку тоже такое окно...», «также и сессия сообщений пользователей»), затем пользователь уточнил: «окно чтобы могли перетащить в любое место... инициализация по центру» — Dialog в gpui-kit не перетаскивается (drag API нет), поэтому settings.rs и user_card.rs откатлены к HEAD (оконный вариант), карточка получает centered_window_options(460×640) вместо дефолтной позиции; окно подключения — новое open_connect_window(cx, weak_root) в connect.rs (420×500, центрируется, отдельный ConnectView на открытие). main.rs: кнопки «Настройки»/«Обновить до …» → open_settings_window, 🔌 → open_connect_window; поле BaseRender.connect удалено. Ключ main.connect_window.title остался в локалях (не используется — не удалять без необходимости).
+  Files: src/ui/main.rs, src/ui/settings.rs, src/ui/views/user_card.rs, src/ui/views/chat_panel.rs
+  Logging: [ui.settings]/[ui.user_card] debug — открытие диалогов (существующие сообщения сохранить).
+  (depends on 4)
+
+- [x] Task 12: Скроллбары везде, где контент не влезает (запрос пользователя 2026-12-23: «скроллбар нужен везде!»). Аудит: невидимых overflow_y_scroll в коде не осталось (только в комментариях); в окне подключения добавлен скролл-контейнер connect-scroll (flex_1/min_h_0/overflow_y_scrollbar) — сужение окна не режет карточки; история карточки зрителя переведена на видимую полосу (overflow_y_scroll → overflow_y_scrollbar, как в настройках 2026-12-22). Вкладки — overflow_x_scrollbar, сообщения — MessageScroller с видимой полосой (Task 15.4).
+  Files: src/ui/connect.rs, src/ui/views/user_card.rs
+  Logging: нет.
+  (depends on 10)
+
 ### Phase 4: Тесты и проверка
-- [ ] Task 7: Unit-тесты чистых функций в src/ui/view_models.rs (по образцу тестов is_mention_token там же): channel_tabs — Offline → вкладка скрыта; Connecting/Online/Disconnecting → видна; после disconnect (Offline) → скрыта. status_dot — Connecting → yellow; Online → green; Disconnecting → red. Запуск точечно: cargo test view_models.
+- [x] Task 7: Unit-тесты чистых функций в src/ui/view_models.rs (по образцу тестов is_mention_token там же): channel_tabs — Offline → вкладка скрыта; Connecting/Online/Disconnecting → видна; после disconnect (Offline) → скрыта. status_dot — Connecting → yellow; Online → green; Disconnecting → red. Запуск точечно: cargo test view_models.
   Files: src/ui/view_models.rs
   Logging: вывод cargo test в чат; падение — чинить только этот тест.
   (depends on 5)
@@ -72,15 +83,15 @@ Authority: запрос пользователя (Original Request) + уточн
   Logging: RUST_LOG=debug — убедиться, что [ui.connect] события видны в логах.
   (depends on 3, 4, 5, 6)
 
-### Phase 5: Документация (обязательный чекпоинт Docs: yes)
-- [ ] Task 9: Докс-чекпоинт через /aif-docs: обновить docs/ui.md (сайдбар удалён, окно подключения, вкладки с точками-статусами), AGENTS.md (структура src/ui/: новый connect.rs), docs/src-reference.md (новые типы/функции), при необходимости docs/how-it-works.md и README (флоу первого запуска). Описать дизайн-решение «кнопка в тайтлбаре → окно подключения, статусы — точки на вкладках».
+### Phase 5: Документация (обязательный чекпоинт Docs: yes; Task 11)
+- [ ] Task 11: Докс-чекпоинт через /aif-docs: обновить docs/ui.md (сайдбар удалён, окно подключения, вкладки с точками-статусами), AGENTS.md (структура src/ui/: новый connect.rs), docs/src-reference.md (новые типы/функции), при необходимости docs/how-it-works.md и README (флоу первого запуска). Описать дизайн-решение «кнопка в тайтлбаре → окно подключения, статусы — точки на вкладках».
   Files: docs/ui.md, AGENTS.md, docs/src-reference.md, docs/how-it-works.md, README.md
   Logging: перечислить изменённые доки в чат.
-  (depends on 8)
+  (depends on 8, 10)
 
 ## Commit Plan
-- **Commit 1** (after tasks 1–3): "feat(ui): окно подключения платформ (перенос карточек и логики из сайдбара)"
-- **Commit 2** (after tasks 4–8): "feat(ui): кнопка подключения в тайтлбаре, сайдбар удалён, вкладки с точками статуса"
-- **Commit 3** (after task 9): "docs: UI — окно подключения платформ и вкладки с точками статуса"
+- **Commit 1** (tasks 1–3): "feat(ui): окно подключения платформ (перенос карточек и логики из сайдбара)" — создан: 2cec4ae
+- **Commit 2** (after tasks 4–8 и 10): "feat(ui): окна подключения/настроек по центру и перетаскиваемые, сайдбар удалён, вкладки с точками статуса"
+- **Commit 3** (after task 11): "docs: UI — диалоги подключения/настроек, сайдбар удалён, вкладки с точками статуса"
 
 Правило коммитов проекта: перед каждым git add / git commit — проверка staged-диффа на секреты (креды/токены не коммитить). Составные shell-команды разбивать на отдельные вызовы.

@@ -121,6 +121,7 @@ main:
     chat_only_off: "Показать весь интерфейс"
     locale_switch_to_en: "Переключить на английский"
     locale_switch_to_ru: "Переключить на русский"
+    connect: "Подключить платформы"
   input:
     placeholder: "Сообщение…"
   update:
@@ -129,6 +130,8 @@ main:
   connect: "Подключить"
   disconnect: "Отключить"
   disconnecting: "Отключение…"
+  connect_window:
+    title: "Подключение платформ"
   echo:
     you: "вы"
     you_not_sent: "вы (не отправлено)"
