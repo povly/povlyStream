@@ -89,7 +89,7 @@ Authority: запрос пользователя (Original Request) + уточн
   (depends on 3, 4, 5, 6)
 
 ### Phase 5: Документация (обязательный чекпоинт Docs: yes; Task 11)
-- [ ] Task 11: Докс-чекпоинт через /aif-docs: обновить docs/ui.md (сайдбар удалён, окно подключения, вкладки с точками-статусами), AGENTS.md (структура src/ui/: новый connect.rs), docs/src-reference.md (новые типы/функции), при необходимости docs/how-it-works.md и README (флоу первого запуска). Описать дизайн-решение «кнопка в тайтлбаре → окно подключения, статусы — точки на вкладках».
+- [x] Task 11: Докс-чекпоинт через /aif-docs: обновить docs/ui.md (сайдбар удалён, окно подключения, вкладки с точками-статусами), AGENTS.md (структура src/ui/: новый connect.rs), docs/src-reference.md (новые типы/функции), при необходимости docs/how-it-works.md и README (флоу первого запуска). Описать дизайн-решение «кнопка в тайтлбаре → окно подключения, статусы — точки на вкладках».
   Files: docs/ui.md, AGENTS.md, docs/src-reference.md, docs/how-it-works.md, README.md
   Logging: перечислить изменённые доки в чат.
   (depends on 8, 10)

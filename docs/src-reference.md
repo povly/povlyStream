@@ -175,11 +175,18 @@ src/
 
 | Элемент | Что делает | Почему так |
 |---------|-----------|------------|
-| `BaseRender` (`state`, `tab`, `chat_only`, `window_handle`, ленивые инпуты) | корень; pump `cx.spawn`: recv → `apply` → notify; Connected/Disconnected → toast через `update_window` | render — чистая функция; клоны entity уходят в замыкания |
-| `connect_button` | Offline/Connecting/Online/Disconnecting: «Подключить» (пустой канал → Warning), во время Connecting — красная «Отключить» (запрос 2026-12-18), «Отключение…» | hub.disconnect работает и в offline-фазе хаба |
-| `transport_factory` | Twitch → irc; YouTube → innertube (общий HTTP-клиент строится один раз на фабрику, reconnect клонирует `with_client(http.clone())`; ошибка сборки — fallback на `new()`); Kick → Centrifugo; VkLive → Centrifugo | каждый reconnect внутри связи не собирает новый TLS-клиент; конкретные типы — в Composition Root ветки фабрики |
-| `tab_button` | вкладки `Tab::All` + по платформе | активная подчёркивается цветом платформы |
-| `chat_only` | сайдбар/вкладки исключаются из дерева | state-driven вёрстка |
+| `BaseRender` (`state`, `tab`, `window_handle`, ленивый инпут сообщения) | корень; pump `cx.spawn`: recv → `apply` → notify; Connected/Disconnected → toast через `update_window` | render — чистая функция; клоны entity уходят в замыкания; сайдбар удалён, `chat_only`/`channel_inputs` убраны (план platform-connect-modal, 2026-12-23) |
+| `tab_button` | динамические вкладки: «Все» всегда, канальная — пока связь не `Offline` (`channel_tabs`); точка статуса (yellow/green/danger, `status_dot`) — абсолютный бейдж в углу ячейки; tooltip — текст статуса; бейдж зрителей — в подписи | точка снаружи кнопки: дети Button рендерятся у её края (пач 2026-12-22) |
+| TitleBar-кнопки | 🔌 → `connect::open_connect_window`, ⚙ / «⬆ обновление» → `settings::open_settings_window` | окна отдельные, перетаскиваемые, центрируются; Dialog в gpui-kit не перетаскивается (запрос 2026-12-23) |
+
+## `src/ui/connect.rs` — окно подключения платформ
+
+| Элемент | Что делает | Почему так |
+|---------|-----------|------------|
+| `ConnectView` | окно подключения: карточка каждой платформы — иконка + цветной статус + поле канала + кнопка; инпуты ленивые (persist до открытия окна) | перенесено из сайдбара (план platform-connect-modal); состояние связей — глобальный `AppState.links` |
+| `connect_button` | Offline/Connecting/Online/Disconnecting: «Подключить» (пустой канал → Warning), во время Connecting — красная «Отключить» (запрос 2026-12-18), «Отключение…» | hub.disconnect работает и в offline-фазе хаба; состояние — напрямую в `StateGlobal`, kick-профиль — по `WeakEntity<BaseRender>` |
+| `transport_factory` | Twitch → irc; YouTube → innertube (общий HTTP-клиент, ошибка сборки — fallback на `new()`); Kick → Centrifugo; VkLive → Centrifugo | каждый reconnect не собирает новый TLS-клиент |
+| `open_connect_window` | отдельное окно 420×500, центрируется по главному (`centered_window_options`); каждое открытие — свой `ConnectView` | «инициализация по центру, но перетаскивать могли» (2026-12-23); контент со скроллом `connect-scroll` |
 
 ## `src/ui/views/chat_panel.rs`, `src/ui/views/user_card.rs`
 
@@ -192,7 +199,7 @@ src/
 | `chip_text_color` / `readable_nick_color` | читаемость цветов (запрос 2026-12-21): текст плашек — по относительной яркости фона WCAG (порог 0.20: на янтаре/жёлтом/синем — тёмный, на красном/фиолетовом — белый); ник зрителя с контрастом <3:1 к фону темы подмешивается к белому/чёрному (60%), сохраняя оттенок | белый на жёлтом суперчата был ~2:1; цвета ников зрители выбирают под тёмный Twitch — на светлой теме теряются |
 | `highlight_color` / `highlight_chips` | хайлайты (запрос 2026-12-21): подсветка строки цветом события + плашки справа наверху — «Первое сообщение» (янтарь), «Возвращается» (фиолетовый), «Чир · N» (Twitch-фиолетовый); события — `chat::models::MessageHighlight` | только платформенный сигнал Twitch (`first-msg=1` — зритель за всё время ни разу не писал в канал, `returning-chatter`, `bits`); локальной детекции по сессии нет — постоянные зрители помечались после каждого перезапуска |
 | `badges_catalog` | сезонные/ивентовые бейджи Twitch без токена: при старте pump качает живой каталог трекера (`fetch_runtime` → нормализация — только официальные CDN-URL, базовые наборы исключены), кладёт в `AppState::runtime_badges` (история излечивается); офлайн — встроенный срез; тултип — крупное превью 72px + имя | полное автоматизация: никаких ручных UUID; `badges.twitch.tv` закрыт, GQL-каталога нет (api-notes) |
-| `user_card.rs` | карточка зрителя: профиль/история (Helix), suspicious-статусы; локальная история без токена | досье Task 19; открытие — из chat_panel |
+| `user_card.rs` | карточка зрителя: профиль/история (Helix), suspicious-статусы; локальная история без токена; окно 460×640 по центру (`centered_window_options`); история — `dedupe_history` (×N) + метка 🤖 ботам (`icons/bot.svg`), скролл с видимой полосой | досье Task 19; открытие — из chat_panel; окна по центру и перетаскиваемые (2026-12-23) |
 
 ## `src/ui/platforms.rs`, `preferences.rs`, `view_models.rs`, `settings.rs`, `theme.rs`
 
@@ -201,6 +208,8 @@ src/
 | `platforms.rs` | `pub use Platform` + `ALL/index/color/placeholder/label` + `LinkState` | UI-методы доменного типа без дублей |
 | `view_models.rs::Tab` | `All / Channel(Platform)` + `matches/label` (`tabs.all` — локализовано) + `is_mention_token` | фильтр при построении дерева; предикат упоминаний — чистая функция |
 | `view_models.rs::message_belongs_to_viewer` | сообщение принадлежит зрителю: по user id, иначе по логину | чистая функция под тестами |
+| `view_models.rs::channel_tabs` / `status_dot` / `DotTone` | видимые вкладки («Все» + не-Offline платформы); точка статуса: Connecting→yellow, Online→green, Disconnecting→red, Offline→None | маппинг в цвета темы — в рендере; чистые функции под тестами (2026-12-23) |
+| `view_models.rs::dedupe_history` / `HistoryEntry` / `is_bot_author` | история карточки зрителя: одинаковый текст одного автора (после trim) → запись ×N (свежий экземпляр); бот — регистронезависимый «bot» в логине/имени | боты постят одну строку десятки раз (запрос 2026-12-23); основной чат не трогается — дубли там реальные события |
 | `preferences.rs::ChatPrefs/ChatTextSize` | настройки чата (`chat.json`): размер текста (Small/Normal/Large); битый JSON → дефолты + WARN | файл может отсутствовать/битым быть — запуск не роняем |
 | `preferences.rs::ChatPrefsGlobal` | GPUI-глобал настроек (Entity) | отдельный глобал, не поле AppState: ARCHITECTURE запрещает тиражировать state→ui |
 | `preferences.rs::update_global/chat_render_prefs` | мутация + сохранение + refresh окон; снимок (ники упоминаний, размер) для render | мутации только `entity.update`; render — чистая функция от снапшотов |
