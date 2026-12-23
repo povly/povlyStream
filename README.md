@@ -43,10 +43,26 @@ phase. Free and open source.
 
 Pick your distro — every package is a ready download, no building required:
 
-- **Ubuntu / Debian / Mint** — [download the .deb](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.deb)
-  → `sudo apt install ./povly-stream-linux-amd64.deb` (icon lands in the app menu)
-- **Fedora / openSUSE** — [download the .rpm](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.rpm)
-  → `sudo dnf install ./povly-stream-linux-amd64.rpm`
+- **Ubuntu / Debian / Mint** — add our apt repository once, then `sudo apt install povly-stream`
+  (updates arrive with `apt upgrade`, like any system package):
+
+  ```bash
+  curl -fsSL https://povly.github.io/povlyStream/apt/KEY.gpg | sudo gpg --dearmor -o /usr/share/keyrings/povly-stream.gpg
+  echo "deb [signed-by=/usr/share/keyrings/povly-stream.gpg] https://povly.github.io/povlyStream/apt stable main" | sudo tee /etc/apt/sources.list.d/povly-stream.list
+  sudo apt update && sudo apt install povly-stream
+  ```
+
+  No repo? Grab the [.deb](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.deb)
+  → `sudo apt install ./povly-stream-linux-amd64.deb`.
+- **Fedora / openSUSE** — add our rpm repository once, then `sudo dnf install povly-stream`:
+
+  ```bash
+  sudo dnf config-manager addrepo --from-repofile=https://povly.github.io/povlyStream/rpm/povly-stream.repo
+  sudo dnf install povly-stream        # openSUSE: sudo zypper ar <тот же .repo> && sudo zypper in povly-stream
+  ```
+
+  No repo? Grab the [.rpm](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.rpm)
+  → `sudo dnf install ./povly-stream-linux-amd64.rpm`.
 - **Arch / Manjaro / CachyOS** — from AUR: `paru -S povly-stream-bin`;
   newer CPUs: `paru -S povly-stream-v3-bin` / `povly-stream-v4-bin`
 - **Any distro** — [AppImage](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.AppImage):

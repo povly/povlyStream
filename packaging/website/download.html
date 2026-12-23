@@ -86,6 +86,11 @@
         <div class="cmd"><span>sudo apt update &amp;&amp; sudo apt install povly-stream</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)" data-i18n-btn="copy">копировать</button></div>
         <p class="hint" data-i18n="linux.aptHint">Подключить один раз — дальше обновления приходят вместе с apt upgrade. Работает на Ubuntu 20.04+, Debian 12+, Mint.</p>
       </details>
+      <details><summary>RPM-репозиторий — Fedora / openSUSE</summary>
+        <div class="cmd"><span>sudo dnf config-manager addrepo --from-repofile=https://povly.github.io/povlyStream/rpm/povly-stream.repo &amp;&amp; sudo dnf install povly-stream</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)" data-i18n-btn="copy">копировать</button></div>
+        <div class="cmd"><span>sudo zypper ar https://povly.github.io/povlyStream/rpm/povly-stream.repo &amp;&amp; sudo zypper ref &amp;&amp; sudo zypper in povly-stream</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)" data-i18n-btn="copy">копировать</button></div>
+        <p class="hint">Подключить один раз — обновления с dnf upgrade / zypper dup.</p>
+      </details>
       <details><summary data-i18n="linux.pmSummary">Пакетные менеджеры</summary>
         <div class="cmd"><span>paru -S povly-stream-bin        <span class="tag" data-i18n="tag.aur"># AUR / Arch / CachyOS</span></span><button onclick="pvCopy(this.previousElementSibling.textContent,this)" data-i18n-btn="copy">копировать</button></div>
         <div class="cmd"><span>paru -S povly-stream-v3-bin     <span class="tag" data-i18n="tag.v3"># AUR: новые CPU (AVX2)</span></span><button onclick="pvCopy(this.previousElementSibling.textContent,this)" data-i18n-btn="copy">копировать</button></div>

@@ -43,10 +43,28 @@
 
 Выбирай дистрибутив — каждый пакет это готовая загрузка, собирать ничего не надо:
 
-- **Ubuntu / Debian / Mint** — [скачай .deb](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.deb)
-  → `sudo apt install ./povly-stream-linux-amd64.deb` (иконка появится в меню приложений)
-- **Fedora / openSUSE** — [скачай .rpm](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.rpm)
-  → `sudo dnf install ./povly-stream-linux-amd64.rpm`
+- **Ubuntu / Debian / Mint** — подключи наш apt-репозиторий один раз, затем
+  `sudo apt install povly-stream` (обновления приходят с `apt upgrade`, как у
+  любого системного пакета):
+
+  ```bash
+  curl -fsSL https://povly.github.io/povlyStream/apt/KEY.gpg | sudo gpg --dearmor -o /usr/share/keyrings/povly-stream.gpg
+  echo "deb [signed-by=/usr/share/keyrings/povly-stream.gpg] https://povly.github.io/povlyStream/apt stable main" | sudo tee /etc/apt/sources.list.d/povly-stream.list
+  sudo apt update && sudo apt install povly-stream
+  ```
+
+  Не хочешь репо? [Скачай .deb](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.deb)
+  → `sudo apt install ./povly-stream-linux-amd64.deb`.
+- **Fedora / openSUSE** — подключи rpm-репозиторий один раз, затем
+  `sudo dnf install povly-stream`:
+
+  ```bash
+  sudo dnf config-manager addrepo --from-repofile=https://povly.github.io/povlyStream/rpm/povly-stream.repo
+  sudo dnf install povly-stream        # openSUSE: sudo zypper ar <тот же .repo> && sudo zypper in povly-stream
+  ```
+
+  Не хочешь репо? [Скачай .rpm](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.rpm)
+  → `sudo dnf install ./povly-stream-linux-amd64.rpm`.
 - **Arch / Manjaro / CachyOS** — из AUR: `paru -S povly-stream-bin`;
   новые CPU: `paru -S povly-stream-v3-bin` / `povly-stream-v4-bin`
 - **Любой дистрибутив** — [AppImage](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.AppImage):
