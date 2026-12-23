@@ -89,6 +89,9 @@ cp -a "$SCRIPT_DIR/conf" "$APT/conf"
 GNUPGHOME="$GNUPGHOME" reprepro -b "$APT" includedeb stable "$DEB"
 GNUPGHOME="$GNUPGHOME" reprepro -b "$APT" export stable
 [ -f "$APT/dists/stable/InRelease" ] || die "InRelease не создан"
+# Готовый sources.list — юзеру не нужно собирать echo-строку руками:
+# curl …/povly-stream.list | sudo tee /etc/apt/sources.list.d/povly-stream.list
+printf 'deb [signed-by=/usr/share/keyrings/povly-stream.gpg] https://povly.github.io/povlyStream/apt stable main\n' > "$APT/povly-stream.list"
 log_info "dists/stable готов: $(find "$APT/pool/main/p/povly-stream" -name '*.deb' 2>/dev/null | head -1)"
 
 DRY_RUN_ARGS=()

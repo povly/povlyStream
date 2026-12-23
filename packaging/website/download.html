@@ -82,7 +82,7 @@
       <p class="hint" data-i18n="linux.hint">Не уверены в CPU — берите .deb/.rpm: они всегда совместимы. Установщик install.sh в шапке сам определит уровень процессора.</p>
       <details><summary data-i18n="linux.aptSummary">APT-репозиторий — обновления через apt upgrade</summary>
         <div class="cmd"><span>curl -fsSL https://povly.github.io/povlyStream/apt/KEY.gpg | sudo gpg --dearmor -o /usr/share/keyrings/povly-stream.gpg</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)" data-i18n-btn="copy">копировать</button></div>
-        <div class="cmd"><span>echo "deb [signed-by=/usr/share/keyrings/povly-stream.gpg] https://povly.github.io/povlyStream/apt stable main" | sudo tee /etc/apt/sources.list.d/povly-stream.list</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)" data-i18n-btn="copy">копировать</button></div>
+        <div class="cmd"><span>curl -fsSL https://povly.github.io/povlyStream/apt/povly-stream.list | sudo tee /etc/apt/sources.list.d/povly-stream.list</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)" data-i18n-btn="copy">копировать</button></div>
         <div class="cmd"><span>sudo apt update &amp;&amp; sudo apt install povly-stream</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)" data-i18n-btn="copy">копировать</button></div>
         <p class="hint" data-i18n="linux.aptHint">Подключить один раз — дальше обновления приходят вместе с apt upgrade. Работает на Ubuntu 20.04+, Debian 12+, Mint.</p>
       </details>

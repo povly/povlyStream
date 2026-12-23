@@ -49,7 +49,7 @@
 
   ```bash
   curl -fsSL https://povly.github.io/povlyStream/apt/KEY.gpg | sudo gpg --dearmor -o /usr/share/keyrings/povly-stream.gpg
-  echo "deb [signed-by=/usr/share/keyrings/povly-stream.gpg] https://povly.github.io/povlyStream/apt stable main" | sudo tee /etc/apt/sources.list.d/povly-stream.list
+  curl -fsSL https://povly.github.io/povlyStream/apt/povly-stream.list | sudo tee /etc/apt/sources.list.d/povly-stream.list
   sudo apt update && sudo apt install povly-stream
   ```
 
