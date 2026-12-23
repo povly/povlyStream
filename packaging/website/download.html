@@ -7,7 +7,6 @@
 <style>
   :root { --bg:#0f1216; --card:#171b21; --line:#242a33; --fg:#e8eaf0; --dim:#9aa3af;
           --acc:#e0533d; --ok:#3fb96b; --code-bg:#1d232c; }
-  /* Светлая — по клику на переключатель; по умолчанию тёмная (запрос 2026-12-23). */
   html[data-theme="light"] { --bg:#f6f7f9; --card:#ffffff; --line:#d9dee5; --fg:#1a2028;
           --dim:#5b6470; --code-bg:#eaeef3; }
   * { box-sizing:border-box; margin:0; }
@@ -44,6 +43,7 @@
   .footer a { color:var(--dim); }
   .one-liner { margin-top:16px; }
   .head-row { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+  .head-btns { display:flex; gap:8px; }
   .theme-btn { background:none; border:1px solid var(--line); color:var(--dim); border-radius:8px;
                padding:7px 14px; cursor:pointer; font-size:14px; flex-shrink:0; }
   .theme-btn:hover { color:var(--fg); border-color:var(--acc); }
@@ -52,119 +52,232 @@
 <body>
 <div class="wrap">
   <div class="head-row">
-    <h1>Скачать povly-stream</h1>
-    <button class="theme-btn" id="povly-theme" onclick="pvToggleTheme()" title="Переключить тему">☀️ Светлая</button>
+    <h1 data-i18n="title">Скачать povly-stream</h1>
+    <div class="head-btns">
+      <button class="theme-btn" id="povly-lang" onclick="pvToggleLang()" title="Switch language">EN</button>
+      <button class="theme-btn" id="povly-theme" onclick="pvToggleTheme()" title="Переключить тему">☀️ Светлая</button>
+    </div>
   </div>
-  <p class="sub">Чаты Twitch, YouTube, Kick и VK Видео Live в одном окне — родные смайлы, вкладки, темы.
+  <p class="sub" data-i18n="sub">Чаты Twitch, YouTube, Kick и VK Видео Live в одном окне — родные смайлы, вкладки, темы.
   Без токенов и аккаунтов: добавил канал — и чат пошёл.</p>
-  <p class="ver">Последняя версия: <b id="povly-version">…</b></p>
+  <p class="ver"><span data-i18n="verPrefix">Последняя версия:</span> <b id="povly-version">…</b></p>
 
   <div class="hero">
-    <div class="os" id="povly-os">Ваша платформа</div>
-    <a class="btn" id="povly-main" href="https://github.com/povly/povlyStream/releases">Скачать</a>
+    <div class="os" id="povly-os" data-i18n="osYour">Ваша платформа</div>
+    <a class="btn" id="povly-main" href="https://github.com/povly/povlyStream/releases" data-i18n="download">Скачать</a>
     <div class="hint" id="povly-hint"></div>
     <div class="cmd one-liner" id="povly-oneliner-row">
       <span id="povly-oneliner" style="white-space:nowrap;">curl -fsSL https://github.com/povly/povlyStream/releases/latest/download/install.sh | bash</span>
-      <button onclick="pvCopy(document.getElementById('povly-oneliner').textContent, this)">копировать</button>
+      <button onclick="pvCopy(document.getElementById('povly-oneliner').textContent, this)" data-i18n-btn="copy">копировать</button>
     </div>
   </div>
 
   <div class="grid">
     <div class="card">
       <h2>🐧 Linux</h2>
-      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.deb">.deb — Ubuntu / Debian / Mint (поставится с иконкой в меню)</a>
-      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.rpm">.rpm — Fedora / openSUSE (то же, но .rpm)</a>
-      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.AppImage">AppImage — один файл, без установки</a>
-      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.tar.gz">Портативная tar.gz — распаковать и запустить</a>
-      <p class="hint">Не уверены в CPU — берите .deb/.rpm: они всегда совместимы. Установщик install.sh в шапке сам определит уровень процессора.</p>
-      <details><summary>APT-репозиторий — обновления через apt upgrade</summary>
-        <div class="cmd"><span>curl -fsSL https://povly.github.io/povlyStream/apt/KEY.gpg | sudo gpg --dearmor -o /usr/share/keyrings/povly-stream.gpg</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
-        <div class="cmd"><span>echo "deb [signed-by=/usr/share/keyrings/povly-stream.gpg] https://povly.github.io/povlyStream/apt stable main" | sudo tee /etc/apt/sources.list.d/povly-stream.list</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
-        <div class="cmd"><span>sudo apt update &amp;&amp; sudo apt install povly-stream</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
-        <p class="hint">Подключить один раз — дальше обновления приходят вместе с apt upgrade. Работает на Ubuntu 20.04+, Debian 12+, Mint.</p>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.deb" data-i18n="linux.deb">.deb — Ubuntu / Debian / Mint (поставится с иконкой в меню)</a>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.rpm" data-i18n="linux.rpm">.rpm — Fedora / openSUSE (то же, но .rpm)</a>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.AppImage" data-i18n="linux.appimage">AppImage — один файл, без установки</a>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.tar.gz" data-i18n="linux.targz">Портативная tar.gz — распаковать и запустить</a>
+      <p class="hint" data-i18n="linux.hint">Не уверены в CPU — берите .deb/.rpm: они всегда совместимы. Установщик install.sh в шапке сам определит уровень процессора.</p>
+      <details><summary data-i18n="linux.aptSummary">APT-репозиторий — обновления через apt upgrade</summary>
+        <div class="cmd"><span>curl -fsSL https://povly.github.io/povlyStream/apt/KEY.gpg | sudo gpg --dearmor -o /usr/share/keyrings/povly-stream.gpg</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)" data-i18n-btn="copy">копировать</button></div>
+        <div class="cmd"><span>echo "deb [signed-by=/usr/share/keyrings/povly-stream.gpg] https://povly.github.io/povlyStream/apt stable main" | sudo tee /etc/apt/sources.list.d/povly-stream.list</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)" data-i18n-btn="copy">копировать</button></div>
+        <div class="cmd"><span>sudo apt update &amp;&amp; sudo apt install povly-stream</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)" data-i18n-btn="copy">копировать</button></div>
+        <p class="hint" data-i18n="linux.aptHint">Подключить один раз — дальше обновления приходят вместе с apt upgrade. Работает на Ubuntu 20.04+, Debian 12+, Mint.</p>
       </details>
-      <details><summary>Пакетные менеджеры</summary>
-        <div class="cmd"><span>paru -S povly-stream-bin        <span class="tag"># AUR / Arch / CachyOS</span></span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
-        <div class="cmd"><span>paru -S povly-stream-v3-bin     <span class="tag"># AUR: новые CPU (AVX2)</span></span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
-        <div class="cmd"><span>paru -S povly-stream-v4-bin     <span class="tag"># AUR: AVX-512 (Ryzen 7000+)</span></span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
-        <div class="cmd"><span>flatpak install ./povly-stream-linux-amd64.flatpak</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
-        <div class="cmd"><span>nix run github:povly/povlyStream</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
-      </details>
-        <div class="cmd"><span>paru -S povly-stream-v3-bin     <span class="tag"># AUR: новые CPU (AVX2)</span></span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
-        <div class="cmd"><span>paru -S povly-stream-v4-bin     <span class="tag"># AUR: AVX-512 (Ryzen 7000+)</span></span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
-        <div class="cmd"><span>flatpak install ./povly-stream-linux-amd64.flatpak</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
-        <div class="cmd"><span>nix run github:povly/povlyStream</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
+      <details><summary data-i18n="linux.pmSummary">Пакетные менеджеры</summary>
+        <div class="cmd"><span>paru -S povly-stream-bin        <span class="tag" data-i18n="tag.aur"># AUR / Arch / CachyOS</span></span><button onclick="pvCopy(this.previousElementSibling.textContent,this)" data-i18n-btn="copy">копировать</button></div>
+        <div class="cmd"><span>paru -S povly-stream-v3-bin     <span class="tag" data-i18n="tag.v3"># AUR: новые CPU (AVX2)</span></span><button onclick="pvCopy(this.previousElementSibling.textContent,this)" data-i18n-btn="copy">копировать</button></div>
+        <div class="cmd"><span>paru -S povly-stream-v4-bin     <span class="tag" data-i18n="tag.v4"># AUR: AVX-512 (Ryzen 7000+)</span></span><button onclick="pvCopy(this.previousElementSibling.textContent,this)" data-i18n-btn="copy">копировать</button></div>
+        <div class="cmd"><span>flatpak install ./povly-stream-linux-amd64.flatpak</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)" data-i18n-btn="copy">копировать</button></div>
+        <div class="cmd"><span>nix run github:povly/povlyStream</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)" data-i18n-btn="copy">копировать</button></div>
       </details>
     </div>
     <div class="card">
       <h2>🪟 Windows 10/11</h2>
-      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64-setup.exe">Установщик — скачал, запустил, приложение в «Пуске»</a>
-      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64.zip">Портативная zip — без установки, распаковать и запускать</a>
-      <p class="hint">Работает на любом 64-битном CPU. Новый Intel/Ryzen? Возьмите
-        <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64-v3-setup.exe">побыстрее -v3</a>.</p>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64-setup.exe" data-i18n="win.setup">Установщик — скачал, запустил, приложение в «Пуске»</a>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64.zip" data-i18n="win.zip">Портативная zip — без установки, распаковать и запускать</a>
+      <p class="hint" data-i18n="win.hint">Работает на любом 64-битном CPU. Новый Intel/Ryzen? Возьмите <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64-v3-setup.exe">побыстрее -v3</a>.</p>
     </div>
     <div class="card">
       <h2>🍎 macOS 12+ (Apple Silicon)</h2>
-      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-macos-arm64.dmg">DMG-образ — открыть и перетащить PovlyStream в «Программы»</a>
-      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-macos-arm64.tar.gz">Портативная tar.gz — бинарник для терминала</a>
-      <p class="hint">Первый запуск: правый клик по приложению → «Открыть» (или <code>xattr -d com.apple.quarantine povly-stream</code>).</p>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-macos-arm64.dmg" data-i18n="mac.dmg">DMG-образ — открыть и перетащить PovlyStream в «Программы»</a>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-macos-arm64.tar.gz" data-i18n="mac.targz">Портативная tar.gz — бинарник для терминала</a>
+      <p class="hint" data-i18n="mac.hint">Первый запуск: правый клик по приложению → «Открыть» (или <code>xattr -d com.apple.quarantine povly-stream</code>).</p>
     </div>
     <div class="card">
-      <h2>Ещё</h2>
-      <a href="https://github.com/povly/povlyStream/releases/latest/download/checksums.txt">checksums.txt — sha256 всех файлов (для проверки)</a>
-      <a href="https://github.com/povly/povlyStream/releases">Все релизы и список изменений</a>
-      <details><summary>Выжать максимум из CPU: быстрые сборки -v3 / -v4</summary>
-        <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64-v3-setup.exe">Windows -v3 setup.exe <span class="tag">— Intel 2013+, весь Ryzen</span></a>
-        <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64-v3.zip">Windows -v3 portable zip</a>
-        <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64-v3.tar.gz">Linux -v3 tar.gz <span class="tag">— тот же уровень для Linux</span></a>
-        <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64-v4.tar.gz">Linux -v4 tar.gz <span class="tag">— AVX-512: Ryzen 7000+, Xeon</span></a>
-        <p class="hint">Не запустилась — ваш CPU не тянет уровень, ставьте базовую: она работает везде.
-        Ссылки вечные: …/releases/latest/download/&lt;имя файла&gt; · install.sh и автообновление сами выбирают уровень.</p>
+      <h2 data-i18n="more.h">Ещё</h2>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/checksums.txt" data-i18n="more.checksums">checksums.txt — sha256 всех файлов (для проверки)</a>
+      <a href="https://github.com/povly/povlyStream/releases" data-i18n="more.releases">Все релизы и список изменений</a>
+      <details><summary data-i18n="more.cpuSummary">Выжать максимум из CPU: быстрые сборки -v3 / -v4</summary>
+        <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64-v3-setup.exe"><span data-i18n="more.win3">Windows -v3 setup.exe</span> <span class="tag" data-i18n="more.win3tag">— Intel 2013+, весь Ryzen</span></a>
+        <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64-v3.zip" data-i18n="more.win3zip">Windows -v3 portable zip</a>
+        <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64-v3.tar.gz"><span data-i18n="more.lin3">Linux -v3 tar.gz</span> <span class="tag" data-i18n="more.lin3tag">— тот же уровень для Linux</span></a>
+        <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64-v4.tar.gz"><span data-i18n="more.lin4">Linux -v4 tar.gz</span> <span class="tag" data-i18n="more.lin4tag">— AVX-512: Ryzen 7000+, Xeon</span></a>
+        <p class="hint" data-i18n="more.hint">Не запустилась — ваш CPU не тянет уровень, ставьте базовую: она работает везде. Ссылки вечные: …/releases/latest/download/&lt;имя файла&gt; · install.sh и автообновление сами выбирают уровень.</p>
       </details>
     </div>
   </div>
 
-  <p class="footer">Все ссылки «вечные» — всегда ведут на последний релиз. PovlyStream — свободное ПО под GPL-3.0.
+  <p class="footer"><span data-i18n="footer">Все ссылки «вечные» — всегда ведут на последний релиз. PovlyStream — свободное ПО под GPL-3.0.</span>
   <a href="https://github.com/povly/povlyStream">GitHub</a></p>
 </div>
 
 <script>
+var PV_LANG = "ru";
+var PV_I18N = {
+  en: {
+    title: "Download povly-stream",
+    sub: "Twitch, YouTube, Kick and VK Video Live chats in one window — native emotes, tabs, themes. No tokens or accounts: add a channel and the chat is on.",
+    verPrefix: "Latest version:",
+    osYour: "Your platform",
+    download: "Download",
+    copy: "copy",
+    themeLight: "☀️ Light", themeDark: "🌙 Dark",
+    linuxDeb: ".deb — Ubuntu / Debian / Mint (installs with an app-menu icon)",
+    linuxRpm: ".rpm — Fedora / openSUSE (same, but .rpm)",
+    linuxAppimage: "AppImage — single file, no install",
+    linuxTargz: "Portable tar.gz — unpack and run",
+    linuxHint: "Not sure about your CPU — take .deb/.rpm: they are always compatible. The install.sh button above detects your CPU level itself.",
+    linuxAptSummary: "APT repository — updates via apt upgrade",
+    linuxAptHint: "Connect once — updates arrive with apt upgrade. Works on Ubuntu 20.04+, Debian 12+, Mint.",
+    linuxPmSummary: "Package managers",
+    tagAur: "# AUR / Arch / CachyOS", tagV3: "# AUR: newer CPUs (AVX2)", tagV4: "# AUR: AVX-512 (Ryzen 7000+)",
+    winSetup: "Installer — download, run, find the app in the Start menu",
+    winZip: "Portable zip — no install, unpack and run",
+    winHint: "Works on any 64-bit CPU. Newer Intel/Ryzen? Take the faster <a href=\"https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64-v3-setup.exe\">-v3 build</a>.",
+    macDmg: "DMG image — open and drag PovlyStream into Applications",
+    macTargz: "Portable tar.gz — bare binary for the terminal",
+    macHint: "First launch: right-click the app → Open (or <code>xattr -d com.apple.quarantine povly-stream</code>).",
+    moreH: "More",
+    moreChecksums: "checksums.txt — sha256 of every file (verify before use)",
+    moreReleases: "All releases and changelog",
+    moreCpuSummary: "Squeeze the most from your CPU: fast -v3 / -v4 builds",
+    moreWin3: "Windows -v3 setup.exe", moreWin3tag: "— Intel 2013+, all Ryzen",
+    moreWin3zip: "Windows -v3 portable zip",
+    moreLin3: "Linux -v3 tar.gz", moreLin3tag: "— same level for Linux",
+    moreLin4: "Linux -v4 tar.gz", moreLin4tag: "— AVX-512: Ryzen 7000+, Xeon",
+    moreHint: "Doesn't start? Your CPU lacks the instruction level — install the base build: it works everywhere. Links are eternal: …/releases/latest/download/&lt;file name&gt; · install.sh and in-app updates pick the level for you.",
+    footer: "All links are \"eternal\" — they always point to the latest release. PovlyStream is free software under GPL-3.0.",
+    pick: {
+      windows: ["Windows installer", "Installs to %LOCALAPPDATA%, Start-menu shortcut"],
+      macos:   ["PovlyStream for macOS (DMG)", "Open the image and drag the app into Applications. First launch: right-click → Open"],
+      linux:   ["Install with one command (install.sh)", "The script detects your CPU level (v1–v4) and installs to ~/.local or --system"]
+    }
+  },
+  ru: {
+    title: "Скачать povly-stream",
+    sub: "Чаты Twitch, YouTube, Kick и VK Видео Live в одном окне — родные смайлы, вкладки, темы. Без токенов и аккаунтов: добавил канал — и чат пошёл.",
+    verPrefix: "Последняя версия:",
+    osYour: "Ваша платформа",
+    download: "Скачать",
+    copy: "копировать",
+    themeLight: "☀️ Светлая", themeDark: "🌙 Тёмная",
+    linuxDeb: ".deb — Ubuntu / Debian / Mint (поставится с иконкой в меню)",
+    linuxRpm: ".rpm — Fedora / openSUSE (то же, но .rpm)",
+    linuxAppimage: "AppImage — один файл, без установки",
+    linuxTargz: "Портативная tar.gz — распаковать и запустить",
+    linuxHint: "Не уверены в CPU — берите .deb/.rpm: они всегда совместимы. Установщик install.sh в шапке сам определит уровень процессора.",
+    linuxAptSummary: "APT-репозиторий — обновления через apt upgrade",
+    linuxAptHint: "Подключить один раз — дальше обновления приходят вместе с apt upgrade. Работает на Ubuntu 20.04+, Debian 12+, Mint.",
+    linuxPmSummary: "Пакетные менеджеры",
+    tagAur: "# AUR / Arch / CachyOS", tagV3: "# AUR: новые CPU (AVX2)", tagV4: "# AUR: AVX-512 (Ryzen 7000+)",
+    winSetup: "Установщик — скачал, запустил, приложение в «Пуске»",
+    winZip: "Портативная zip — без установки, распаковать и запускать",
+    winHint: "Работает на любом 64-битном CPU. Новый Intel/Ryzen? Возьмите <a href=\"https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64-v3-setup.exe\">побыстрее -v3</a>.",
+    macDmg: "DMG-образ — открыть и перетащить PovlyStream в «Программы»",
+    macTargz: "Портативная tar.gz — бинарник для терминала",
+    macHint: "Первый запуск: правый клик по приложению → «Открыть» (или <code>xattr -d com.apple.quarantine povly-stream</code>).",
+    moreH: "Ещё",
+    moreChecksums: "checksums.txt — sha256 всех файлов (для проверки)",
+    moreReleases: "Все релизы и список изменений",
+    moreCpuSummary: "Выжать максимум из CPU: быстрые сборки -v3 / -v4",
+    moreWin3: "Windows -v3 setup.exe", moreWin3tag: "— Intel 2013+, весь Ryzen",
+    moreWin3zip: "Windows -v3 portable zip",
+    moreLin3: "Linux -v3 tar.gz", moreLin3tag: "— тот же уровень для Linux",
+    moreLin4: "Linux -v4 tar.gz", moreLin4tag: "— AVX-512: Ryzen 7000+, Xeon",
+    moreHint: "Не запустилась — ваш CPU не тянет уровень, ставьте базовую: она работает везде. Ссылки вечные: …/releases/latest/download/&lt;имя файла&gt; · install.sh и автообновление сами выбирают уровень.",
+    footer: "Все ссылки «вечные» — всегда ведут на последний релиз. PovlyStream — свободное ПО под GPL-3.0.",
+    pick: {
+      windows: ["Установщик Windows", "Установится в %LOCALAPPDATA%, ярлык в «Пуск»"],
+      macos:   ["PovlyStream для macOS (DMG)", "Открыть образ и перетащить приложение в «Программы». Первый запуск: правый клик → Открыть"],
+      linux:   ["Установить одной командой (install.sh)", "Скрипт сам определит уровень CPU (v1–v4) и поставит в ~/.local или --system"]
+    }
+  }
+};
+var PV_MAP = {
+  "linux.deb":"linuxDeb","linux.rpm":"linuxRpm","linux.appimage":"linuxAppimage","linux.targz":"linuxTargz",
+  "linux.hint":"linuxHint","linux.aptSummary":"linuxAptSummary","linux.aptHint":"linuxAptHint",
+  "linux.pmSummary":"linuxPmSummary","tag.aur":"tagAur","tag.v3":"tagV3","tag.v4":"tagV4",
+  "win.setup":"winSetup","win.zip":"winZip","win.hint":"winHint",
+  "mac.dmg":"macDmg","mac.targz":"macTargz","mac.hint":"macHint",
+  "more.h":"moreH","more.checksums":"moreChecksums","more.releases":"moreReleases",
+  "more.cpuSummary":"moreCpuSummary","more.win3":"moreWin3","more.win3tag":"moreWin3tag",
+  "more.win3zip":"moreWin3zip","more.lin3":"moreLin3","more.lin3tag":"moreLin3tag",
+  "more.lin4":"moreLin4","more.lin4tag":"moreLin4tag","more.hint":"moreHint"
+};
+function pvT(key) { return (PV_I18N[PV_LANG] && PV_I18N[PV_LANG][key]) || PV_I18N.ru[key] || key; }
+function pvApplyLang(lang) {
+  PV_LANG = (lang === "en") ? "en" : "ru";
+  document.documentElement.setAttribute("lang", PV_LANG === "en" ? "en" : "ru");
+  var els = document.querySelectorAll("[data-i18n]");
+  for (var i = 0; i < els.length; i++) {
+    var key = els[i].getAttribute("data-i18n");
+    var mapped = PV_MAP[key] || key;
+    var val = pvT(mapped);
+    if (els[i].getAttribute("data-i18n") === "win.hint" || els[i].getAttribute("data-i18n") === "sub") { els[i].innerHTML = val; }
+    else if (els[i].querySelector("span.tag") || els[i].querySelector("span")) { els[i].innerHTML = val; }
+    else { els[i].textContent = val; }
+  }
+  var btns = document.querySelectorAll("[data-i18n-btn]");
+  for (var j = 0; j < btns.length; j++) { btns[j].textContent = pvT("copy"); }
+  var lb = document.getElementById("povly-lang");
+  if (lb) lb.textContent = PV_LANG === "en" ? "RU" : "EN";
+  pvApplyTheme(document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark");
+  if (window.pvLastOs) pvPick(window.pvLastOs);
+  document.title = pvT("title") + " — stream chats in one window";
+}
+function pvToggleLang() {
+  pvApplyLang(PV_LANG === "en" ? "ru" : "en");
+  try { localStorage.setItem("povly-lang", PV_LANG); } catch (e) {}
+}
 function pvApplyTheme(t) {
   if (t === "light") document.documentElement.setAttribute("data-theme", "light");
   else document.documentElement.removeAttribute("data-theme");
   var b = document.getElementById("povly-theme");
-  if (b) b.textContent = t === "light" ? "🌙 Тёмная" : "☀️ Светлая";
+  if (b) b.textContent = t === "light" ? pvT("themeDark") : pvT("themeLight");
 }
 function pvToggleTheme() {
   var next = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
   pvApplyTheme(next);
   try { localStorage.setItem("povly-theme", next); } catch (e) {}
 }
-try { pvApplyTheme(localStorage.getItem("povly-theme") || "dark"); } catch (e) {}
+try {
+  pvApplyLang(localStorage.getItem("povly-lang") || "ru");
+  pvApplyTheme(localStorage.getItem("povly-theme") || "dark");
+} catch (e) {}
 
 (function () {
   var REPO = "povly/povlyStream";
   var PAGES = "https://povly.github.io/povlyStream/latest.json";
   var BASE = "https://github.com/" + REPO + "/releases/latest/download/";
 
-  function pick(os) {
-    var m = {
-      windows: ["Установщик Windows", BASE + "povly-stream-windows-amd64-setup.exe", "Установится в %LOCALAPPDATA%, ярлык в «Пуск»"],
-      macos:   ["PovlyStream для macOS (DMG)", BASE + "povly-stream-macos-arm64.dmg", "Открыть образ и перетащить приложение в «Программы». Первый запуск: правый клик → Открыть"],
-      linux:   ["Установить одной командой (install.sh)", null, "Скрипт сам определит уровень CPU (v1–v4) и поставит в ~/.local или --system"]
-    }[os];
+  window.pvPick = function (os) {
+    window.pvLastOs = os;
+    var m = PV_I18N[PV_LANG].pick[os];
     if (!m) return;
     document.getElementById("povly-os").textContent = os === "windows" ? "Windows" : os === "macos" ? "macOS" : "Linux";
-    if (m[1]) document.getElementById("povly-main").href = m[1];
-    document.getElementById("povly-main").textContent = m[0];
-    document.getElementById("povly-hint").textContent = m[2];
-  }
+    if (os === "linux") { document.getElementById("povly-main").href = BASE + "install.sh"; }
+    else { document.getElementById("povly-main").href = m[0]; }
+    document.getElementById("povly-main").textContent = (PV_LANG === "en" ? "Download — " : "Скачать — ") + m[0];
+    document.getElementById("povly-hint").textContent = m[1];
+  };
 
   var ua = navigator.userAgent;
   var os = /Windows/.test(ua) ? "windows" : /Mac/.test(ua) ? "macos" : /Linux|X11/.test(ua) ? "linux" : null;
-  pick(os);
+  if (os) window.pvPick(os);
 
-  // Версия: Pages latest.json → api.github.com → тихо без цифры (ссылки вечные).
   function setVersion(v) {
     document.getElementById("povly-version").textContent = "v" + v;
     try { localStorage.setItem("povly-version", JSON.stringify({ v: v, at: Date.now() })); } catch (e) {}
@@ -183,13 +296,14 @@ try { pvApplyTheme(localStorage.getItem("povly-theme") || "dark"); } catch (e) {
 })();
 
 function pvCopy(text, btn) {
+  var okLabel = pvT("copy");
   (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject())
-    .then(function () { btn.textContent = "✓"; setTimeout(function(){ btn.textContent = "копировать"; }, 1200); })
+    .then(function () { btn.textContent = "✓"; setTimeout(function(){ btn.textContent = okLabel; }, 1200); })
     .catch(function () {
       var ta = document.createElement("textarea");
       ta.value = text; document.body.appendChild(ta); ta.select();
       document.execCommand("copy"); document.body.removeChild(ta);
-      btn.textContent = "✓"; setTimeout(function(){ btn.textContent = "копировать"; }, 1200);
+      btn.textContent = "✓"; setTimeout(function(){ btn.textContent = okLabel; }, 1200);
     });
 }
 </script>
