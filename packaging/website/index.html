@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Скачать povly-stream — чаты стримов в одном окне</title>
+<style>
+  :root { --bg:#0f1216; --card:#171b21; --line:#242a33; --fg:#e8eaf0; --dim:#9aa3af;
+          --acc:#e0533d; --ok:#3fb96b; --code-bg:#1d232c; }
+  /* Светлая — по клику на переключатель; по умолчанию тёмная (запрос 2026-12-23). */
+  html[data-theme="light"] { --bg:#f6f7f9; --card:#ffffff; --line:#d9dee5; --fg:#1a2028;
+          --dim:#5b6470; --code-bg:#eaeef3; }
+  * { box-sizing:border-box; margin:0; }
+  body { background:var(--bg); color:var(--fg); font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; min-height:100vh; }
+  .wrap { max-width:880px; margin:0 auto; padding:48px 20px 64px; }
+  h1 { font-size:34px; letter-spacing:-0.5px; }
+  .sub { color:var(--dim); margin:8px 0 28px; }
+  .ver { color:var(--dim); font-size:14px; margin-top:-20px; margin-bottom:28px; }
+  .hero { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:28px; margin-bottom:26px; }
+  .hero .os { color:var(--dim); font-size:14px; text-transform:uppercase; letter-spacing:1px; }
+  .btn { display:inline-block; background:var(--acc); color:#fff; text-decoration:none; font-weight:600;
+         padding:14px 28px; border-radius:10px; margin-top:14px; font-size:18px; }
+  .btn:hover { filter:brightness(1.1); }
+  .hint { color:var(--dim); font-size:13px; margin-top:12px; }
+  code { background:var(--code-bg); border:1px solid var(--line); border-radius:6px; padding:2px 7px; font-size:14px; }
+  .cmd { display:flex; gap:8px; align-items:center; background:var(--code-bg); border:1px solid var(--line);
+         border-radius:8px; padding:10px 12px; margin:6px 0; font-family:ui-monospace,Consolas,monospace; font-size:13.5px; overflow-x:auto; }
+  .cmd button { background:none; border:1px solid var(--line); color:var(--dim); border-radius:6px;
+                cursor:pointer; padding:4px 10px; font-size:12px; flex-shrink:0; }
+  .cmd button:hover { color:var(--fg); border-color:var(--acc); }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  @media (max-width:640px){ .grid{grid-template-columns:1fr;} }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px; }
+  .card h2 { font-size:16px; margin-bottom:10px; }
+  .card a { color:var(--fg); text-decoration:none; display:block; padding:6px 0; border-bottom:1px dashed var(--line); }
+  .card a:last-child { border-bottom:none; }
+  .card a:hover { color:var(--acc); }
+  .card .tag { color:var(--dim); font-size:12px; }
+  details { margin-top:10px; }
+  summary { cursor:pointer; color:var(--dim); font-size:14px; }
+  .footer { color:var(--dim); font-size:13px; margin-top:30px; }
+  .footer a { color:var(--dim); }
+  .one-liner { margin-top:16px; }
+  .head-row { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+  .theme-btn { background:none; border:1px solid var(--line); color:var(--dim); border-radius:8px;
+               padding:7px 14px; cursor:pointer; font-size:14px; flex-shrink:0; }
+  .theme-btn:hover { color:var(--fg); border-color:var(--acc); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head-row">
+    <h1>Скачать povly-stream</h1>
+    <button class="theme-btn" id="povly-theme" onclick="pvToggleTheme()" title="Переключить тему">☀️ Светлая</button>
+  </div>
+  <p class="sub">Чаты Twitch, YouTube, Kick и VK Видео Live в одном окне — родные смайлы, вкладки, темы.
+  Без токенов и аккаунтов: добавил канал — и чат пошёл.</p>
+  <p class="ver">Последняя версия: <b id="povly-version">…</b></p>
+
+  <div class="hero">
+    <div class="os" id="povly-os">Ваша платформа</div>
+    <a class="btn" id="povly-main" href="https://github.com/povly/povlyStream/releases">Скачать</a>
+    <div class="hint" id="povly-hint"></div>
+    <div class="cmd one-liner" id="povly-oneliner-row">
+      <span id="povly-oneliner" style="white-space:nowrap;">curl -fsSL https://github.com/povly/povlyStream/releases/latest/download/install.sh | bash</span>
+      <button onclick="pvCopy(document.getElementById('povly-oneliner').textContent, this)">копировать</button>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>🐧 Linux</h2>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.deb">.deb — Ubuntu / Debian / Mint (поставится с иконкой в меню)</a>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.rpm">.rpm — Fedora / openSUSE (то же, но .rpm)</a>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.AppImage">AppImage — один файл, без установки</a>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.tar.gz">Портативная tar.gz — распаковать и запустить</a>
+      <p class="hint">Не уверены в CPU — берите .deb/.rpm: они всегда совместимы. Установщик install.sh в шапке сам определит уровень процессора.</p>
+      <details><summary>Пакетные менеджеры</summary>
+        <div class="cmd"><span>paru -S povly-stream-bin        <span class="tag"># AUR / Arch / CachyOS</span></span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
+        <div class="cmd"><span>nix run github:povly/povlyStream</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
+      </details>
+    </div>
+    <div class="card">
+      <h2>🪟 Windows 10/11</h2>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64-setup.exe">Установщик — скачал, запустил, приложение в «Пуске»</a>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64.zip">Портативная zip — без установки, распаковать и запускать</a>
+      <p class="hint">Работает на любом 64-битном CPU. Новый Intel/Ryzen? Возьмите побыстрее -v3 (в карточке «Ещё»).</p>
+      <details><summary>Пакетные менеджеры</summary>
+        <div class="cmd"><span>winget install PovlyStream.PovlyStream</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
+        <div class="cmd"><span>scoop bucket add povly https://github.com/povly/scoop-bucket &amp;&amp; scoop install povly-stream</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
+      </details>
+    </div>
+    <div class="card">
+      <h2>🍎 macOS 12+ (Apple Silicon)</h2>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-macos-arm64.tar.gz">Для Mac — распаковать и перетащить в «Программы»</a>
+      <p class="hint">Первый запуск: правый клик по приложению → «Открыть» (или <code>xattr -d com.apple.quarantine povly-stream</code>).</p>
+      <details><summary>Пакетные менеджеры</summary>
+        <div class="cmd"><span>brew tap povly/tap &amp;&amp; brew install --cask povly-stream</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
+      </details>
+    </div>
+    <div class="card">
+      <h2>Ещё</h2>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/checksums.txt">checksums.txt — sha256 всех файлов (для проверки)</a>
+      <a href="https://github.com/povly/povlyStream/releases">Все релизы и список изменений</a>
+      <details><summary>Выжать максимум из CPU: быстрые сборки -v3 / -v4</summary>
+        <div class="cmd"><span>povly-stream-windows-amd64-v3-setup.exe  <span class="tag"># Intel 2013+, весь Ryzen</span></span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
+        <div class="cmd"><span>povly-stream-linux-amd64-v3.tar.gz       <span class="tag"># то же для Linux</span></span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
+        <div class="cmd"><span>povly-stream-linux-amd64-v4.tar.gz       <span class="tag"># AVX-512: Ryzen 7000+, Xeon</span></span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
+        <p class="hint">Не запустилась — ваш CPU не тянет уровень, ставьте базовую: она работает везде.
+        Ссылки вечные: …/releases/latest/download/&lt;имя файла&gt; · install.sh и автообновление сами выбирают уровень.</p>
+      </details>
+    </div>
+  </div>
+
+  <p class="footer">Все ссылки «вечные» — всегда ведут на последний релиз. PovlyStream — свободное ПО под GPL-3.0.
+  <a href="https://github.com/povly/povlyStream">GitHub</a></p>
+</div>
+
+<script>
+function pvApplyTheme(t) {
+  if (t === "light") document.documentElement.setAttribute("data-theme", "light");
+  else document.documentElement.removeAttribute("data-theme");
+  var b = document.getElementById("povly-theme");
+  if (b) b.textContent = t === "light" ? "🌙 Тёмная" : "☀️ Светлая";
+}
+function pvToggleTheme() {
+  var next = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
+  pvApplyTheme(next);
+  try { localStorage.setItem("povly-theme", next); } catch (e) {}
+}
+try { pvApplyTheme(localStorage.getItem("povly-theme") || "dark"); } catch (e) {}
+
+(function () {
+  var REPO = "povly/povlyStream";
+  var PAGES = "https://povly.github.io/povlyStream/latest.json";
+  var BASE = "https://github.com/" + REPO + "/releases/latest/download/";
+
+  function pick(os) {
+    var m = {
+      windows: ["Установщик Windows", BASE + "povly-stream-windows-amd64-setup.exe", "Установится в %LOCALAPPDATA%, ярлык в «Пуск». Тихо: winget install PovlyStream.PovlyStream"],
+      macos:   ["povly-stream для macOS (Apple Silicon)", BASE + "povly-stream-macos-arm64.tar.gz", "Распаковать и запустить. Первый запуск: снять quarantine — xattr -d com.apple.quarantine povly-stream"],
+      linux:   ["Установить одной командой (install.sh)", null, "Скрипт сам определит уровень CPU (v1–v4) и поставит в ~/.local или --system"]
+    }[os];
+    if (!m) return;
+    document.getElementById("povly-os").textContent = os === "windows" ? "Windows" : os === "macos" ? "macOS" : "Linux";
+    if (m[1]) document.getElementById("povly-main").href = m[1];
+    document.getElementById("povly-main").textContent = m[0];
+    document.getElementById("povly-hint").textContent = m[2];
+  }
+
+  var ua = navigator.userAgent;
+  var os = /Windows/.test(ua) ? "windows" : /Mac/.test(ua) ? "macos" : /Linux|X11/.test(ua) ? "linux" : null;
+  pick(os);
+
+  // Версия: Pages latest.json → api.github.com → тихо без цифры (ссылки вечные).
+  function setVersion(v) {
+    document.getElementById("povly-version").textContent = "v" + v;
+    try { localStorage.setItem("povly-version", JSON.stringify({ v: v, at: Date.now() })); } catch (e) {}
+  }
+  try {
+    var c = JSON.parse(localStorage.getItem("povly-version") || "null");
+    if (c && Date.now() - c.at < 3600e3) { document.getElementById("povly-version").textContent = "v" + c.v; }
+  } catch (e) {}
+  fetch(PAGES).then(function (r) { if (!r.ok) throw 0; return r.json(); })
+    .catch(function () {
+      return fetch("https://api.github.com/repos/" + REPO + "/releases/latest")
+        .then(function (r) { if (!r.ok) throw 0; return r.json(); })
+        .then(function (j) { return j.tag_name.replace(/^v/, ""); });
+    })
+    .then(setVersion).catch(function () {});
+})();
+
+function pvCopy(text, btn) {
+  (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject())
+    .then(function () { btn.textContent = "✓"; setTimeout(function(){ btn.textContent = "копировать"; }, 1200); })
+    .catch(function () {
+      var ta = document.createElement("textarea");
+      ta.value = text; document.body.appendChild(ta); ta.select();
+      document.execCommand("copy"); document.body.removeChild(ta);
+      btn.textContent = "✓"; setTimeout(function(){ btn.textContent = "копировать"; }, 1200);
+    });
+}
+</script>
+</body>
+</html>
