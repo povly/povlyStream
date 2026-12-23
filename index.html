@@ -283,21 +283,31 @@ try {
   var os = /Windows/.test(ua) ? "windows" : /Mac/.test(ua) ? "macos" : /Linux|X11/.test(ua) ? "linux" : null;
   if (os) window.pvPick(os);
 
+  // Версия: Pages latest.json → api.github.com → тихо без цифры (ссылки вечные).
+  // latest.json = {"version": "0.2.0", ...}; API = {"tag_name": "v0.2.0"} —
+  // приводим оба формата к строке без "v" (фикс "v[object Object]", 2026-12-24).
+  function pvNormVersion(j) {
+    if (!j) return null;
+    var s = (typeof j === "string") ? j : (j.version || j.tag_name || j.v || "");
+    s = String(s).replace(/^v/, "");
+    return s || null;
+  }
   function setVersion(v) {
     document.getElementById("povly-version").textContent = "v" + v;
     try { localStorage.setItem("povly-version", JSON.stringify({ v: v, at: Date.now() })); } catch (e) {}
   }
   try {
     var c = JSON.parse(localStorage.getItem("povly-version") || "null");
-    if (c && Date.now() - c.at < 3600e3) { document.getElementById("povly-version").textContent = "v" + c.v; }
+    if (c && c.v && Date.now() - c.at < 3600e3) { document.getElementById("povly-version").textContent = "v" + c.v; }
   } catch (e) {}
   fetch(PAGES).then(function (r) { if (!r.ok) throw 0; return r.json(); })
+    .then(pvNormVersion)
     .catch(function () {
       return fetch("https://api.github.com/repos/" + REPO + "/releases/latest")
         .then(function (r) { if (!r.ok) throw 0; return r.json(); })
-        .then(function (j) { return j.tag_name.replace(/^v/, ""); });
+        .then(pvNormVersion);
     })
-    .then(setVersion).catch(function () {});
+    .then(function (v) { if (v) setVersion(v); }).catch(function () {});
 })();
 
 function pvCopy(text, btn) {
