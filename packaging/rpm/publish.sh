@@ -92,6 +92,8 @@ gpg --homedir "$GNUPGHOME" --batch "${PINENTRY_ARGS[@]}" --detach-sign --armor "
 [ -f "$RPM_REPO/repodata/repomd.xml.asc" ] || die "repomd.xml.asc не создан"
 # Публичный ключ — рядом с репозиторием для gpgcheck/gpgkey.
 gpg --homedir "$GNUPGHOME" --batch --export --armor > "$RPM_REPO/KEY.gpg"
+# .repo-файл для dnf/zypper — ссылка на него в README и на сайте
+cp "$SCRIPT_DIR/povly-stream.repo" "$RPM_REPO/povly-stream.repo"
 log_debug "repomd подписан, KEY.gpg выгружен"
 
 gpg --homedir "$GNUPGHOME" --verify "$RPM_REPO/repodata/repomd.xml.asc" "$RPM_REPO/repodata/repomd.xml" >/dev/null 2>&1 \
