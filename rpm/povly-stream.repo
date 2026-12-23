@@ -1,0 +1,7 @@
+[povly-stream]
+name=povly-stream (GitHub Pages)
+baseurl=https://povly.github.io/povlyStream/rpm
+enabled=1
+gpgcheck=1
+gpgkey=https://povly.github.io/povlyStream/rpm/KEY.gpg
+metadata_expire=86400
