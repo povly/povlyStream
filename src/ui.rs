@@ -2,6 +2,7 @@
 //! настройки, предпочтения чата.
 
 pub mod chat;
+pub mod connect;
 pub mod locale;
 pub mod main;
 pub mod platforms;
