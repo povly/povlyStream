@@ -30,12 +30,13 @@
 
 ### 🍎 macOS 12+ (Apple Silicon)
 
-**[Скачать для Mac](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-macos-arm64.tar.gz)**
-— распакуй, перетащи povly-stream в «Программы».
+**[Скачать для Mac](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-macos-arm64.dmg)**
+— открой образ, перетащи **PovlyStream** в «Программы». Готово.
 
-- Первый запуск: правый клик по приложению → **Открыть** (или в терминале рядом
-  с бинарником: `xattr -d com.apple.quarantine povly-stream`).
-- Через Homebrew: `brew tap povly/tap && brew install --cask povly-stream`.
+- Первый запуск: правый клик по приложению → **Открыть** (или
+  `xattr -d com.apple.quarantine povly-stream` в терминале).
+- Любишь терминал? [Портативная tar.gz](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-macos-arm64.tar.gz)
+  — голый бинарник для ручной установки.
 
 ### 🐧 Linux
 

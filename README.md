@@ -30,12 +30,13 @@ phase. Free and open source.
 
 ### 🍎 macOS 12+ (Apple Silicon)
 
-**[Download for Mac](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-macos-arm64.tar.gz)**
-— unpack, drag povly-stream into Applications.
+**[Download for Mac](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-macos-arm64.dmg)**
+— open the image, drag **PovlyStream** into Applications. Done.
 
-- First launch: right-click the app → **Open** (or in a terminal next to the
-  binary: `xattr -d com.apple.quarantine povly-stream`).
-- Or Homebrew: `brew tap povly/tap && brew install --cask povly-stream`.
+- First launch: right-click the app → **Open** (or
+  `xattr -d com.apple.quarantine povly-stream` in a terminal).
+- Prefer the terminal? [Portable tar.gz](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-macos-arm64.tar.gz)
+  — bare binary for manual setups.
 
 ### 🐧 Linux
 

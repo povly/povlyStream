@@ -95,19 +95,6 @@ jobs:
           token: ${{ secrets.WINGET_TOKEN }}
           fork-user: povly
 
-  tap:
-    name: Homebrew tap
-    needs: meta
-    if: needs.meta.outputs.ok == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Update cask
-        env:
-          REPO: ${{ github.repository }}
-          TAP_TOKEN: ${{ secrets.TAP_TOKEN }}
-        run: packaging/homebrew/publish.sh --tag "${{ needs.meta.outputs.tag }}"
-
   bucket:
     name: Scoop bucket
     needs: meta
