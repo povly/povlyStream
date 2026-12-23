@@ -176,11 +176,15 @@ jobs:
           </plist>
           PLIST
           codesign --force --deep -s - PovlyStream.app 2>/dev/null || true
-          mkdir -p dmg-src
-          cp -R PovlyStream.app dmg-src/
-          ln -s /Applications dmg-src/Applications
-          hdiutil create -volname "PovlyStream $version" -srcfolder dmg-src \
-            -ov -format udzo "povly-stream-macos-arm64.dmg"
+          # hdiutil не работает внутри workspace раннера (Function not
+          # implemented, репорт 2026-12-23) — собираем DMG в RUNNER_TEMP
+          # (отдельный том) и переносим готовый образ обратно.
+          mkdir -p "$RUNNER_TEMP/dmg-src"
+          cp -R PovlyStream.app "$RUNNER_TEMP/dmg-src/"
+          ln -s /Applications "$RUNNER_TEMP/dmg-src/Applications"
+          hdiutil create -volname "PovlyStream $version" -srcfolder "$RUNNER_TEMP/dmg-src" \
+            -ov -format udzo "$RUNNER_TEMP/povly-stream-macos-arm64.dmg"
+          mv "$RUNNER_TEMP/povly-stream-macos-arm64.dmg" povly-stream-macos-arm64.dmg
 
       # deb/rpm — только базовый уровень (максимальная совместимость).
       - name: Install nfpm
