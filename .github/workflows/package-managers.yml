@@ -93,6 +93,9 @@ jobs:
     needs: meta
     if: needs.meta.outputs.ok == 'true'
     runs-on: ubuntu-24.04
+    concurrency:
+      group: gh-pages-publish
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
       - name: Install reprepro
@@ -113,6 +116,9 @@ jobs:
     needs: meta
     if: needs.meta.outputs.ok == 'true'
     runs-on: ubuntu-24.04
+    concurrency:
+      group: gh-pages-publish
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
       - name: Install createrepo-c
@@ -133,6 +139,9 @@ jobs:
     needs: meta
     if: needs.meta.outputs.ok == 'true'
     runs-on: ubuntu-latest
+    concurrency:
+      group: gh-pages-publish
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
       - name: Publish latest.json
