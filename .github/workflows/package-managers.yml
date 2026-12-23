@@ -10,6 +10,7 @@ name: Package managers
 # репозиторий через встроенный GITHUB_TOKEN (PAT больше не нужен).
 
 on:
+  workflow_dispatch:
   workflow_run:
     workflows: ["Release"]
     types: [completed]
@@ -59,6 +60,7 @@ jobs:
       - name: Publish to AUR
         env:
           REPO: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ github.token }}
           AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
         run: packaging/aur/publish.sh --tag "${{ needs.meta.outputs.tag }}"
 
@@ -76,6 +78,7 @@ jobs:
       - name: Publish deb
         env:
           REPO: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ github.token }}
           POVLY_RELEASES_TOKEN: ${{ github.token }}
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
@@ -88,13 +91,14 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Install createrepo_c
+      - name: Install createrepo-c
         run: |
           sudo apt-get update
-          sudo apt-get install -y createrepo_c
+          sudo apt-get install -y createrepo-c
       - name: Publish rpm
         env:
           REPO: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ github.token }}
           POVLY_RELEASES_TOKEN: ${{ github.token }}
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
@@ -134,5 +138,6 @@ jobs:
       - name: Update flake
         env:
           REPO: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ github.token }}
           POVLY_RELEASES_TOKEN: ${{ github.token }}
         run: packaging/nix/update_flake.sh --tag "${{ needs.meta.outputs.tag }}"
