@@ -1,0 +1,19 @@
+Origin: Povly
+Label: povly-stream
+Codename: stable
+Date: Wed, 23 Dec 2026 22:55:37 UTC
+Architectures: amd64
+Components: main
+Description: povly-stream deb repository (GitHub Pages)
+MD5Sum:
+ e5d49609b3d1d86e0d6fadc03cda131f 702 main/binary-amd64/Packages
+ 93af9fa5d8812daa7b6da727cde8b40d 532 main/binary-amd64/Packages.gz
+ 763ec36bd390a1364bde05642392aa6c 126 main/binary-amd64/Release
+SHA1:
+ 75578b85dd991175033565f6634a69f3187cf59d 702 main/binary-amd64/Packages
+ 944014c049b9b02a209c09b43dc33dc702f8e2b0 532 main/binary-amd64/Packages.gz
+ 14d6e2f0aaa7f8015d3632f1f72413cd386935de 126 main/binary-amd64/Release
+SHA256:
+ 7d863cbb306bf0895ed55084c89b75ff3b34bc0b9f430663585264de11f92ef9 702 main/binary-amd64/Packages
+ 9c0ddf3038fe6c51805d709d87418b653c91411241295216f7078b630c595da2 532 main/binary-amd64/Packages.gz
+ 0a8f09d8e55541919a605901b105c74d685a0be3866b40b75b9718bea78e6bbb 126 main/binary-amd64/Release
