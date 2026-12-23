@@ -113,7 +113,7 @@ jobs:
 
   rpm:
     name: RPM repository
-    needs: meta
+    needs: [meta, apt]
     if: needs.meta.outputs.ok == 'true'
     runs-on: ubuntu-24.04
     concurrency:
@@ -136,7 +136,7 @@ jobs:
 
   pages-latest:
     name: GitHub Pages (latest.json + сайт скачивания)
-    needs: meta
+    needs: [meta, rpm]
     if: needs.meta.outputs.ok == 'true'
     runs-on: ubuntu-latest
     concurrency:
