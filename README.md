@@ -6,7 +6,7 @@ English | [Русский](README.ru.md)
 
 A desktop app for streamers: watch chats from four platforms in one window, with native emotes (BTTV / 7TV / FFZ) and a Twitch viewer dossier. Watching needs **no tokens or accounts**; sending messages is a future authorization phase. Free and open source.
 
-[![Download for Windows](https://img.shields.io/badge/%E2%AC%87%20Download-Windows-0078D4?logo=windows&logoColor=white)](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64-setup.exe) [![Download for macOS](https://img.shields.io/badge/%E2%AC%87%20Download-macOS-111111?logo=apple&logoColor=white)](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-macos-arm64.dmg) [![Get for Linux](https://img.shields.io/badge/%E2%AC%87%20Get-Linux-f9bc00?logo=linux&logoColor=black)](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.deb) **[All downloads →](https://github.com/povly/povlyStream/releases/latest)**
+[![Download for Windows](https://img.shields.io/badge/%E2%AC%87%20Download-Windows-0078D4?logo=windows&logoColor=white)](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64-setup.exe) [![Download for macOS](https://img.shields.io/badge/%E2%AC%87%20Download-macOS-111111?logo=apple&logoColor=white)](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-macos-arm64-app.zip) [![Get for Linux](https://img.shields.io/badge/%E2%AC%87%20Get-Linux-f9bc00?logo=linux&logoColor=black)](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.deb) **[All downloads →](https://github.com/povly/povlyStream/releases/latest)**
 
 ---
 
@@ -21,7 +21,7 @@ A desktop app for streamers: watch chats from four platforms in one window, with
 
 ### 🍎 macOS 12+ (Apple Silicon)
 
-**[Download for Mac](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-macos-arm64.dmg)** — open the image, drag **PovlyStream** into Applications. Done.
+**[Download for Mac](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-macos-arm64-app.zip)** — unpack, drag **PovlyStream.app** into Applications. Done.
 
 - First launch: right-click the app → **Open** (or `xattr -d com.apple.quarantine povly-stream` in a terminal).
 - Prefer the terminal? [Portable tar.gz](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-macos-arm64.tar.gz) — bare binary for manual setups.
@@ -95,7 +95,7 @@ Watching needs **no tokens**. The only optional one is Twitch Helix (viewer card
 |------|------------|
 | `povly-stream-windows-amd64-setup.exe` (+ `-v2/-v3/-v4`) | per-user installer: Start-menu shortcut, uninstaller |
 | `povly-stream-windows-amd64.zip` (+ variants) | portable, no install |
-| `povly-stream-macos-arm64.dmg` | macOS installer: open, drag PovlyStream into Applications |
+| `povly-stream-macos-arm64-app.zip` | macOS install: unpack, drag PovlyStream.app into Applications |
 | `povly-stream-macos-arm64.tar.gz` | portable binary (Apple Silicon, M1 and newer) |
 | `povly-stream-linux-amd64.tar.gz` (+ `-v2/-v3/-v4`) | portable: unpack and run; keep `themes/` next to the binary |
 | `povly-stream-linux-amd64.deb` / `.rpm` | installs with an app-menu icon; always base CPU level |

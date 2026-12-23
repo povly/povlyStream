@@ -6,7 +6,7 @@
 
 Десктоп-приложение для стримеров: чаты четырёх платформ в одном окне, родные смайлы (BTTV / 7TV / FFZ) и досье зрителя Twitch. Для просмотра **не нужны токены и аккаунты**; отправка сообщений — будущая фаза авторизации. Бесплатно и с открытым кодом.
 
-[![Скачать для Windows](https://img.shields.io/badge/%E2%AC%87%20%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C-Windows-0078D4?logo=windows&logoColor=white)](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64-setup.exe) [![Скачать для macOS](https://img.shields.io/badge/%E2%AC%87%20%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C-macOS-111111?logo=apple&logoColor=white)](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-macos-arm64.dmg) [![Взять для Linux](https://img.shields.io/badge/%E2%AC%87%20%D0%92%D0%B7%D1%8F%D1%82%D1%8C-Linux-f9bc00?logo=linux&logoColor=black)](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.deb) **[Все загрузки →](https://github.com/povly/povlyStream/releases/latest)**
+[![Скачать для Windows](https://img.shields.io/badge/%E2%AC%87%20%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C-Windows-0078D4?logo=windows&logoColor=white)](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64-setup.exe) [![Скачать для macOS](https://img.shields.io/badge/%E2%AC%87%20%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C-macOS-111111?logo=apple&logoColor=white)](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-macos-arm64-app.zip) [![Взять для Linux](https://img.shields.io/badge/%E2%AC%87%20%D0%92%D0%B7%D1%8F%D1%82%D1%8C-Linux-f9bc00?logo=linux&logoColor=black)](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.deb) **[Все загрузки →](https://github.com/povly/povlyStream/releases/latest)**
 
 ---
 
@@ -21,7 +21,7 @@
 
 ### 🍎 macOS 12+ (Apple Silicon)
 
-**[Скачать для Mac](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-macos-arm64.dmg)** — открой образ, перетащи **PovlyStream** в «Программы». Готово.
+**[Скачать для Mac](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-macos-arm64-app.zip)** — распакуй, перетащи **PovlyStream.app** в «Программы». Готово.
 
 - Первый запуск: правый клик по приложению → **Открыть** (или `xattr -d com.apple.quarantine povly-stream` в терминале).
 - Любишь терминал? [Портативная tar.gz](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-macos-arm64.tar.gz) — голый бинарник для ручной установки.
@@ -95,7 +95,7 @@
 |------|---------|
 | `povly-stream-windows-amd64-setup.exe` (+ `-v2/-v3/-v4`) | установщик «для себя»: ярлык в «Пуск», деинсталлятор |
 | `povly-stream-windows-amd64.zip` (+ варианты) | портативная, без установки |
-| `povly-stream-macos-arm64.dmg` | macOS-установка: открой, перетащи PovlyStream в «Программы» |
+| `povly-stream-macos-arm64-app.zip` | macOS-установка: распакуй, перетащи PovlyStream.app в «Программы» |
 | `povly-stream-macos-arm64.tar.gz` | портативный бинарник (Apple Silicon, M1 и новее) |
 | `povly-stream-linux-amd64.tar.gz` (+ `-v2/-v3/-v4`) | портативная: распакуй и запускай; `themes/` держи рядом с бинарником |
 | `povly-stream-linux-amd64.deb` / `.rpm` | ставится с иконкой в меню приложений; всегда базовый уровень CPU |

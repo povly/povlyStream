@@ -107,7 +107,7 @@
     </div>
     <div class="card">
       <h2>🍎 macOS 12+ (Apple Silicon)</h2>
-      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-macos-arm64.dmg" data-i18n="mac.dmg">DMG-образ — открыть и перетащить PovlyStream в «Программы»</a>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-macos-arm64-app.zip" data-i18n="mac.dmg">App.zip — распаковать и перетащить PovlyStream в «Программы»</a>
       <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-macos-arm64.tar.gz" data-i18n="mac.targz">Портативная tar.gz — бинарник для терминала</a>
       <p class="hint" data-i18n="mac.hint">Первый запуск: правый клик по приложению → «Открыть» (или <code>xattr -d com.apple.quarantine povly-stream</code>).</p>
     </div>
@@ -152,7 +152,7 @@ var PV_I18N = {
     winSetup: "Installer — download, run, find the app in the Start menu",
     winZip: "Portable zip — no install, unpack and run",
     winHint: "Works on any 64-bit CPU. Newer Intel/Ryzen? Take the faster <a href=\"https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64-v3-setup.exe\">-v3 build</a>.",
-    macDmg: "DMG image — open and drag PovlyStream into Applications",
+    macDmg: "App.zip — unpack and drag PovlyStream into Applications",
     macTargz: "Portable tar.gz — bare binary for the terminal",
     macHint: "First launch: right-click the app → Open (or <code>xattr -d com.apple.quarantine povly-stream</code>).",
     moreH: "More",
@@ -167,7 +167,7 @@ var PV_I18N = {
     footer: "All links are \"eternal\" — they always point to the latest release. PovlyStream is free software under GPL-3.0.",
     pick: {
       windows: ["Windows installer", "Installs to %LOCALAPPDATA%, Start-menu shortcut"],
-      macos:   ["PovlyStream for macOS (DMG)", "Open the image and drag the app into Applications. First launch: right-click → Open"],
+      macos:   ["PovlyStream for macOS", "Unpack and drag the app into Applications. First launch: right-click → Open"],
       linux:   ["Install with one command (install.sh)", "The script detects your CPU level (v1–v4) and installs to ~/.local or --system"]
     }
   },
@@ -191,7 +191,7 @@ var PV_I18N = {
     winSetup: "Установщик — скачал, запустил, приложение в «Пуске»",
     winZip: "Портативная zip — без установки, распаковать и запускать",
     winHint: "Работает на любом 64-битном CPU. Новый Intel/Ryzen? Возьмите <a href=\"https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64-v3-setup.exe\">побыстрее -v3</a>.",
-    macDmg: "DMG-образ — открыть и перетащить PovlyStream в «Программы»",
+    macDmg: "App.zip — распаковать и перетащить PovlyStream в «Программы»",
     macTargz: "Портативная tar.gz — бинарник для терминала",
     macHint: "Первый запуск: правый клик по приложению → «Открыть» (или <code>xattr -d com.apple.quarantine povly-stream</code>).",
     moreH: "Ещё",
@@ -206,7 +206,7 @@ var PV_I18N = {
     footer: "Все ссылки «вечные» — всегда ведут на последний релиз. PovlyStream — свободное ПО под GPL-3.0.",
     pick: {
       windows: ["Установщик Windows", "Установится в %LOCALAPPDATA%, ярлык в «Пуск»"],
-      macos:   ["PovlyStream для macOS (DMG)", "Открыть образ и перетащить приложение в «Программы». Первый запуск: правый клик → Открыть"],
+      macos:   ["PovlyStream для macOS", "Распаковать и перетащить приложение в «Программы». Первый запуск: правый клик → Открыть"],
       linux:   ["Установить одной командой (install.sh)", "Скрипт сам определит уровень CPU (v1–v4) и поставит в ~/.local или --system"]
     }
   }
