@@ -1,0 +1,30 @@
+name: Pages site
+
+# Публикация страницы скачивания (packaging/website/) на GitHub Pages.
+# Source в настройках Pages должен быть «GitHub Actions» (не branch).
+# Тёмная тема по умолчанию, переключение в шапке — см. download.html.
+
+on:
+  push:
+    branches: [main]
+    paths: ["packaging/website/**"]
+  workflow_dispatch:
+
+permissions:
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-site
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: github-pages
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: packaging/website
+      - uses: actions/deploy-pages@v4
