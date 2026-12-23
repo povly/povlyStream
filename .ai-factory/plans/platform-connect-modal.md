@@ -73,6 +73,11 @@ Authority: запрос пользователя (Original Request) + уточн
   Logging: нет.
   (depends on 10)
 
+- [x] Task 13: Карточка зрителя — схлопывание дубликатов в истории + метка бота (запрос 2026-12-23: «есть бот, и там дублируются много сообщений в истории... обычно по нику bot, бывает bot или Bot большой»). view_models.rs — чистые функции: dedupe_history(&[Arc<ChatMessageView>]) -> Vec<HistoryEntry> (одинаковый текст одного автора после trim → одна запись со счётчиком ×N, показывается свежий экземпляр, порядок «свежие сверху» сохраняется) и is_bot_author(login, display) -> bool (регистронезависимо: «bot»/«Bot» в логине или имени). user_card.rs: история рендерит записи через dedupe_history, при count>1 — приглушённый бейдж «×N», ботам — метка 🤖 рядом с ником. Основной чат НЕ трогать (дубли там — реальные события).
+  Files: src/ui/view_models.rs, src/ui/views/user_card.rs
+  Logging: нет (чистые функции); рендер без новых логов.
+  (depends on 10)
+
 ### Phase 4: Тесты и проверка
 - [x] Task 7: Unit-тесты чистых функций в src/ui/view_models.rs (по образцу тестов is_mention_token там же): channel_tabs — Offline → вкладка скрыта; Connecting/Online/Disconnecting → видна; после disconnect (Offline) → скрыта. status_dot — Connecting → yellow; Online → green; Disconnecting → red. Запуск точечно: cargo test view_models.
   Files: src/ui/view_models.rs
@@ -92,6 +97,7 @@ Authority: запрос пользователя (Original Request) + уточн
 ## Commit Plan
 - **Commit 1** (tasks 1–3): "feat(ui): окно подключения платформ (перенос карточек и логики из сайдбара)" — создан: 2cec4ae
 - **Commit 2** (after tasks 4–8 и 10): "feat(ui): окна подключения/настроек по центру и перетаскиваемые, сайдбар удалён, вкладки с точками статуса"
-- **Commit 3** (after task 11): "docs: UI — диалоги подключения/настроек, сайдбар удалён, вкладки с точками статуса"
+- **Commit 3** (after task 13): "feat(ui): карточка зрителя — схлопывание дубликатов истории (×N) и метка ботов"
+- **Commit 4** (after task 11): "docs: UI — окна подключения/настроек, сайдбар удалён, вкладки с точками статуса"
 
 Правило коммитов проекта: перед каждым git add / git commit — проверка staged-диффа на секреты (креды/токены не коммитить). Составные shell-команды разбивать на отдельные вызовы.

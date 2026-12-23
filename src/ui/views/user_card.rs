@@ -360,22 +360,38 @@ impl Render for UserCardView {
 			);
 		} else {
 			let chat_prefs = crate::ui::preferences::chat_render_prefs(cx);
-			for message in history {
-				history_list = history_list.child(
-					div()
-						.flex()
-						.flex_row()
-						.gap_1()
-						.child(div().text_color(muted).child(message.time.clone()))
-						.child(crate::ui::views::chat_panel::message_body(
-							&message,
-							panel,
-							&chat_prefs,
-							crate::ui::views::chat_panel::space_width(window),
-							cx,
-							&images,
-						)),
+			// Схлопывание дубликатов (Task 13): боты постят одну строку
+			// десятки раз — одна запись + счётчик ×N; ботам — метка 🤖.
+			for entry in crate::ui::view_models::dedupe_history(&history) {
+				let bot = crate::ui::view_models::is_bot_author(
+					&entry.message.author_login,
+					&entry.message.author,
 				);
+				let mut row = div()
+					.flex()
+					.flex_row()
+					.gap_1()
+					.child(div().text_color(muted).child(entry.message.time.clone()));
+				if bot {
+					row = row.child(svg().path("icons/bot.svg").size(px(12.)).text_color(muted));
+				}
+				row = row.child(crate::ui::views::chat_panel::message_body(
+					&entry.message,
+					panel,
+					&chat_prefs,
+					crate::ui::views::chat_panel::space_width(window),
+					cx,
+					&images,
+				));
+				if entry.count > 1 {
+					row = row.child(
+						div()
+							.flex_shrink_0()
+							.text_color(muted)
+							.child(format!("×{}", entry.count)),
+					);
+				}
+				history_list = history_list.child(row);
 			}
 		}
 

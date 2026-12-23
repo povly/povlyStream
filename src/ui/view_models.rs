@@ -102,6 +102,48 @@ pub fn channel_tabs(links: &[LinkState]) -> Vec<Tab> {
 	tabs
 }
 
+/// Запись истории карточки зрителя после схлопывания дубликатов.
+#[derive(Debug, Clone)]
+pub struct HistoryEntry {
+	/// Свежий экземпляр из группы одинаковых сообщений.
+	pub message: std::sync::Arc<crate::state::ChatMessageView>,
+	/// Сколько одинаковых сообщений схлопнуто (≥ 1).
+	pub count: usize,
+}
+
+/// Схлопывание дубликатов в истории карточки зрителя (запрос
+/// 2026-12-23: боты постят одну строку десятки раз). Одинаковый текст
+/// одного автора (после trim) — одна запись со счётчиком; показывается
+/// свежий экземпляр (вход отсортирован «свежие сверху»). Чистая
+/// функция — тесты ниже.
+pub fn dedupe_history(
+	history: &[std::sync::Arc<crate::state::ChatMessageView>],
+) -> Vec<HistoryEntry> {
+	let mut entries: Vec<HistoryEntry> = Vec::new();
+	for message in history {
+		let text = message.text.trim();
+		let seen = entries.iter_mut().find(|e| {
+			e.message.author_login == message.author_login && e.message.text.trim() == text
+		});
+		match seen {
+			Some(entry) => entry.count += 1,
+			None => entries.push(HistoryEntry {
+				message: message.clone(),
+				count: 1,
+			}),
+		}
+	}
+	entries
+}
+
+/// Похоже ли имя на бота (запрос 2026-12-23: «по нику bot... бывает
+/// bot или Bot большой»): регистронезависимый поиск «bot» в логине
+/// или отображаемом имени. Эвристика только для метки 🤖, не для
+/// логики. Чистая функция — тесты ниже.
+pub fn is_bot_author(login: &str, display: &str) -> bool {
+	login.to_lowercase().contains("bot") || display.to_lowercase().contains("bot")
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -172,6 +214,51 @@ mod tests {
 		assert_eq!(status_dot(LinkState::Connecting), Some(DotTone::Progress));
 		assert_eq!(status_dot(LinkState::Disconnecting), Some(DotTone::Ending));
 		assert_eq!(status_dot(LinkState::Offline), None);
+	}
+
+	/// Сообщение с заданным текстом (для тестов дедупликации).
+	fn row_with_text(login: &str, id: u64, text: &str) -> ChatMessageView {
+		let mut m = row(login, Some(&id.to_string()));
+		m.text = text.to_owned();
+		m
+	}
+
+	#[test]
+	fn dedupe_history_merges_duplicates_with_count() {
+		// Task 13: 2 одинаковых строки бота → одна запись ×2;
+		// показывается свежий экземпляр (вход «свежие сверху»).
+		let fresh = std::sync::Arc::new(row_with_text("nightbot", 1, "!title"));
+		let older = std::sync::Arc::new(row_with_text("nightbot", 2, "!title"));
+		let other = std::sync::Arc::new(row_with_text("nightbot", 3, "привет"));
+		let grouped = dedupe_history(&[fresh, older, other]);
+		assert_eq!(grouped.len(), 2, "дубликат схлопнут");
+		assert_eq!(grouped[0].count, 2);
+		assert_eq!(grouped[0].message.id, 1, "свежий экземпляр первым");
+		assert_eq!(grouped[1].count, 1);
+	}
+
+	#[test]
+	fn dedupe_history_respects_trim_and_author() {
+		// Trim по краям схлопывает; другой автор — не схлопывается;
+		// регистр текста важен (дубликаты ботов байт-в-байт).
+		let a = std::sync::Arc::new(row_with_text("bot", 1, "  !title  "));
+		let b = std::sync::Arc::new(row_with_text("bot", 2, "!title"));
+		let human = std::sync::Arc::new(row_with_text("povly", 3, "!title"));
+		let caps = std::sync::Arc::new(row_with_text("bot", 4, "!TITLE"));
+		let grouped = dedupe_history(&[a, b, human, caps]);
+		assert_eq!(grouped.len(), 3, "trim схлопнул, автор/регистр разделили");
+		assert_eq!(grouped[0].count, 2);
+		assert_eq!(grouped[1].message.author_login, "povly");
+		assert_eq!(grouped[2].count, 1);
+	}
+
+	#[test]
+	fn is_bot_author_is_case_insensitive() {
+		// Запрос 2026-12-23: «бывает bot или Bot большой».
+		assert!(is_bot_author("nightbot", "Nightbot"));
+		assert!(is_bot_author("bot", "Bot"));
+		assert!(is_bot_author("someone", "BOT переводы"));
+		assert!(!is_bot_author("povly", "Povly"));
 	}
 
 	#[test]

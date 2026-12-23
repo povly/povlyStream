@@ -47,6 +47,8 @@ mod tests {
 			// Кнопка окна подключения (план platform-connect-modal, Task 4;
 			// Prevention пача №3: новый svg-путь — в тест резолва ассетов).
 			"icons/plug-zap.svg",
+			// Метка бота в истории карточки зрителя (Task 13).
+			"icons/bot.svg",
 		] {
 			let resolved = AppAssets.load(path).expect("load не должен ошибаться");
 			assert!(
