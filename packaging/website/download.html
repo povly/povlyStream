@@ -42,7 +42,8 @@
 <body>
 <div class="wrap">
   <h1>Скачать povly-stream</h1>
-  <p class="sub">Чаты Twitch, YouTube, Kick и VK Видео Live в одном окне — родные смайлы, вкладки, темы.</p>
+  <p class="sub">Чаты Twitch, YouTube, Kick и VK Видео Live в одном окне — родные смайлы, вкладки, темы.
+  Без токенов и аккаунтов: добавил канал — и чат пошёл.</p>
   <p class="ver">Последняя версия: <b id="povly-version">…</b></p>
 
   <div class="hero">
@@ -57,40 +58,45 @@
 
   <div class="grid">
     <div class="card">
-      <h2>Linux</h2>
-      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.deb">.deb — Ubuntu / Debian / Mint</a>
-      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.rpm">.rpm — Fedora / openSUSE</a>
-      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.AppImage">AppImage — один файл</a>
-      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.tar.gz">Portable tar.gz</a>
+      <h2>🐧 Linux</h2>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.deb">.deb — Ubuntu / Debian / Mint (поставится с иконкой в меню)</a>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.rpm">.rpm — Fedora / openSUSE (то же, но .rpm)</a>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.AppImage">AppImage — один файл, без установки</a>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.tar.gz">Портативная tar.gz — распаковать и запустить</a>
+      <p class="hint">Не уверены в CPU — берите .deb/.rpm: они всегда совместимы. Установщик install.sh в шапке сам определит уровень процессора.</p>
       <details><summary>Пакетные менеджеры</summary>
         <div class="cmd"><span>paru -S povly-stream-bin        <span class="tag"># AUR / Arch / CachyOS</span></span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
         <div class="cmd"><span>nix run github:povly/povlyStream</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
       </details>
     </div>
     <div class="card">
-      <h2>Windows</h2>
-      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64-setup.exe">Установщик setup.exe (per-user)</a>
-      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64.zip">Portable zip</a>
+      <h2>🪟 Windows 10/11</h2>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64-setup.exe">Установщик — скачал, запустил, приложение в «Пуске»</a>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64.zip">Портативная zip — без установки, распаковать и запускать</a>
+      <p class="hint">Работает на любом 64-битном CPU. Новый Intel/Ryzen? Возьмите побыстрее -v3 (в карточке «Ещё»).</p>
       <details><summary>Пакетные менеджеры</summary>
         <div class="cmd"><span>winget install PovlyStream.PovlyStream</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
         <div class="cmd"><span>scoop bucket add povly https://github.com/povly/scoop-bucket &amp;&amp; scoop install povly-stream</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
       </details>
     </div>
     <div class="card">
-      <h2>macOS (Apple Silicon)</h2>
-      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-macos-arm64.tar.gz">Portable tar.gz</a>
+      <h2>🍎 macOS 12+ (Apple Silicon)</h2>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/povly-stream-macos-arm64.tar.gz">Для Mac — распаковать и перетащить в «Программы»</a>
+      <p class="hint">Первый запуск: правый клик по приложению → «Открыть» (или <code>xattr -d com.apple.quarantine povly-stream</code>).</p>
       <details><summary>Пакетные менеджеры</summary>
         <div class="cmd"><span>brew tap povly/tap &amp;&amp; brew install --cask povly-stream</span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
       </details>
     </div>
     <div class="card">
-      <h2>Другое</h2>
-      <a href="https://github.com/povly/povlyStream/releases/latest/download/checksums.txt">checksums.txt (sha256)</a>
-      <a href="https://github.com/povly/povlyStream/releases">Все релизы и changelog</a>
-      <details><summary>Максимум от CPU: v3 / v4 сборки</summary>
-        <div class="cmd"><span>povly-stream-linux-amd64-v3.tar.gz   <span class="tag"># AVX2</span></span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
-        <div class="cmd"><span>povly-stream-linux-amd64-v4.tar.gz   <span class="tag"># AVX-512</span></span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
-        <p class="hint">Ссылки: …/releases/latest/download/&lt;имя файла&gt; · install.sh сам выберет уровень.</p>
+      <h2>Ещё</h2>
+      <a href="https://github.com/povly/povlyStream/releases/latest/download/checksums.txt">checksums.txt — sha256 всех файлов (для проверки)</a>
+      <a href="https://github.com/povly/povlyStream/releases">Все релизы и список изменений</a>
+      <details><summary>Выжать максимум из CPU: быстрые сборки -v3 / -v4</summary>
+        <div class="cmd"><span>povly-stream-windows-amd64-v3-setup.exe  <span class="tag"># Intel 2013+, весь Ryzen</span></span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
+        <div class="cmd"><span>povly-stream-linux-amd64-v3.tar.gz       <span class="tag"># то же для Linux</span></span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
+        <div class="cmd"><span>povly-stream-linux-amd64-v4.tar.gz       <span class="tag"># AVX-512: Ryzen 7000+, Xeon</span></span><button onclick="pvCopy(this.previousElementSibling.textContent,this)">копировать</button></div>
+        <p class="hint">Не запустилась — ваш CPU не тянет уровень, ставьте базовую: она работает везде.
+        Ссылки вечные: …/releases/latest/download/&lt;имя файла&gt; · install.sh и автообновление сами выбирают уровень.</p>
       </details>
     </div>
   </div>
