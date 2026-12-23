@@ -15,6 +15,7 @@ DRY_RUN="no"
 KEEP_TEMP="no"
 
 log_info()  { echo "[pages_publish][info] $*" >&2; }
+log_debug() { echo "[pages_publish][debug] $*" >&2; }
 notice()    { echo "::notice::$*"; }
 die()       { echo "[pages_publish][error] $*" >&2; exit 1; }
 
