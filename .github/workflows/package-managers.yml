@@ -11,6 +11,12 @@ name: Package managers
 
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Тег релиза (пусто = последний опубликованный релиз)"
+        required: false
+        default: ""
+        type: string
   workflow_run:
     workflows: ["Release"]
     types: [completed]
@@ -34,6 +40,24 @@ jobs:
         id: tag
         run: |
           set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            # Ручной запуск (кнопка Run workflow): тег из поля ввода или
+            # последний опубликованный релиз.
+            tag="${{ github.event.inputs.tag }}"
+            if [ -z "$tag" ]; then
+              tag="$(curl -sfL -H "Authorization: Bearer ${{ github.token }}" \
+                "https://api.github.com/repos/${{ github.repository }}/releases/latest" | jq -r '.tag_name')"
+            fi
+            if ! echo "$tag" | grep -qE '^v[0-9]+(\.[0-9]+){1,3}$'; then
+              echo "::notice::dispatch: тег не определён ('$tag') — пропускаем каналы"
+              echo "ok=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Ручной запуск — обновляем каналы для $tag"
+            exit 0
+          fi
           conclusion="${{ github.event.workflow_run.conclusion }}"
           if [ "$conclusion" != "success" ]; then
             echo "::notice::Release завершился с '$conclusion' — пропускаем каналы"
