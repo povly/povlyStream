@@ -4,7 +4,7 @@ Hash: SHA512
 Origin: Povly
 Label: povly-stream
 Codename: stable
-Date: Wed, 23 Dec 2026 23:53:37 UTC
+Date: Wed, 23 Dec 2026 23:56:25 UTC
 Architectures: amd64
 Components: main
 Description: povly-stream deb repository (GitHub Pages)
@@ -22,17 +22,17 @@ SHA256:
  0a8f09d8e55541919a605901b105c74d685a0be3866b40b75b9718bea78e6bbb 126 main/binary-amd64/Release
 -----BEGIN PGP SIGNATURE-----
 
-iQIzBAEBCgAdFiEEAi8Tm5EIGnSB+NO+WYH5AY62nVkFAmssXwEACgkQWYH5AY62
-nVleoA//ceG3GCrEnS1MKsUKccIwzFn0tn799RPdPdtMTjXqat2vhSLczN+AvBpG
-TdTma/ooFR3vu2sVpyTATAexAjAJpCIzKqkDb5Rb29GdVKa+U5Af+WldiAdHd0fm
-IHIdX70NQzjwjWvLfEpnEH25iTv5960Oi6JD2l2esZYx0XJA2R1531Vnb/3snt/n
-Ny/VBI6/lpCgpf9v9Se88VfvLb2vza2GIforaWpE0h9Gn83Nbeo8KHUxg6jMkfiP
-A7neRfoqugXzXJXRv5jofqZnXPZ1HoLYdz932XWcOyzM/vTKlVKKH7zh8n+30iRX
-us4D06wUIAEgCkFudDI790rzYLCgSJWhGogQljWzA4hXZ2J50IrLFReYjW7n0p88
-T10cCfvyZNjqD2lJU4DWPcIZcC+fOhGPhs2ETUivFMBYIGbLSGkexsAj8CiLfztD
-veXlOwgkqjkNhMEHldGXo1vvcOpDeyruF5deAla9qrJiMYo4/h737NNhhvo80LkJ
-Y1QyvbeXbvGyfxS0ZhfeBpdAU7H71mBoHazSzs3oZJRigxB085DkMxMr6q22xYi/
-cVONOqY3yzehCpco2hPchjhVVorPgBYvpiN6RWnrKpjvDrdf7y8eRpN0Ech3Xpx5
-4S7TxtpnfjEUx87hoVUNfQAeMdY47+2o8C7vNqpvVQPe+fjIs2Y=
-=EXjw
+iQIzBAEBCgAdFiEEAi8Tm5EIGnSB+NO+WYH5AY62nVkFAmssX6kACgkQWYH5AY62
+nVkpGBAAswqjyN5ZgszQr+UP2udxKqBORb4TrmDy4z3AJkYAQOH/Tzc4xt1nuIIF
+NDkASUC8DgvPgDfdLtXlBQs35Apkt8EvLWgWP6arpcKPiVcdYccz112NfCNDedZQ
+yzi+3Vcde9eUkgiQGjvS5KzDYSTY3Aa4pgxI8TRWD0tLkJGsY9OrVpXyn4xF5eV/
+8MzvkrIKbjMzPaE3KybRkfgxEzgT3add9HRYvgpHrY19+mJKNo1s9gxM3sdQ8Bzk
+cXsP0RXwXHPEnAxCdYW2P5GnSOgXCRovv0a+t8qn/IdR0dKbHUN2YEegEyyul+OP
+ftHtl+NbaHI/6WiX79H2Z/fjy7+aLJa1EhtMv62K6D2BQfRo8o3Pfq9u6XUbNukG
+J2dOuQTCS8hGXWqwnWajpeO5vEtDYnX5d7F6MR3+h4jfxLC9mpg+9QfrxfEmiLCy
+6dbmWIZ0bSQGTImAypT6rgbdM6NhxjxhWW7PIhCS3SlebgbgXx2iZwzIOeKROkcl
+80fXKZSZzSM2l0IAA7BhKR/QKhRTI7FhwpQYpmb+ziVUI3/gHcF6qCzkwzPLh48t
+IjOP5lINu6DyVycog10TnFc1fvSn9CtLzLxTObv8cserYso3xXR3ghTe6dWRcIRl
+ACwfO7GJf1c6ML+A50qwBqII/IzdidMxiFeOjJQ/NJgCayQ14s8=
+=cq40
 -----END PGP SIGNATURE-----
