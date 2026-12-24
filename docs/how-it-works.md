@@ -45,6 +45,7 @@ GPUI — это UI-фреймворк Zed (Rust, immediate-retention гибри�
 | `twitch-irc 6.2` | IRC-чат Twitch | умеет анонимный вход (чтение без токена), rustls, reconnect |
 | `tokio` | async-runtime | twitch-irc и будущие транспорты на нём; фичи `rt-multi-thread, macros, sync` |
 | `reqwest` (json, rustls-tls) | HTTP: Helix, BTTV/7TV, YouTube innertube | `rustls` вместо openssl — нет системной зависимости, проще кросс-сборка |
+| `axum 0.8` (ws) | локальный сервер OBS-оверлея: страница чата, редактор, WS-фид, прокси бейджей | только 127.0.0.1; rust-embed вшивает ассеты, node в сборке не нужен |
 | `serde` + `serde_json` | все JSON-контракты | де-факто стандарт |
 | `async-trait` | `trait ChatTransport` с async-методами | до нативных async-trait'ов в языке — идиоматичный путь |
 | `thiserror` | типы ошибок (`MessageError` и др.) | для библиотечных слоёв: каждая ошибка — тип, а не строка |
@@ -284,8 +285,9 @@ graceful shutdown (`on_app_quit`): всем связям уходит штатн
 **PGO** (четыре шага из rustc dev guide):
 
 1. `RUSTFLAGS="-Cprofile-generate=/tmp/pgo" cargo build --release`;
-2. запустить приложение и поработать (демо-чат прогоняет рендер и
-   токенизацию; нужен корректный выход — в приложении есть
+2. запустить приложение и поработать (сейчас — открытие окна + простой
+   с авто-выходом; тренировочный сценарий горячих путей — план P0 в
+   `docs/optimizations.md`; нужен корректный выход — в приложении есть
    `POVLY_AUTOQUIT_SECS`, см. `src/app/mod.rs`);
 3. `"$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-profdata" merge -o merged.profdata /tmp/pgo/*.profraw`
    (`rustup component add llvm-tools-preview`);
@@ -294,6 +296,8 @@ graceful shutdown (`on_app_quit`): всем связям уходит штатн
 Флаги совместимы между собой и с LTO (PGO+v3 — просто складываются).
 В CI — ручной workflow `.github/workflows/pgo.yml` (Linux, Xvfb;
 артефакт `*-pgo.tar.gz`), детали — `docs/releases.md`.
+Глубокий разбор оптимизаций — карта приёмов CachyOS, гейт качества
+профиля, BOLT, методика замеров — `docs/optimizations.md`.
 
 ### 8.1. Локальная сборка на Windows (PowerShell)
 

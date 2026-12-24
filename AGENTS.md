@@ -10,7 +10,8 @@
 
 - **Язык:** Rust (edition 2024)
 - **UI-фреймворк:** gpui-kit 1.1.0 (движок gpui 0.3.0 и платформы gpui_platform_linux/windows 0.3.0 вендорятся с патчами — см. `vendor/patches`)
-- **Интеграции:** twitch-irc 6.2.0 (IRC Twitch); Kick и VK Видео Live — WS-адаптеры на tokio-tungstenite (Centrifugo); YouTube — innertube через reqwest
+- **Интеграции:** twitch-irc 6.2.0 (IRC Twitch); Kick и VK Видео Live — WS-адаптеры на tokio-tungstenite (Centrifugo); YouTube — innertube через reqwest; OBS-оверлей — локальный сервер на axum (встроенный в приложение)
+- **UI-оверлей:** исходники `overlay-ui/overlay/` (js/css/html) → esbuild --minify → `assets/overlay/` (rust-embed); разработка: `bun run dev:overlay` (watch)
 - **База данных:** нет
 - **ORM:** нет
 
@@ -26,6 +27,7 @@ povly-stream/
 │   ├── emotes/           # смайлы BTTV/7TV/FFZ: модели, порт EmoteProvider, кеш (память+диск)
 │   ├── infrastructure/   # кросс-модульная инфраструктура: логирование, HTTP-мост gpui→reqwest, открытие ссылок, проверка/установка обновлений, спавн процессов без консоли (CREATE_NO_WINDOW)
 │   ├── kick/             # адаптер Kick: публичный API канала + Centrifugo-транспорт чата (гостевой JWT), фикстуры
+│   ├── overlay/          # OBS-оверлей: HTTP+WS-сервер (axum), редактор, пресеты тем, overlay.json
 │   ├── state/            # AppState: сообщения + статусы связей (Entity)
 │   ├── twitch/           # адаптер Twitch (IRC twitch-irc, Helix REST, EventSub WS) — единственный знающий API Twitch
 │   ├── vk/               # адаптер VK Видео Live: Centrifugo v2, чтение анонимно
@@ -85,6 +87,7 @@ povly-stream/
 | Референс `src/` | `docs/src-reference.md` | Каждый файл, тип и функция — что делает и почему |
 | Как всё работает | `docs/how-it-works.md` | Запуск, сборка, зависимости, конфиги, git — с обоснованиями |
 | Релизы | `docs/releases.md` | Описание релиза = `docs/release-notes/vX.Y.Z.md` (завести ДО тега) + автоссылка сравнения; каналы (AUR×3/apt/rpm/Nix/сайт) обновляет CI сам; уровни x86-64 v1–v4, PGO |
+| Оптимизации | `docs/optimizations.md` | Глубокий разбор PGO/LTO/уровней x86-64/BOLT: что уже включено, карта применимости приёмов CachyOS, план P0–P3, методика замеров |
 | Пакетные менеджеры | `docs/packaging.md` | AUR/APT/COPR/Nix/Flathub + AppImage; winget/Homebrew/Scoop убраны 2026-12-23 (прямые загрузки) |
 | Гайд приложения | `docs/app-guide.md` | Полный разбор: настройка, темы, обновления, каталоги, диагностика |
 

@@ -259,11 +259,13 @@ RUSTFLAGS="-C target-cpu=native" cargo build --release
 
 **PGO** — workflow `pgo.yml`, запускается автоматически тем же тегом
 релиза (и вручную из Actions): инструментированная сборка → прогон под
-Xvfb с демо-чатом и авто-выходом (`POVLY_AUTOQUIT_SECS`, см.
-`src/app/mod.rs`) → `llvm-profdata merge` → сборка с
+Xvfb с авто-выходом (`POVLY_AUTOQUIT_SECS`, см. `src/app/mod.rs`;
+тренировочный сценарий горячих путей — план P0 в
+`docs/optimizations.md`) → `llvm-profdata merge` → сборка с
 `-Cprofile-use`. Артефакт `povly-stream-linux-amd64-pgo.tar.gz`
 прикрепляется к релизу автоматически.
-Выигрыш обычно 5–15%.
+Выигрыш обычно 5–15%. Карта приёмов CachyOS и план развития
+оптимизаций — `docs/optimizations.md`.
 
 ## Напоминания
 
