@@ -145,7 +145,7 @@ update_variant() {
 
 	# no-op по факту: НИЧЕГО не изменилось (pkgver и pkgdesc — фидбек
 	# 2026-12-24: русское описание заменялось на английское без смены версии)
-	if git diff --quiet HEAD -- PKGBUILD .SRCINFO; then
+	if ( cd "$clone" && git diff --quiet HEAD -- PKGBUILD .SRCINFO ); then
 		notice "AUR $pkg: PKGBUILD/.SRCINFO не изменились — no-op"
 		return 0
 	fi
