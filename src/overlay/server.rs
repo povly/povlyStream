@@ -83,6 +83,9 @@ pub(crate) struct ServerState {
 	/// чтобы `send` не давал Err до старта pump-задачи (тесты).
 	event_tx: broadcast::Sender<OverlayEvent>,
 	_event_keepalive: broadcast::Receiver<OverlayEvent>,
+	/// Прокси бейджей: клиент и кеш скачанных картинок (`/badge/{role}`).
+	http: reqwest::Client,
+	badge_cache: Mutex<HashMap<&'static str, Vec<u8>>>,
 	/// Исходящий фид страницам: живые события + Style-push редактора.
 	push_tx: broadcast::Sender<OverlayPush>,
 }
@@ -106,6 +109,8 @@ impl ServerState {
 			statuses: Mutex::new(HashMap::new()),
 			event_tx,
 			_event_keepalive: keepalive,
+			http: reqwest::Client::new(),
+			badge_cache: Mutex::new(HashMap::new()),
 			push_tx,
 		})
 	}
@@ -152,6 +157,20 @@ impl ServerState {
 							},
 						});
 					}
+					Ok(OverlayEvent::Deleted {
+						platform,
+						message_id,
+					}) => {
+						// Паритет с приложением: удалённое сообщение уходит из
+						// истории снапшота и с экранов подключённых клиентов.
+						self.history.lock().unwrap().retain(|view| {
+							!(view.platform == platform
+								&& view.message_id.as_deref() == Some(message_id.as_str()))
+						});
+						let _ = self.push_tx.send(OverlayPush::Delete {
+							message_id: message_id.clone(),
+						});
+					}
 					Err(broadcast::error::RecvError::Lagged(n)) => {
 						tracing::warn!("[overlay.server] pump отстал на {n} событий шины");
 					}
@@ -172,6 +191,7 @@ pub(crate) fn router(state: Arc<ServerState>) -> Router {
 		.route("/assets/icons/{*rest}", get(icon))
 		.route("/cache-images/{*rest}", get(cache_image))
 		.route("/api/preview-emotes", get(preview_emotes))
+		.route("/badge/{role}", get(badge))
 		.route("/ws", get(ws_handler))
 		.route("/api/prefs", get(get_prefs).post(post_prefs))
 		.route("/api/presets", get(get_presets).post(post_presets))
@@ -378,6 +398,52 @@ async fn post_presets(
 
 async fn health() -> Json<serde_json::Value> {
 	Json(json!({ "ok": true }))
+}
+
+// ─── Прокси бейджей Twitch (фидбек: «перед ником не показывается») ──
+
+/// Глобальные бейджи Twitch: единственные разрешённые роли — allowlist
+/// закрывает SSRF через параметр. URL проверены curl'ом на 200 OK.
+fn badge_url(role: &str) -> Option<&'static str> {
+	match role {
+		"broadcaster" => Some("https://static-cdn.jtvnw.net/badges/v1/5527c58c-fb7d-422d-b71b-f309dcb85cc1/2"),
+		"moderator" => Some("https://static-cdn.jtvnw.net/badges/v1/3267646d-33f0-4b17-b3df-f923a41db1d0/2"),
+		"vip" => Some("https://static-cdn.jtvnw.net/badges/v1/b817aba4-fad8-49e2-b88a-7cc744dfa6ec/2"),
+		"prime" => Some("https://static-cdn.jtvnw.net/badges/v1/511b78a9-ab37-472f-9569-457753bbe7d3/2"),
+		_ => None,
+	}
+}
+
+/// Картинка бейджа с нашего origin: браузер/OBS не зависит от
+/// DNS/прокси до static-cdn (фидбек: curl с той же машины отдавал 200,
+/// а браузер — нет). Скачивание один раз, кеш в памяти.
+async fn badge(State(state): State<Arc<ServerState>>, Path(role): Path<String>) -> Response {
+	let Some(url) = badge_url(&role) else {
+		return StatusCode::NOT_FOUND.into_response();
+	};
+	if let Some(bytes) = state.badge_cache.lock().unwrap().get(role.as_str()) {
+		return ([(header::CONTENT_TYPE, "image/png")], bytes.clone()).into_response();
+	}
+	let bytes = match state.http.get(url).send().await {
+		Ok(resp) => match resp.bytes().await {
+			Ok(bytes) => bytes.to_vec(),
+			Err(err) => {
+				tracing::warn!("[overlay.server] бейдж {role}: тело не прочитано: {err}");
+				return StatusCode::BAD_GATEWAY.into_response();
+			}
+		},
+		Err(err) => {
+			tracing::warn!("[overlay.server] бейдж {role}: запрос не удался: {err}");
+			return StatusCode::BAD_GATEWAY.into_response();
+		}
+	};
+	tracing::debug!("[overlay.server] бейдж {role} скачан: {} байт", bytes.len());
+	state
+		.badge_cache
+		.lock()
+		.unwrap()
+		.insert(badge_url(&role).expect("роль из allowlist"), bytes.clone());
+	([(header::CONTENT_TYPE, "image/png")], bytes).into_response()
 }
 
 // ─── Кеш картинок: реальные смайлы в превью (запрос 2026-12-24) ───

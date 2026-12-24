@@ -383,6 +383,12 @@ pub enum OverlayEvent {
 		channel: String,
 		online: bool,
 	},
+	/// Удаление сообщения модератором (Twitch CLEARMSG, Kick) —
+	/// паритет с приложением: строка уходит и из истории, и с экрана.
+	Deleted {
+		platform: Platform,
+		message_id: String,
+	},
 }
 
 /// JSON-payload сообщения для страницы (WS). Отличия от доменной вьюхи:
@@ -542,6 +548,9 @@ pub enum OverlayPush {
 	},
 	Style {
 		style: OverlayStyle,
+	},
+	Delete {
+		message_id: String,
 	},
 }
 

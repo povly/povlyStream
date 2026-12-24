@@ -99,6 +99,18 @@ impl BaseRender {
 							online: false,
 						});
 					}
+					// Паритет с приложением: удалённое модератором сообщение
+					// уходит и с оверлея (Twitch CLEARMSG, Kick).
+					ChatEvent::MessageDeleted {
+						platform,
+						message_id,
+						..
+					} => {
+						let _ = overlay_tx.send(OverlayEvent::Deleted {
+							platform: *platform,
+							message_id: message_id.clone(),
+						});
+					}
 					_ => {}
 				}
 

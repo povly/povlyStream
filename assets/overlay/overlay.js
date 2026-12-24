@@ -178,11 +178,11 @@
 			// через CSS-маску со светлой заливкой (в SVG нет fill — <img>
 			// рисовал чёрным, на тёмной пластине не видно).
 			const plat = document.createElement('span');
-			plat.className = 'plat';
+			plat.className = 'plat tip';
+			plat.dataset.tip = payload.platform;
 			const iconUrl = safeUrl('/assets/icons/platform/' + payload.platform + '.svg');
 			plat.style.webkitMaskImage = 'url("' + iconUrl + '")';
 			plat.style.maskImage = 'url("' + iconUrl + '")';
-			plat.title = payload.platform;
 			meta.appendChild(plat);
 		}
 		// Чип суперчата — в шапке (как в приложении: head = иконка, чип,
@@ -198,11 +198,14 @@
 		}
 		for (const b of payload.badges || []) {
 			if (!safeUrl(b.url)) continue;
+			const tip = document.createElement('span');
+			tip.className = 'tip';
+			tip.dataset.tip = b.title || b.kind;
 			const img = document.createElement('img');
 			img.src = b.url;
 			img.alt = b.title || b.kind;
-			img.title = b.title || b.kind;
-			meta.appendChild(img);
+			tip.appendChild(img);
+			meta.appendChild(tip);
 		}
 		if (payload.author) {
 			const author = document.createElement('span');
@@ -222,13 +225,16 @@
 		body.className = 'body';
 		for (const seg of payload.segments || []) {
 			if (seg.type === 'emote') {
+				const tip = document.createElement('span');
+				tip.className = 'tip';
+				tip.dataset.tip = seg.code || 'emote';
 				const img = document.createElement('img');
 				img.className = 'emote';
 				img.src = safeUrl(seg.url);
 				img.alt = seg.code || 'emote';
-				img.title = seg.code || '';
 				img.loading = 'eager'; // в кадре OBS ленивые смайлы «догоняют» рывком
-				body.appendChild(img);
+				tip.appendChild(img);
+				body.appendChild(tip);
 			} else {
 				const span = document.createElement('span');
 				span.textContent = seg.text;
@@ -328,10 +334,10 @@
 	// глобальные: стример/модератор/VIP/Prime). URL из фикстуры
 	// helix-badges.json оказались фейковыми (404) — их не используем.
 	const PREVIEW_BADGES = {
-		broadcaster: 'https://static-cdn.jtvnw.net/badges/v1/5527c58c-fb7d-422d-b71b-f309dcb85cc1/2',
-		moderator: 'https://static-cdn.jtvnw.net/badges/v1/3267646d-33f0-4b17-b3df-f923a41db1d0/2',
-		vip: 'https://static-cdn.jtvnw.net/badges/v1/b817aba4-fad8-49e2-b88a-7cc744dfa6ec/2',
-		prime: 'https://static-cdn.jtvnw.net/badges/v1/511b78a9-ab37-472f-9569-457753bbe7d3/2',
+		broadcaster: '/badge/broadcaster',
+		moderator: '/badge/moderator',
+		vip: '/badge/vip',
+		prime: '/badge/prime',
 	};
 
 	function fakeEmote(letter, hue) {
