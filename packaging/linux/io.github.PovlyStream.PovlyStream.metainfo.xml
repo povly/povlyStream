@@ -19,20 +19,18 @@
   <content_rating type="oars-1.1">
     <content_attribute id="social-chat">intense</content_attribute>
   </content_rating>
-  <supports>
-    <control type="pointing"/>
-    <control type="keyboard"/>
-  </supports>
   <provides>
     <binary>povly-stream</binary>
   </provides>
+  <launchable type="desktop-id">povly-stream.desktop</launchable>
   <categories>
     <category>Network</category>
     <category>InstantMessaging</category>
   </categories>
   <releases>
     <!-- generated: update_metainfo.py -->
-    <release version="0.2.0" date="2026-12-23"/>
+    <release version="0.3.0" date="2026-12-24"/>
+    <release version="0.2.0" date="2026-12-24"/>
     <release version="0.1.1" date="2026-12-20"/>
     <release version="0.1.0" date="2026-12-20"/>
   </releases>
