@@ -12,6 +12,8 @@ A desktop app for streamers: watch chats from four platforms in one window, with
 
 ## 📥 Install
 
+**System requirements:** Windows 10+ · macOS 12+ (Apple Silicon) · any 64-bit Linux distro with a Vulkan driver (Mesa for AMD/Intel, proprietary driver for NVIDIA).
+
 ### 🪟 Windows 10/11
 
 **[Download the installer](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64-setup.exe)** — run it, find povly-stream in the Start menu. Done.

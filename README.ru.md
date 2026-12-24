@@ -12,6 +12,8 @@
 
 ## 📥 Установка
 
+**Системные требования:** Windows 10+ · macOS 12+ (Apple Silicon) · любой 64-битный Linux-дистрибутив с Vulkan-драйвером (Mesa для AMD/Intel, проприетарный для NVIDIA).
+
 ### 🪟 Windows 10/11
 
 **[Скачать установщик](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64-setup.exe)** — запусти, найди povly-stream в меню «Пуск». Готово.
