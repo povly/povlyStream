@@ -90,11 +90,34 @@ impl FontPreset {
 /// Цветовая схема страницы: тёмная или светлая. Дефолт — тёмная
 /// пластина со светлым текстом (дизайн-исследование 2026-12-24:
 /// читаемость поверх яркого геймплея).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 pub enum OverlayTheme {
 	#[default]
 	Dark,
 	Light,
+}
+
+// Deserialize ручной: старые пресеты/конфиги (до разделения theme /
+// app_theme) хранили имя темы приложения в `theme` — неизвестное
+// значение мягко превращается в Dark с WARN, а не роняет разбор файла.
+impl<'de> Deserialize<'de> for OverlayTheme {
+	fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+	where
+		D: serde::Deserializer<'de>,
+	{
+		let value = String::deserialize(deserializer)?;
+		match value.as_str() {
+			"Light" => Ok(Self::Light),
+			other => {
+				if other != "Dark" {
+					tracing::warn!(
+						"[overlay.models] theme=\"{other}\" — неизвестная схема, Dark (имя темы приложения переносится в app_theme при сохранении)"
+					);
+				}
+				Ok(Self::Dark)
+			}
+		}
+	}
 }
 
 /// Акцент сообщений: цвета платформ (`Platform::color`) или нейтральный
