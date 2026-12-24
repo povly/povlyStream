@@ -282,6 +282,10 @@ jobs:
           cp "$staging/povly-stream-256.png" appdir/povly-stream.png
           mkdir -p appdir/usr/share/metainfo
           cp packaging/linux/io.github.PovlyStream.PovlyStream.metainfo.xml appdir/usr/share/metainfo/
+          # appimagetool ищет метадату по id десктоп-файла (povly-stream):
+          # без этой копии — предупреждение «AppStream upstream metadata is
+          # missing» (фидбек 2026-12-24).
+          cp packaging/linux/io.github.PovlyStream.PovlyStream.metainfo.xml appdir/usr/share/metainfo/povly-stream.appdata.xml
           printf '#!/bin/sh\nHERE="$(dirname "$(readlink -f "$0")")"\nexec "${HERE}/povly-stream" "$@"\n' > appdir/AppRun
           chmod +x appdir/AppRun
           curl -fSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
