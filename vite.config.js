@@ -18,6 +18,7 @@ export default {
 			'/ws': { target: 'ws://127.0.0.1:8791', ws: true },
 			'/api': 'http://127.0.0.1:8791',
 			'/cache-images': 'http://127.0.0.1:8791',
+			'/badge': 'http://127.0.0.1:8791',
 		},
 	},
 };
