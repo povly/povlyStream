@@ -9,7 +9,7 @@ pub use crate::chat::models::Platform;
 use rust_i18n::t;
 
 impl Platform {
-	/// Все платформы мультичата (порядок = порядок сайдбара/вкладок).
+	/// Все платформы мультичата (порядок = порядок вкладок).
 	pub const ALL: [Platform; 4] = [
 		Platform::Twitch,
 		Platform::YouTube,
