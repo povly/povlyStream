@@ -282,6 +282,7 @@ jobs:
           # Дубль в usr/share/applications — по FHS; AppStream launchable
           # (povly-stream.desktop) ищется именно там, иначе warning
           # desktop-file-not-found (фидбек 2026-12-24).
+          mkdir -p appdir/usr/share/applications
           cp packaging/linux/povly-stream.desktop appdir/usr/share/applications/
           cp "$staging/povly-stream-256.png" appdir/povly-stream.png
           # Метадата с каноническим именем = id (правило AppStream): копия под
