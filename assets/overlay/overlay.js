@@ -23,7 +23,12 @@
     Arial: "Arial, 'Helvetica Neue', sans-serif",
     Roboto: "'Roboto', 'Segoe UI', sans-serif",
     OpenSans: "'Open Sans', 'Segoe UI', sans-serif",
-    Inter: "'Inter', 'Segoe UI', sans-serif"
+    Inter: "'Inter', 'Segoe UI', sans-serif",
+    Montserrat: "'Montserrat', 'Segoe UI', sans-serif",
+    JetBrainsMono: "'JetBrains Mono', 'Fira Code', monospace",
+    Unbounded: "'Unbounded', 'Montserrat', sans-serif",
+    Nunito: "'Nunito', 'Segoe UI', sans-serif",
+    Oswald: "'Oswald', 'Arial Narrow', sans-serif"
   };
   const GOOGLE_FONTS = {
     Roboto: "Roboto:wght@400;700",

@@ -37,6 +37,11 @@
 		Roboto: "'Roboto', 'Segoe UI', sans-serif",
 		OpenSans: "'Open Sans', 'Segoe UI', sans-serif",
 		Inter: "'Inter', 'Segoe UI', sans-serif",
+		Montserrat: "'Montserrat', 'Segoe UI', sans-serif",
+		JetBrainsMono: "'JetBrains Mono', 'Fira Code', monospace",
+		Unbounded: "'Unbounded', 'Montserrat', sans-serif",
+		Nunito: "'Nunito', 'Segoe UI', sans-serif",
+		Oswald: "'Oswald', 'Arial Narrow', sans-serif",
 	};
 
 	// Google Fonts (дополнение 2026-12-24: «если в системе нет — от
