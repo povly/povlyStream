@@ -32,7 +32,8 @@ html, body {
 	display: flex;
 	flex-direction: column;
 	gap: 2px;
-	padding: 10px;
+	padding: 6px 0; /* горизонтальных отступов нет: разделитель и
+	                    подсветка идут на всю ширину (фидбек 2026-12-24) */
 	height: 100vh;
 	box-sizing: border-box;
 	overflow: hidden;
@@ -153,6 +154,13 @@ html, body {
 /* Разделитель между плоскими строками: тонкая полоска, чтобы
    сообщения не сливались на тёмном фоне (фидбек 2026-12-24).
    Подсвеченные строки пропускают — у них свой фон-обёртка. */
+/* Горизонтальный паддинг — на строке, не на контейнере: разделитель
+   тянется на всю ширину. */
+.msg:not(.highlighted) {
+	padding-left: 10px;
+	padding-right: 10px;
+}
+
 .msg:not(.highlighted) + .msg:not(.highlighted) {
 	border-top: 1px solid var(--ov-separator);
 	padding-top: 5px;
@@ -167,7 +175,7 @@ html, body {
 	flex-shrink: 0;
 	background: var(--hl);
 }
-.msg.highlighted .content { padding: 3px 6px 10px; }
+.msg.highlighted .content { padding: 3px 10px 10px; }
 
 /* Плашки хайлайтов — колонка справа (flex-сосед контента). */
 .msg .hl-col {
