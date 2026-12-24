@@ -1,27 +1,27 @@
 {
   "name": "povly-stream",
-  "version": "0.2.0",
-  "tag": "v0.2.0",
-  "published_at": "2026-12-23T22:47:43Z",
-  "release_url": "https://github.com/povly/povlyStream/releases/tag/v0.2.0",
+  "version": "0.3.0",
+  "tag": "v0.3.0",
+  "published_at": "2026-12-24T14:57:28Z",
+  "release_url": "https://github.com/povly/povlyStream/releases/tag/v0.3.0",
   "download": {
     "linux": {
       "install_sh": "https://github.com/povly/povlyStream/releases/latest/download/install.sh",
-      "portable": "https://github.com/povly/povlyStream/releases/download/v0.2.0/povly-stream-linux-amd64.tar.gz",
-      "deb": "https://github.com/povly/povlyStream/releases/download/v0.2.0/povly-stream-linux-amd64.deb",
-      "rpm": "https://github.com/povly/povlyStream/releases/download/v0.2.0/povly-stream-linux-amd64.rpm",
-      "appimage": "https://github.com/povly/povlyStream/releases/download/v0.2.0/povly-stream-linux-amd64.AppImage",
-      "flatpak": "https://github.com/povly/povlyStream/releases/download/v0.2.0/povly-stream-linux-amd64.flatpak",
-      "v3": "https://github.com/povly/povlyStream/releases/download/v0.2.0/povly-stream-linux-amd64-v3.tar.gz",
-      "v4": "https://github.com/povly/povlyStream/releases/download/v0.2.0/povly-stream-linux-amd64-v4.tar.gz"
+      "portable": "https://github.com/povly/povlyStream/releases/download/v0.3.0/povly-stream-linux-amd64.tar.gz",
+      "deb": "https://github.com/povly/povlyStream/releases/download/v0.3.0/povly-stream-linux-amd64.deb",
+      "rpm": "https://github.com/povly/povlyStream/releases/download/v0.3.0/povly-stream-linux-amd64.rpm",
+      "appimage": "https://github.com/povly/povlyStream/releases/download/v0.3.0/povly-stream-linux-amd64.AppImage",
+      "flatpak": "https://github.com/povly/povlyStream/releases/download/v0.3.0/povly-stream-linux-amd64.flatpak",
+      "v3": "https://github.com/povly/povlyStream/releases/download/v0.3.0/povly-stream-linux-amd64-v3.tar.gz",
+      "v4": "https://github.com/povly/povlyStream/releases/download/v0.3.0/povly-stream-linux-amd64-v4.tar.gz"
     },
     "windows": {
-      "setup": "https://github.com/povly/povlyStream/releases/download/v0.2.0/povly-stream-windows-amd64-setup.exe",
-      "zip": "https://github.com/povly/povlyStream/releases/download/v0.2.0/povly-stream-windows-amd64.zip",
-      "v3_setup": "https://github.com/povly/povlyStream/releases/download/v0.2.0/povly-stream-windows-amd64-v3-setup.exe"
+      "setup": "https://github.com/povly/povlyStream/releases/download/v0.3.0/povly-stream-windows-amd64-setup.exe",
+      "zip": "https://github.com/povly/povlyStream/releases/download/v0.3.0/povly-stream-windows-amd64.zip",
+      "v3_setup": "https://github.com/povly/povlyStream/releases/download/v0.3.0/povly-stream-windows-amd64-v3-setup.exe"
     },
     "macos": {
-      "portable": "https://github.com/povly/povlyStream/releases/download/v0.2.0/povly-stream-macos-arm64.tar.gz"
+      "portable": "https://github.com/povly/povlyStream/releases/download/v0.3.0/povly-stream-macos-arm64.tar.gz"
     }
   },
   "channels": {
@@ -31,5 +31,5 @@
     "scoop": "povly povly-stream",
     "nix": "github:povly/povlyStream"
   },
-  "checksums": "https://github.com/povly/povlyStream/releases/download/v0.2.0/checksums.txt"
+  "checksums": "https://github.com/povly/povlyStream/releases/download/v0.3.0/checksums.txt"
 }
