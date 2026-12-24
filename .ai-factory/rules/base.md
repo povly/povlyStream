@@ -50,3 +50,29 @@
 - Форматирование: `cargo fmt` (табы)
 - Линт: `cargo clippy`
 - Сборка/тесты: `cargo build` / `cargo test`
+
+
+## Синхронизация дублирующейся информации (обязательно)
+
+Факты о проекте — версия, стек, структура, фичи — дублируются во многих файлах. Изменив один факт, обнови все места, где он повторяется; не оставляй расхождений.
+
+### Версия приложения (источник истины: `version` в `Cargo.toml`)
+- Вручную при подготовке релиза: `packaging/windows/povly-stream.rc` (FILEVERSION/PRODUCTVERSION + строки VERSIONINFO), `packaging/windows/installer.iss` (AppVersion), `docs/release-notes/vX.Y.Z.md` (создать ДО тега), `.ai-factory/DESCRIPTION.md` (таблица стека).
+- Ведёт CI автоматически — руками не править: AUR ×3, apt/rpm репозитории, `nix/flake.nix` (version + hash), gh-pages сайт, `packaging/linux/*.metainfo.xml` (`update_metainfo.py`), `checksums.txt`.
+- Упоминания версии в комментариях/примерах (`v0.2.0` в докстрингах, docs) — проверять по контексту и обновлять при смысловой устарелости.
+
+### Стек и зависимости (источник истины: `Cargo.toml`, `vendor/`)
+- `.ai-factory/DESCRIPTION.md` — таблица «Стек»; `.ai-factory/ARCHITECTURE.md` — строка «Стек»; `AGENTS.md` — раздел «Технологический стек».
+- Профильные доки: `docs/gpui-kit.md`, `docs/emotes.md`, `docs/integrations.md`, `docs/how-it-works.md`.
+
+### Структура каталогов и модулей
+- `AGENTS.md` (дерево + таблица точек входа), `.ai-factory/DESCRIPTION.md` (дерево), `.ai-factory/ARCHITECTURE.md` («Структура папок»).
+- Изменения в `src/` → `docs/src-reference.md`; изменения UI-кода → `docs/ui.md`.
+
+### Публичные тексты и фичи
+- `README.md` ⇄ `README.ru.md` — менять синхронно (EN⇄RU).
+- HTML-лендинг `packaging/website/` (`index.html`, `download.html`, `embed.html`) дублирует README; CI публикует эти исходники в gh-pages — править исходники здесь, а не на сайте.
+- `docs/app-guide.md` — гайд по фичам; новые строки UI — в оба `locales/en.yml` и `locales/ru.yml`.
+
+### Метод
+`grep -rn "старое_значение" --exclude-dir=target --exclude-dir=vendor` → обновить каждое попадание или убедиться, что файл ведёт CI (см. `docs/releases.md`, `docs/packaging.md`).

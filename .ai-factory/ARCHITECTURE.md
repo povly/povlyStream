@@ -9,7 +9,7 @@
 ## Обоснование выбора
 
 - **Тип проекта:** десктоп-приложение мультичат (gpui-kit + tokio), каркас → ранняя зрелость
-- **Стек:** Rust 2024, gpui-kit 1.0.0 (движок gpui 0.3.0 и gpui_platform_linux 0.3.0 вендорятся с патчами), twitch-irc 6.2.0, reqwest (rustls), tokio-tungstenite 0.28
+- **Стек:** Rust 2024, gpui-kit 1.1.0 (движок gpui 0.3.0 и платформы gpui_platform_linux/windows 0.3.0 вендорятся с патчами), twitch-irc 6.2.0, reqwest (rustls), tokio-tungstenite 0.28
 - **Ключевой фактор:** команда ~1 человек, домен растёт «платформами» → новые платформы добавляются новым адаптером без касания ядра и UI; эволюция к Explicit Architecture по мере усложнения домена
 
 ## Структура папок (реальная)
@@ -42,12 +42,16 @@ src/
 ├── youtube/                       # ── АДАПТЕР YOUTUBE ── bootstrap.rs, models.rs, transport.rs (innertube)
 ├── vk/                            # ── АДАПТЕР VK ── transport.rs (Centrifugo v2, анонимно)
 └── ui/                            # ── МОДУЛЬ UI ──
-    ├── main.rs                    # корневой view: сайдбар, вкладки, чат, подключения (+ UI-pump)
+    ├── main.rs                    # корневой view: вкладки с точками статуса, чат, тайтлбар (+ UI-pump)
     ├── views/                     # chat_panel.rs, user_card.rs — рендер и обработка событий
-    ├── view_models.rs             # вкладки-фильтры (Tab)
+    ├── view_models.rs             # вкладки-фильтры (Tab), предикат упоминаний
     ├── platforms.rs               # реэкспорт доменного Platform + цвета/подсказки, LinkState
-    ├── settings.rs                # окно настроек (токены, темы)
-    └── theme.rs                   # реестр тем (rust-embed)
+    ├── connect.rs                 # окно подключения платформ: карточки (статус/инпут/кнопка), фабрика транспортов
+    ├── preferences.rs             # настройки чата (chat.json), размер текста
+    ├── settings.rs                # окно настроек: темы, размер текста чата, обновление, диагностика
+    ├── locale.rs                  # локализация EN⇄RU (строки в locales/)
+    ├── chat.rs                    # пустая заготовка (объявлена в ui.rs)
+    └── theme.rs                   # темы gpui-kit: поставка + каталог пользователя (theme.json)
 ```
 
 Нейминг: `snake_case.rs`, каждая директория-модуль начинается с `mod.rs` с `//!` doc-комментарием; новые фичевые модули — по образцу `chat/`.

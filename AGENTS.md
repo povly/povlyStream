@@ -45,10 +45,10 @@ povly-stream/
 ├── target/               # артефакты сборки Cargo (не редактировать)
 ├── .ai-factory/          # контекст AI Factory: описание, правила, планы
 ├── .opencode/            # скиллы и конфигурация OpenCode
-├── .github/              # workflow релизов: сборка на 3 ОС + публикация
-├── packaging/            # каналы пакетных менеджеров: README (контракт артефактов),
-│                         #   aur/ winget/ homebrew/ scoop/ apt/ rpm/ nix/ flathub/ website/
-│                         #   common/ (release_meta.sh, publish_pages.sh), linux/ (nfpm, install.sh, metainfo)
+├── .github/              # workflows: release.yml (сборка 3 ОС + публикация), package-managers.yml (каналы), pgo.yml (PGO)
+├── packaging/            # каналы: README (контракт артефактов), aur/ apt/ rpm/ nix/ flathub/ website/ (HTML-лендинг),
+│                         #   windows/ (povly-stream.rc + installer.iss), linux/ (install.sh, nfpm, metainfo),
+│                         #   common/ (release_meta.sh, publish_pages.sh), new-release.sh; winget/homebrew/scoop убраны 2026-12-23
 ├── assets/icon/          # иконка приложения: PNG-мастер (логотип) + PNG/ICO
 ├── Cargo.toml            # манифест: пакет, зависимости, [patch] вендора gpui-pre-linux (+ build-deps embed-resource)
 ├── Cargo.lock            # зафиксированные версии зависимостей
@@ -85,7 +85,7 @@ povly-stream/
 | Референс `src/` | `docs/src-reference.md` | Каждый файл, тип и функция — что делает и почему |
 | Как всё работает | `docs/how-it-works.md` | Запуск, сборка, зависимости, конфиги, git — с обоснованиями |
 | Релизы | `docs/releases.md` | Описание релиза = `docs/release-notes/vX.Y.Z.md` (завести ДО тега) + автоссылка сравнения; каналы (AUR×3/apt/rpm/Nix/сайт) обновляет CI сам; уровни x86-64 v1–v4, PGO |
-| Пакетные менеджеры | `docs/packaging.md` | AUR/APT/COPR/Nix/Homebrew/winget/Scoop — интеграция по дистрибутивам |
+| Пакетные менеджеры | `docs/packaging.md` | AUR/APT/COPR/Nix/Flathub + AppImage; winget/Homebrew/Scoop убраны 2026-12-23 (прямые загрузки) |
 | Гайд приложения | `docs/app-guide.md` | Полный разбор: настройка, темы, обновления, каталоги, диагностика |
 
 ## Файлы AI-контекста
@@ -113,3 +113,21 @@ povly-stream/
 - Разбивайте составные shell-команды на отдельные вызовы инструментов.
   - Неверно (объединённая команда): `git checkout master && git pull`
   - Верно (по частям): сначала `git checkout master`, затем `git pull origin master`
+
+### Синхронизация дублирующейся информации
+
+Изменил факт — обнови ВСЕ места, где он повторяется. Полная карта: `.ai-factory/rules/base.md` → «Синхронизация дублирующейся информации».
+
+- **Версия** (источник истины — `version` в `Cargo.toml`): вручную —
+  `packaging/windows/povly-stream.rc` (FILEVERSION/PRODUCTVERSION + строки),
+  `packaging/windows/installer.iss` (AppVersion), `docs/release-notes/vX.Y.Z.md`
+  (завести ДО тега), `.ai-factory/DESCRIPTION.md`; остальное (AUR/apt/rpm/Nix flake/
+  сайт/metainfo) ведёт CI — руками не править.
+- **Стек/зависимости**: `DESCRIPTION.md` (таблица «Стек»), `ARCHITECTURE.md` (строка «Стек»),
+  этот файл («Технологический стек»), профильные доки.
+- **Структура**: этот файл (дерево), `DESCRIPTION.md`, `ARCHITECTURE.md` («Структура папок»),
+  `docs/src-reference.md` — при изменениях в `src/`.
+- **Публичные тексты/фичи**: `README.md` ⇄ `README.ru.md` синхронно; HTML-лендинг
+  `packaging/website/` (index/download/embed.html); `docs/app-guide.md`; строки UI — в оба `locales/*.yml`.
+- Метод: `grep` по старому значению (без `target/` и `vendor/`) → обновить попадания
+  или убедиться, что место ведёт CI (`docs/releases.md`, `docs/packaging.md`).
