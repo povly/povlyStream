@@ -10,3 +10,4 @@
 pub mod models;
 pub mod prefs;
 pub mod presets;
+pub mod server;

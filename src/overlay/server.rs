@@ -1,0 +1,687 @@
+//! Локальный HTTP+WS-сервер OBS-оверлея (Plan Task 6, запрос
+//! 2026-12-24): страница Browser Source, фид сообщений по WebSocket,
+//! API редактора стилей.
+//!
+//! Границы (Requirements Reconciliation плана): привязка только к
+//! 127.0.0.1 — без авторизации, но и не в LAN; инъекция путей конфига
+//! и пресетов — интеграционные тесты работают во временном каталоге
+//! и на случайном порту (`127.0.0.1:0`), боевой спавн — из Composition
+//! Root с реальными путями. Нормализация сообщений не повторяется:
+//! сервер потребляет готовые `OverlayEvent` из шины (Task 5) и держит
+//! кольцевой буфер истории для снапшота при подключении клиента
+//! (перезапуск Browser Source не теряет сообщения).
+
+use std::collections::{HashMap, VecDeque};
+use std::net::Ipv4Addr;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Path, State};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use serde_json::json;
+use tokio::net::TcpListener;
+use tokio::sync::{broadcast, watch};
+
+use super::models::{
+	OverlayEvent, OverlayMessage, OverlayPrefs, OverlayPreset, OverlayPush, OverlayStatus,
+	platform_slug,
+};
+use super::prefs;
+use super::presets::{list_presets, save_user_preset};
+use crate::state::ChatMessageView;
+
+/// Ёмкость кольцевого буфера истории: снапшот новому WS-клиенту.
+/// Больше не нужно — оверлей показывает ограниченное число строк
+/// (`max_visible` стиля), 100 покрывает любой разумный лимит.
+const HISTORY_CAP: usize = 100;
+
+/// Живой статус сервера: читают настройки (Plan Task 10), пишет сервер.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServerStatus {
+	/// Выключен (`server_enabled: false` или остановлен).
+	Disabled,
+	/// Прослушивает `http://127.0.0.1:порт`.
+	Listening { port: u16 },
+	/// Не поднялся (порт занят, конфиг невалиден) — причина для UI.
+	Failed(String),
+}
+
+/// GPUI-глобал сервера оверлея: статус для секции настроек и канал
+/// graceful-shutdown/restart (Plan Tasks 6, 10). Регистрируется в
+/// Composition Root всегда — настройки читают статус даже при
+/// `server_enabled: false`.
+pub struct OverlayGlobal {
+	pub status: Arc<Mutex<ServerStatus>>,
+	pub shutdown: Arc<Mutex<Option<watch::Sender<()>>>>,
+}
+
+impl gpui_kit::Global for OverlayGlobal {}
+
+/// Общее состояние сервера: конфиг (стиль для init/payload), пути
+/// (инъекция для тестов), история и статусы, каналы клиентам.
+pub(crate) struct ServerState {
+	/// Конфиг: стиль уходит в init/Style-push, порт логируется.
+	prefs: Mutex<OverlayPrefs>,
+	/// Явный путь overlay.json — POST /api/prefs пишет сюда.
+	prefs_path: PathBuf,
+	/// Каталог пресетов пользователя (может не существовать — тогда
+	/// только встроенные).
+	presets_dir: PathBuf,
+	/// Кольцевой буфер последних сообщений для снапшота.
+	history: Mutex<VecDeque<Arc<ChatMessageView>>>,
+	/// Карта активных связей `(платформа, канал) → online`.
+	statuses: Mutex<HashMap<(crate::chat::models::Platform, String), bool>>,
+	/// Вход шины событий от UI-pump (Task 5); keepalive-приёмник —
+	/// чтобы `send` не давал Err до старта pump-задачи (тесты).
+	event_tx: broadcast::Sender<OverlayEvent>,
+	_event_keepalive: broadcast::Receiver<OverlayEvent>,
+	/// Исходящий фид страницам: живые события + Style-push редактора.
+	push_tx: broadcast::Sender<OverlayPush>,
+}
+
+impl ServerState {
+	pub(crate) fn new(
+		prefs: OverlayPrefs,
+		prefs_path: PathBuf,
+		presets_dir: PathBuf,
+		event_tx: broadcast::Sender<OverlayEvent>,
+	) -> Arc<Self> {
+		let keepalive = event_tx.subscribe();
+		let (push_tx, _) = broadcast::channel(128);
+		Arc::new(Self {
+			prefs: Mutex::new(prefs),
+			prefs_path,
+			presets_dir,
+			history: Mutex::new(VecDeque::new()),
+			statuses: Mutex::new(HashMap::new()),
+			event_tx,
+			_event_keepalive: keepalive,
+			push_tx,
+		})
+	}
+
+	/// Насос шины: события → история/статусы → фид страницам. Один на
+	/// сервер (не на клиента): Lagged означает отставание сервера от
+	/// pump — честно логируем, снапшоты клиентов уже разошлись.
+	pub(crate) async fn run_pump(self: Arc<Self>, mut shutdown: watch::Receiver<()>) {
+		let mut event_rx = self.event_tx.subscribe();
+		loop {
+			tokio::select! {
+				_ = shutdown.changed() => {
+					tracing::debug!("[overlay.server] pump остановлен");
+					break;
+				}
+				event = event_rx.recv() => match event {
+					Ok(OverlayEvent::Message(view)) => {
+						let scale = self.prefs.lock().unwrap().style.emote_scale;
+						{
+							let mut history = self.history.lock().unwrap();
+							history.push_back(Arc::clone(&view));
+							while history.len() > HISTORY_CAP {
+								history.pop_front();
+							}
+						}
+						let _ = self.push_tx.send(OverlayPush::Message {
+							message: OverlayMessage::from_view(&view, scale),
+						});
+					}
+					Ok(OverlayEvent::Status {
+						platform,
+						channel,
+						online,
+					}) => {
+						self.statuses
+							.lock()
+							.unwrap()
+							.insert((platform, channel.clone()), online);
+						let _ = self.push_tx.send(OverlayPush::Status {
+							status: OverlayStatus {
+								platform: platform_slug(platform).to_owned(),
+								channel,
+								online,
+							},
+						});
+					}
+					Err(broadcast::error::RecvError::Lagged(n)) => {
+						tracing::warn!("[overlay.server] pump отстал на {n} событий шины");
+					}
+					Err(broadcast::error::RecvError::Closed) => break,
+				},
+			}
+		}
+	}
+}
+
+/// Роутер сервера. pub(crate): интеграционные тесты поднимают его
+/// на `127.0.0.1:0` с временной инъекцией путей.
+pub(crate) fn router(state: Arc<ServerState>) -> Router {
+	Router::new()
+		.route("/overlay", get(overlay_page))
+		.route("/editor", get(editor_page))
+		.route("/assets/overlay/{*rest}", get(asset))
+		.route("/ws", get(ws_handler))
+		.route("/api/prefs", get(get_prefs).post(post_prefs))
+		.route("/api/presets", get(get_presets).post(post_presets))
+		.route("/api/health", get(health))
+		.with_state(state)
+}
+
+// ─── Статика: вкомпилированные байты assets/ (Plan Task 4) ───
+
+async fn overlay_page() -> Response {
+	serve_key("overlay/index.html")
+}
+
+async fn editor_page() -> Response {
+	serve_key("overlay/editor.html")
+}
+
+async fn asset(Path(rest): Path<String>) -> Response {
+	serve_key(&format!("overlay/{rest}"))
+}
+
+/// Отдать вкомпилированный файл по ключу rust-embed; mime — по
+/// расширению. Пути с `..` просто не совпадут ни с одним ключом
+/// встраивания — 404 без доступа к файловой системе.
+fn serve_key(key: &str) -> Response {
+	match crate::assets::read(key) {
+		Some(bytes) => ([(header::CONTENT_TYPE, mime_for(key))], bytes.to_vec()).into_response(),
+		None => {
+			tracing::warn!("[overlay.server] ассет не найден: {key}");
+			StatusCode::NOT_FOUND.into_response()
+		}
+	}
+}
+
+/// Mime по расширению ключа (страница и её ресурсы).
+fn mime_for(key: &str) -> &'static str {
+	let ext = key.rsplit('.').next().unwrap_or("");
+	match ext {
+		"html" => "text/html; charset=utf-8",
+		"css" => "text/css; charset=utf-8",
+		"js" => "text/javascript; charset=utf-8",
+		"json" => "application/json",
+		"svg" => "image/svg+xml",
+		"png" => "image/png",
+		"webp" => "image/webp",
+		"gif" => "image/gif",
+		_ => "application/octet-stream",
+	}
+}
+
+// ─── WebSocket: фид сообщений ───
+
+async fn ws_handler(State(state): State<Arc<ServerState>>, upgrade: WebSocketUpgrade) -> Response {
+	upgrade.on_upgrade(move |socket| ws_conn(state, socket))
+}
+
+/// Жизненный цикл WS-клиента: init-снапшот (стиль + история + статусы),
+/// затем прямая трансляция фида. Отставший клиент отключается —
+/// страница переподключится и получит свежий снапшот (Plan Task 7:
+/// авто-reconnect переживает перезапуск Browser Source).
+async fn ws_conn(state: Arc<ServerState>, mut socket: WebSocket) {
+	let (style, scale) = {
+		let prefs = state.prefs.lock().unwrap();
+		(prefs.style.clone(), prefs.style.emote_scale)
+	};
+	let init = OverlayPush::Init {
+		style,
+		history: state
+			.history
+			.lock()
+			.unwrap()
+			.iter()
+			.map(|view| OverlayMessage::from_view(view, scale))
+			.collect(),
+		statuses: state
+			.statuses
+			.lock()
+			.unwrap()
+			.iter()
+			.map(|((platform, channel), online)| OverlayStatus {
+				platform: platform_slug(*platform).to_owned(),
+				channel: channel.clone(),
+				online: *online,
+			})
+			.collect(),
+	};
+	let Ok(body) = serde_json::to_string(&init) else {
+		return;
+	};
+	if socket.send(Message::text(body)).await.is_err() {
+		return;
+	}
+	let mut push_rx = state.push_tx.subscribe();
+	tracing::info!(
+		"[overlay.server] WS-клиент подключён: активных={}",
+		state.push_tx.receiver_count()
+	);
+	loop {
+		tokio::select! {
+			push = push_rx.recv() => match push {
+				Ok(push) => {
+					let Ok(body) = serde_json::to_string(&push) else {
+						continue;
+					};
+					if socket.send(Message::text(body)).await.is_err() {
+						break;
+					}
+				}
+				Err(broadcast::error::RecvError::Lagged(n)) => {
+					tracing::warn!(
+						"[overlay.server] клиент отстал на {n} — отключаю, reconnect подхватит снапшот"
+					);
+					break;
+				}
+				Err(broadcast::error::RecvError::Closed) => break,
+			},
+			incoming = socket.recv() => match incoming {
+				None | Some(Err(_)) => break,
+				Some(Ok(_)) => {
+					// Входящее от страницы (ping/close-кадры) — v1 фид
+					// однонаправленный, текст от клиента не ждём.
+				}
+			},
+		}
+	}
+	tracing::info!(
+		"[overlay.server] WS-клиент отключён: активных={}",
+		state.push_tx.receiver_count().saturating_sub(1)
+	);
+}
+
+// ─── API: конфиг и пресеты (редактор, Plan Task 8) ───
+
+async fn get_prefs(State(state): State<Arc<ServerState>>) -> Response {
+	Json(state.prefs.lock().unwrap().clone()).into_response()
+}
+
+/// Сохранить конфиг из редактора: санитизация → валидация порта →
+/// overlay.json → обновить состояние → Style-push живым оверлеям
+/// (OBS обновляется без перезагрузки источника). Смена порта
+/// потребует restart — им управляет Task 10 из настроек.
+async fn post_prefs(
+	State(state): State<Arc<ServerState>>,
+	Json(prefs): Json<OverlayPrefs>,
+) -> Response {
+	let mut prefs = prefs;
+	// Порт — reject (редактор обязан показать ошибку), стиль — зажим:
+	// порядок важен, sanitize сбросил бы невалидный порт на дефолт.
+	if let Err(err) = prefs.validate_port() {
+		return (
+			StatusCode::UNPROCESSABLE_ENTITY,
+			Json(json!({ "error": err.to_string() })),
+		)
+			.into_response();
+	}
+	prefs.sanitize();
+	prefs::write_to(&state.prefs_path, &prefs);
+	tracing::info!(
+		"[overlay.server] конфиг обновлён через редактор: порт={}, сервер={}",
+		prefs.port,
+		if prefs.server_enabled {
+			"вкл"
+		} else {
+			"выкл"
+		}
+	);
+	let style = prefs.style.clone();
+	*state.prefs.lock().unwrap() = prefs.clone();
+	let _ = state.push_tx.send(OverlayPush::Style { style });
+	Json(prefs).into_response()
+}
+
+async fn get_presets(State(state): State<Arc<ServerState>>) -> Json<Vec<OverlayPreset>> {
+	Json(list_presets(&state.presets_dir))
+}
+
+/// Сохранить пользовательский пресет («Сохранить как пресет» в
+/// редакторе): только каталог пользователя, встроенные не трогаем.
+async fn post_presets(
+	State(state): State<Arc<ServerState>>,
+	Json(preset): Json<OverlayPreset>,
+) -> Response {
+	match save_user_preset(&state.presets_dir, &preset.name, &preset.style) {
+		Ok(path) => {
+			tracing::info!(
+				"[overlay.server] пресет «{}» сохранён: {}",
+				preset.name,
+				path.display()
+			);
+			Json(preset).into_response()
+		}
+		Err(err) => (
+			StatusCode::UNPROCESSABLE_ENTITY,
+			Json(json!({ "error": err.to_string() })),
+		)
+			.into_response(),
+	}
+}
+
+async fn health() -> Json<serde_json::Value> {
+	Json(json!({ "ok": true }))
+}
+
+// ─── Боевой спавн (Composition Root) ───
+
+/// Поднять сервер в tokio-рантайме приложения. Не паникует: занятый
+/// порт/невалидный конфиг — `ServerStatus::Failed` + error-лог,
+/// приложение работает дальше (Plan Task 6, Requirements).
+#[allow(clippy::too_many_arguments)]
+pub fn spawn(
+	tokio: tokio::runtime::Handle,
+	prefs: OverlayPrefs,
+	prefs_path: PathBuf,
+	presets_dir: PathBuf,
+	event_tx: broadcast::Sender<OverlayEvent>,
+	status: Arc<Mutex<ServerStatus>>,
+	mut shutdown_rx: watch::Receiver<()>,
+) {
+	tokio.spawn(async move {
+		let Err(err) = prefs.validate_port() else {
+			// Порт валиден — пробуем занять адрес.
+			match TcpListener::bind((Ipv4Addr::LOCALHOST, prefs.port)).await {
+				Ok(listener) => {
+					*status.lock().unwrap() = ServerStatus::Listening { port: prefs.port };
+					tracing::info!("[overlay.server] слушаю http://127.0.0.1:{}", prefs.port);
+					let state = ServerState::new(prefs, prefs_path, presets_dir, event_tx);
+					tokio::spawn(Arc::clone(&state).run_pump(shutdown_rx.clone()));
+					let server =
+						axum::serve(listener, router(state)).with_graceful_shutdown(async move {
+							let _ = shutdown_rx.changed().await;
+							tracing::debug!("[overlay.server] получен shutdown-сигнал");
+						});
+					if let Err(err) = server.await {
+						tracing::error!("[overlay.server] сервер упал: {err}");
+						*status.lock().unwrap() = ServerStatus::Failed(err.to_string());
+					} else {
+						tracing::info!("[overlay.server] сервер остановлен");
+						*status.lock().unwrap() = ServerStatus::Disabled;
+					}
+				}
+				Err(err) => {
+					tracing::error!(
+						"[overlay.server] адрес 127.0.0.1:{} занят: {err}",
+						prefs.port
+					);
+					*status.lock().unwrap() =
+						ServerStatus::Failed(format!("порт {} занят: {err}", prefs.port));
+				}
+			}
+			return;
+		};
+		tracing::error!("[overlay.server] конфиг порта невалиден: {err}");
+		*status.lock().unwrap() = ServerStatus::Failed(err.to_string());
+	});
+}
+
+#[cfg(test)]
+mod tests {
+	use super::{OverlayGlobal, ServerState, ServerStatus, router};
+	use crate::chat::models::Platform;
+	use crate::overlay::models::{OverlayEvent, OverlayPrefs, OverlayPreset};
+	use crate::state::ChatMessageView;
+	use std::net::{Ipv4Addr, SocketAddr};
+	use std::path::PathBuf;
+	use std::sync::{Arc, Mutex};
+	use std::time::Duration;
+
+	use futures::StreamExt;
+	use tokio::net::TcpListener;
+	use tokio::sync::{broadcast, watch};
+	use tokio_tungstenite::connect_async;
+
+	/// Минимальная вьюха для фида (полная — в тестах models.rs).
+	fn demo_view(text: &str) -> ChatMessageView {
+		ChatMessageView {
+			id: 1,
+			platform: Platform::Kick,
+			channel: "povly".to_owned(),
+			author: "Зритель".to_owned(),
+			author_login: String::new(),
+			author_id: None,
+			color: None,
+			text: text.to_owned(),
+			native_emotes: Vec::new(),
+			segments: Vec::new(),
+			time: "12:00".to_owned(),
+			system: false,
+			accent: false,
+			message_id: None,
+			badges: Vec::new(),
+			superchat: None,
+			highlights: Vec::new(),
+		}
+	}
+
+	/// Сервер на 127.0.0.1:0 с временными путями (инъекция по плану).
+	/// Четвёртый элемент — shutdown-канал: тест обязан держать его
+	/// живым, иначе watch закрывается и graceful shutdown гасит сервер
+	/// мгновенно (урок первого прогона).
+	async fn test_server(
+		tag: &str,
+	) -> (
+		SocketAddr,
+		PathBuf,
+		broadcast::Sender<OverlayEvent>,
+		watch::Sender<()>,
+	) {
+		let dir = std::env::temp_dir()
+			.join(format!("povly-overlay-server-{}", std::process::id()))
+			.join(tag);
+		let _ = std::fs::remove_dir_all(&dir);
+		std::fs::create_dir_all(&dir).expect("временный каталог");
+		let prefs_path = dir.join("overlay.json");
+		let presets_dir = dir.join("presets");
+		let (event_tx, _) = broadcast::channel(16);
+		let state = ServerState::new(
+			OverlayPrefs::default(),
+			prefs_path.clone(),
+			presets_dir,
+			event_tx.clone(),
+		);
+		let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+			.await
+			.expect("бинд :0");
+		let addr = listener.local_addr().expect("адрес");
+		// Pump обязателен: без него event_tx.send уходит в keepalive и
+		// живые кадры до WS-клиента не доходят (урок второго прогона).
+		let (_shutdown_tx, mut shutdown_rx) = watch::channel(());
+		tokio::spawn(Arc::clone(&state).run_pump(shutdown_rx.clone()));
+		let router = router(state);
+		tokio::spawn(async move {
+			let _ = axum::serve(listener, router)
+				.with_graceful_shutdown(async move {
+					let _ = shutdown_rx.changed().await;
+				})
+				.await;
+		});
+		(addr, prefs_path, event_tx, _shutdown_tx)
+	}
+
+	/// Чтение текстового кадра с ретраями (общий бюджет 5 c): первый
+	/// кадр после апгрейда может прийти с ленивым стартом на
+	/// current_thread-рантайме — одиночный длинный таймаут ловил Elapsed
+	/// до поллинга апгрейда (урок первого прогона).
+	async fn read_ws_text(
+		ws: &mut tokio_tungstenite::WebSocketStream<
+			tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+		>,
+	) -> String {
+		for _ in 0..5 {
+			match tokio::time::timeout(Duration::from_secs(1), ws.next()).await {
+				Ok(Some(Ok(frame))) => {
+					if let Ok(text) = frame.into_text() {
+						return text.to_string();
+					}
+					// Нетекстовый кадр (ping/close) — ждём текст дальше.
+				}
+				Ok(Some(Err(err))) => panic!("кадр с ошибкой: {err}"),
+				Ok(None) => panic!("поток закрыт сервером"),
+				Err(_) => {} // сегмент тишины — в пределах общего бюджета
+			}
+		}
+		panic!("кадр не пришёл за 5 c");
+	}
+
+	#[tokio::test]
+	async fn http_static_and_health_ok() {
+		// Plan Task 6: страницы и health на 200 c корректным mime.
+		let (addr, _path, _tx, _shutdown) = test_server("http-ok").await;
+		let client = reqwest::Client::new();
+		let page = client
+			.get(format!("http://{addr}/overlay"))
+			.send()
+			.await
+			.expect("GET");
+		assert_eq!(page.status(), 200);
+		assert!(
+			page.headers()["content-type"]
+				.to_str()
+				.expect("mime")
+				.starts_with("text/html"),
+			"страница — text/html"
+		);
+		assert!(page.text().await.expect("тело").contains("id=\"chat\""));
+		let css = client
+			.get(format!("http://{addr}/assets/overlay/overlay.css"))
+			.send()
+			.await
+			.expect("GET css");
+		assert_eq!(css.status(), 200);
+		assert!(
+			css.headers()["content-type"]
+				.to_str()
+				.expect("mime")
+				.starts_with("text/css"),
+			"css — text/css"
+		);
+		let missing = client
+			.get(format!("http://{addr}/assets/overlay/nope.js"))
+			.send()
+			.await
+			.expect("GET 404");
+		assert_eq!(missing.status(), 404, "нет ассета — 404");
+		let health = client
+			.get(format!("http://{addr}/api/health"))
+			.send()
+			.await
+			.expect("GET health");
+		assert_eq!(health.status(), 200);
+	}
+
+	#[tokio::test]
+	async fn ws_init_then_live_message() {
+		// Plan Task 6: init-снапшот при коннекте, живое сообщение из шины.
+		let (addr, _path, event_tx, _shutdown) = test_server("ws-live").await;
+		let (mut ws, resp) = connect_async(format!("ws://{addr}/ws"))
+			.await
+			.expect("WS-коннект");
+		println!("[ws-test] handshake status: {}", resp.status());
+		assert_eq!(
+			resp.status(),
+			101,
+			"upgrade должен завершиться Switching Protocols"
+		);
+		let init = read_ws_text(&mut ws).await;
+		let value: serde_json::Value = serde_json::from_str(&init).expect("init JSON");
+		assert_eq!(value["type"], "init", "первый кадр — init");
+		assert!(value["style"].is_object(), "стиль в снапшоте");
+		assert!(value["history"].is_array());
+		assert!(value["statuses"].is_array());
+
+		event_tx
+			.send(OverlayEvent::Message(Arc::new(demo_view("приват-фид"))))
+			.expect("шина жива");
+		let live = read_ws_text(&mut ws).await;
+		let value: serde_json::Value = serde_json::from_str(&live).expect("live JSON");
+		assert_eq!(value["type"], "message", "второй кадр — живое сообщение");
+		// Текст живёт в segments (контракт Task 5); поле text в payload
+		// отсутствует намеренно — страница рендерит сегменты.
+		assert_eq!(value["message"]["author"], "Зритель");
+		assert_eq!(value["message"]["platform"], "kick");
+	}
+
+	#[tokio::test]
+	async fn post_prefs_saves_and_updates_state() {
+		// POST /api/prefs: файл записан + GET отдаёт новое + невалидный
+		// порт отклонён (Requirements: порт валидируется до записи).
+		let (addr, prefs_path, _tx, _shutdown) = test_server("post-prefs").await;
+		let client = reqwest::Client::new();
+		let resp = client
+			.post(format!("http://{addr}/api/prefs"))
+			.json(&serde_json::json!({
+				"port": 9001,
+				"server_enabled": true,
+				"style": { "font_size_px": 40 }
+			}))
+			.send()
+			.await
+			.expect("POST prefs");
+		assert_eq!(resp.status(), 200);
+		let saved: OverlayPrefs = resp.json().await.expect("эхо конфига");
+		assert_eq!(saved.port, 9001);
+		assert_eq!(saved.style.font_size_px, 40);
+		let on_disk = std::fs::read_to_string(&prefs_path).expect("файл записан");
+		assert!(on_disk.contains("9001"), "overlay.json содержит новый порт");
+		let bad = client
+			.post(format!("http://{addr}/api/prefs"))
+			.json(&serde_json::json!({ "port": 80, "server_enabled": true }))
+			.send()
+			.await
+			.expect("POST невалидный");
+		assert_eq!(bad.status(), 422, "привилегированный порт отклонён");
+	}
+
+	#[tokio::test]
+	async fn presets_get_post_roundtrip() {
+		// Встроенные пресеты отдаются списком; пользовательский
+		// сохраняется и появляется в списке (Plan Task 8 заготовка).
+		let (addr, _path, _tx, _shutdown) = test_server("presets").await;
+		let client = reqwest::Client::new();
+		let before: Vec<OverlayPreset> = client
+			.get(format!("http://{addr}/api/presets"))
+			.send()
+			.await
+			.expect("GET presets")
+			.json()
+			.await
+			.expect("список");
+		assert_eq!(before.len(), 4, "четыре встроенных");
+		let resp = client
+			.post(format!("http://{addr}/api/presets"))
+			.json(&serde_json::json!({
+				"name": "Мой неон",
+				"style": { "font_size_px": 36, "theme": "Dark" }
+			}))
+			.send()
+			.await
+			.expect("POST preset");
+		assert_eq!(resp.status(), 200);
+		let after: Vec<OverlayPreset> = client
+			.get(format!("http://{addr}/api/presets"))
+			.send()
+			.await
+			.expect("GET presets 2")
+			.json()
+			.await
+			.expect("список 2");
+		assert_eq!(after.len(), before.len() + 1, "пользовательский добавлен");
+		assert!(after.iter().any(|p| p.name == "Мой неон"));
+	}
+
+	#[test]
+	fn status_enum_is_debuggable() {
+		// Статусы уходят в настройки (Task 10) — Debug обязателен.
+		let failed = ServerStatus::Failed("порт занят".to_owned());
+		assert!(format!("{failed:?}").contains("порт занят"));
+		let _global = OverlayGlobal {
+			status: Arc::new(Mutex::new(ServerStatus::Disabled)),
+			shutdown: Arc::new(Mutex::new(None)),
+		};
+	}
+}

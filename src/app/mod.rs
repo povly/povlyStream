@@ -275,6 +275,56 @@ pub fn run() {
 			});
 			tracing::debug!("[app.init] настройки чата загружены");
 
+			// 3.4. OBS-оверлей (Plan Task 6, запрос 2026-12-24): конфиг
+			// overlay.json, пресеты тем, статус-глобал и сервер на
+			// 127.0.0.1. Глобал регистрируется всегда — настройки читают
+			// статус и при server_enabled: false.
+			let overlay_prefs = crate::overlay::prefs::load();
+			crate::overlay::presets::bootstrap_default_dir();
+			let (overlay_shutdown_tx, overlay_shutdown_rx) = tokio::sync::watch::channel(());
+			let overlay_status = Arc::new(std::sync::Mutex::new(
+				crate::overlay::server::ServerStatus::Disabled,
+			));
+			cx.set_global(crate::overlay::server::OverlayGlobal {
+				status: Arc::clone(&overlay_status),
+				shutdown: Arc::new(std::sync::Mutex::new(Some(overlay_shutdown_tx))),
+			});
+			if overlay_prefs.server_enabled {
+				let overlay_tokio = cx.global::<TokioGlobal>().0.handle().clone();
+				crate::overlay::server::spawn(
+					overlay_tokio,
+					overlay_prefs,
+					crate::overlay::prefs::preference_path().unwrap_or_default(),
+					crate::overlay::presets::user_presets_dir().unwrap_or_default(),
+					overlay_tx.clone(),
+					overlay_status,
+					overlay_shutdown_rx,
+				);
+			} else {
+				tracing::debug!("[overlay.server] сервер выключен (overlay.json)");
+			}
+
+			// Graceful shutdown оверлея (Plan Task 6): сигнал watch-каналу
+			// — axum завершает соединения штатно (pump и serve в tokio).
+			{
+				let overlay_shutdown = cx
+					.global::<crate::overlay::server::OverlayGlobal>()
+					.shutdown
+					.clone();
+				let overlay_quit = cx.on_app_quit(move |_app| {
+					let shutdown = Arc::clone(&overlay_shutdown);
+					async move {
+						if let Ok(mut guard) = shutdown.lock()
+							&& let Some(tx) = guard.take()
+						{
+							let _ = tx.send(());
+							tracing::info!("[app.shutdown] сервер оверлея: сигнал остановки");
+						}
+					}
+				});
+				drop(overlay_quit);
+			}
+
 			// Смоулы — контент стримерского чата, а не декорация интерфейса:
 			// системная настройка «уменьшить движение» (GNOME enable-animations,
 			// Windows «эффекты анимации», macOS Reduce Motion) не должна

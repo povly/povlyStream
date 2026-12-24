@@ -39,8 +39,9 @@ const BUILTIN_PRESETS: &[(&str, &str)] = &[
 /// Каталог пользовательских пресетов:
 /// `<config_dir>/povly-stream/overlay/presets`. `None` — config_dir
 /// недоступен (нестандартная среда): встроенные пресеты продолжают
-/// работать, пользовательские не сохраняются.
-fn user_presets_dir() -> Option<PathBuf> {
+/// работать, пользовательские не сохраняются. pub: сервер отдаёт
+/// каталог списку/сохранению (Plan Task 6).
+pub fn user_presets_dir() -> Option<PathBuf> {
 	dirs::config_dir().map(|dir| dir.join("povly-stream").join("overlay").join("presets"))
 }
 

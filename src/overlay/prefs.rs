@@ -14,7 +14,8 @@ use super::models::OverlayPrefs;
 const PREFERENCE_FILE: &str = "overlay.json";
 
 /// Путь конфига оверлея: `<config_dir>/povly-stream/overlay.json`.
-fn preference_path() -> Option<std::path::PathBuf> {
+/// pub(crate): сервер держит явный путь (Plan Task 6, инъекция в тестах).
+pub(crate) fn preference_path() -> Option<std::path::PathBuf> {
 	dirs::config_dir().map(|dir| dir.join("povly-stream").join(PREFERENCE_FILE))
 }
 
@@ -57,7 +58,8 @@ fn read_from(path: &Path) -> OverlayPrefs {
 }
 
 /// Запись в файл с созданием каталога; ошибки логируются, не паникуют.
-fn write_to(path: &Path, prefs: &OverlayPrefs) {
+/// pub(crate): POST /api/prefs пишет по явному пути (Plan Task 6).
+pub(crate) fn write_to(path: &Path, prefs: &OverlayPrefs) {
 	if let Some(dir) = path.parent()
 		&& let Err(err) = std::fs::create_dir_all(dir)
 	{

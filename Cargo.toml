@@ -40,6 +40,10 @@ log = "0.4.35"
 tracing-log = "0.2.0"
 rust-i18n = "4"
 
+# OBS-оверлей (Plan Task 6, запрос 2026-12-24): локальный HTTP+WS-сервер
+# страницы Browser Source. Bind только 127.0.0.1; ws — фид сообщений.
+axum = { version = "0.8", features = ["ws"] }
+
 
 [build-dependencies]
 # Windows: иконка + VERSIONINFO в exe (build.rs → packaging/windows/*.rc).
