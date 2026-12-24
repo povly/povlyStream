@@ -10,7 +10,7 @@
 
 | Компонент | Технология | Версия |
 |-----------|-----------|--------|
-| Язык | Rust (edition 2024); версия приложения — `Cargo.toml` | 0.2.0 |
+| Язык | Rust (edition 2024); версия приложения — `Cargo.toml` | 0.3.0 |
 | UI-фреймворк | gpui-kit (экосистема GPUI/Zed) | 1.1.0 |
 | Движок UI | gpui + gpui_platform_linux/windows — вендорятся с патчами (`vendor/`, диффы в `vendor/patches/`) | 0.3.0 |
 | Чат Twitch | twitch-irc (IRC) + Helix REST + EventSub WS | 6.2.0 |
