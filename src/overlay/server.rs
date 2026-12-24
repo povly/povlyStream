@@ -240,7 +240,16 @@ async fn icon(Path(rest): Path<String>) -> Response {
 /// встраивания — 404 без доступа к файловой системе.
 fn serve_key(key: &str) -> Response {
 	match crate::assets::read(key) {
-		Some(bytes) => ([(header::CONTENT_TYPE, mime_for(key))], bytes.to_vec()).into_response(),
+		Some(bytes) => (
+			[
+				(header::CONTENT_TYPE, mime_for(key)),
+				// Ассеты вшиты в бинарник: после пересборки браузер не должен
+				// жить по старому кэшу (фидбек 2026-12-24 «всё сбрасывается»).
+				(header::CACHE_CONTROL, "no-cache"),
+			],
+			bytes.to_vec(),
+		)
+			.into_response(),
 		None => {
 			tracing::warn!("[overlay.server] ассет не найден: {key}");
 			StatusCode::NOT_FOUND.into_response()
@@ -758,7 +767,7 @@ mod tests {
 			time: "12:00".to_owned(),
 			system: false,
 			accent: false,
-			message_id: None,
+			message_id: Some("tw-1".to_owned()),
 			badges: Vec::new(),
 			superchat: None,
 			highlights: Vec::new(),
@@ -913,6 +922,40 @@ mod tests {
 		// отсутствует намеренно — страница рендерит сегменты.
 		assert_eq!(value["message"]["author"], "Зритель");
 		assert_eq!(value["message"]["platform"], "kick");
+
+		// Plan Task 9: цикл правки — POST /api/prefs -> Style-push
+		// с палитрой темы; удаление -> Delete-кадр.
+		let client = reqwest::Client::new();
+		let resp = client
+			.post(format!("http://{addr}/api/prefs"))
+			.json(&serde_json::json!({
+				"port": 8791,
+				"server_enabled": true,
+				"style": { "font_size_px": 20, "theme": "Light" }
+			}))
+			.send()
+			.await
+			.expect("POST prefs в ws-тесте");
+		assert_eq!(resp.status(), 200);
+		let style_frame = read_ws_text(&mut ws).await;
+		let value: serde_json::Value = serde_json::from_str(&style_frame).expect("style JSON");
+		assert_eq!(value["type"], "style", "третий кадр — Style-push");
+		assert_eq!(value["style"]["font_size_px"], 20);
+		assert!(
+			value["palette"].is_object(),
+			"палитра встроенной светлой темы в кадре"
+		);
+
+		event_tx
+			.send(OverlayEvent::Deleted {
+				platform: Platform::Kick,
+				message_id: "tw-1".to_owned(),
+			})
+			.expect("шина жива");
+		let del = read_ws_text(&mut ws).await;
+		let value: serde_json::Value = serde_json::from_str(&del).expect("delete JSON");
+		assert_eq!(value["type"], "delete", "четвёртый кадр — удаление");
+		assert_eq!(value["message_id"], "tw-1");
 	}
 
 	#[tokio::test]
