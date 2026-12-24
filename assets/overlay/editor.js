@@ -194,11 +194,24 @@
 	// Выбор темы: встроенная (Dark/Light) или вариант приложения —
 	// палитра тянется с сервера (/api/theme-palette) и применяется
 	// вместе со стилем.
+	// Встроенные палитры — зеркала ThemePalette::builtin_* (models.rs).
+	const BUILTIN_PALETTES = {
+		Dark: {
+			background: '#101014', foreground: '#f2f2f7',
+			muted: 'rgba(255, 255, 255, 0.75)', border: 'rgba(255, 255, 255, 0.09)',
+			accent: '#9146FF',
+		},
+		Light: {
+			background: '#E5E9EF', foreground: '#4c4f69',
+			muted: '#9a9db2', border: '#CCD0DA', accent: '#4c4f69',
+		},
+	};
+
 	async function syncTheme() {
 		const value = $('theme').value;
 		if (value === 'Dark' || value === 'Light') {
 			appTheme = '';
-			palette = null;
+			palette = BUILTIN_PALETTES[value];
 			return;
 		}
 		appTheme = value;

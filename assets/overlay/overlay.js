@@ -59,6 +59,25 @@
 	}
 
 	// Цвета платформ — зеркала Platform::color домена.
+
+	// Встроенные палитры (зеркала ThemePalette::builtin_* в models.rs):
+	// применяются, когда тема приложения не выбрана — фон превью и
+	// цвета текста всегда согласованы (фидбек 2026-12-24: у встроенной
+	// светлой был пустой фон и нечитаемый тёмный текст на тёмном).
+	const BUILTIN_DARK = {
+		background: '#101014',
+		foreground: '#f2f2f7',
+		muted: 'rgba(255, 255, 255, 0.75)',
+		border: 'rgba(255, 255, 255, 0.09)',
+		accent: '#9146FF',
+	};
+	const BUILTIN_LIGHT = {
+		background: '#E5E9EF',
+		foreground: '#4c4f69',
+		muted: '#9a9db2',
+		border: '#CCD0DA',
+		accent: '#4c4f69',
+	};
 	const PLATFORM_COLORS = {
 		twitch: '#9146FF',
 		youtube: '#FF0033',
@@ -71,6 +90,9 @@
 	function applyStyle(next, nextPalette) {
 		style = Object.assign({}, style, next);
 		if (nextPalette !== undefined) palette = nextPalette || null;
+		// Палитра всегда есть: встроенная по теме, если тема приложения
+		// не выбрана (иначе фон и текст рассинхронизированы).
+		palette = palette || (style.theme === 'Light' ? BUILTIN_LIGHT : BUILTIN_DARK);
 		const root = document.documentElement.style;
 		root.setProperty('--ov-font', FONT_STACKS[style.font_family] || FONT_STACKS.SystemUi);
 		root.setProperty('--ov-font-size', style.font_size_px + 'px');
@@ -81,16 +103,9 @@
 			: '0 2px 3px rgba(0,0,0,0.85)');
 		// Читабельность: палитра темы приложения приоритетнее, иначе
 		// встроенные тёмная/светлая схемы (фидбек «темы как в приложении»).
-		const dark = style.theme !== 'Light';
-		if (palette) {
-			root.setProperty('--ov-text', palette.foreground);
-			root.setProperty('--ov-muted', palette.muted);
-			root.setProperty('--ov-separator', palette.border);
-		} else {
-			root.setProperty('--ov-text', dark ? '#f2f2f7' : '#1a1a20');
-			root.setProperty('--ov-muted', dark ? 'rgba(255,255,255,0.75)' : 'rgba(0,0,0,0.66)');
-			root.setProperty('--ov-separator', dark ? 'rgba(255,255,255,0.09)' : 'rgba(0,0,0,0.10)');
-		}
+		root.setProperty('--ov-text', palette.foreground);
+		root.setProperty('--ov-muted', palette.muted);
+		root.setProperty('--ov-separator', palette.border);
 		root.setProperty('--ov-accent', style.accent_mode === 'Monochrome'
 			? (style.theme === 'Light' ? '#666' : '#aaa')
 			: PLATFORM_COLORS.twitch);
@@ -102,7 +117,7 @@
 		// пустой + превью — тёмная демо-подложка (В ОТСУТСТВИЕ фона
 		// браузер белый, в OBS остаётся прозрачным — preview-only).
 		chatEl.style.background = style.chat_bg
-			|| (previewMode ? (palette ? palette.background : 'linear-gradient(160deg, #16161d, #101014)') : 'transparent');
+			|| (previewMode ? palette.background : 'transparent');
 		ensureFont(style.font_family);
 		// Перерисовка существующих строк: флаги вида (бейджи/иконки)
 		// применяются и к уже показанным сообщениям.
@@ -243,7 +258,7 @@
 			const author = document.createElement('span');
 			author.className = 'author';
 			author.textContent = payload.author;
-			if (payload.color) author.style.setProperty('--author-color', readableColor(payload.color, palette ? palette.background : (style.theme === 'Light' ? '#ffffff' : '#101014')));
+			if (payload.color) author.style.setProperty('--author-color', readableColor(payload.color, palette.background));
 			meta.appendChild(author);
 		}
 		// Время в шапке строки, приглушённое (как в приложении).
