@@ -1,25 +1,121 @@
 // Логика редактора (Plan Task 8): контролы <-> стиль, живое применение
-// в iframe-превью (applyOverlayStyle из overlay.js — тот же рендер, что
-// в OBS), пресеты (GET/POST /api/presets), сохранение (POST /api/prefs
-// -> overlay.json + Style-push живым оверлеям).
+// в iframe-превью, пресеты, сохранение, переключатель языка RU/EN
+// (запрос 2026-12-24: «сделать переключатель языка»).
 (() => {
 	'use strict';
 
 	const $ = (id) => document.getElementById(id);
 	const iframe = $('preview');
-	const statusEl = $('status');
 	let prefs = { port: 8791, server_enabled: true, style: {} };
 	let presets = [];
 	let flashTimer = null;
-	// Тема: '' — встроенная (Dark/Light из стиля), имя — тема приложения
-	// (палитра тянется с сервера и едет в превью + в OBS через Style-push).
+	// Тема: '' — встроенная (Dark/Light из стиля), имя — тема приложения.
 	let appTheme = '';
 	let palette = null;
+	let lang = localStorage.getItem('overlay-editor-lang') || 'ru';
 
-	function say(msg) {
-		statusEl.textContent = msg;
-		clearTimeout(flashTimer);
-		flashTimer = setTimeout(() => { statusEl.textContent = ''; }, 2500);
+	// ─── i18n редактора ───
+	const I18N = {
+		ru: {
+			title: 'редактор оверлея',
+			save: 'Сохранить',
+			'g.preset': 'Пресет',
+			'g.text': 'Текст',
+			'g.scheme': 'Схема',
+			'g.chatbg': 'Фон чата',
+			'g.messages': 'Сообщения',
+			'g.emotes': 'Смайлы и бейджи',
+			'g.animation': 'Анимация',
+			font: 'Шрифт',
+			size: 'Размер',
+			theme: 'Тема',
+			accents: 'Акценты',
+			'acc.platform': 'Цвета платформ',
+			'acc.mono': 'Монохром',
+			transparent: 'Прозрачный (поверх сцены)',
+			color: 'Цвет',
+			order: 'Порядок',
+			'ord.bottom': 'Снизу вверх',
+			'ord.top': 'Сверху вниз',
+			maxVisible: 'Лимит видимых',
+			hide: 'Скрывать сообщения через',
+			sec: 'сек',
+			emoteScale: 'Масштаб смайлов',
+			platIcons: 'Иконки платформ',
+			appearance: 'Появление',
+			'anim.fade': 'Плавно (fade)',
+			'anim.none': 'Без анимации',
+			'theme.dark': 'Тёмная (встроенная)',
+			'theme.light': 'Светлая (встроенная)',
+			'theme.group': 'Темы приложения',
+			saved: 'Сохранено — оверлей в OBS обновился ✓',
+			saveErr: 'Сервер отклонил конфиг',
+			presetApplied: 'применён — не забудь Сохранить',
+			presetSaved: 'Пресет сохранён',
+			presetErr: 'Сервер отклонил пресет',
+			themeNotFound: 'Тема не нашлась — встроенная схема',
+		},
+		en: {
+			title: 'overlay editor',
+			save: 'Save',
+			'g.preset': 'Preset',
+			'g.text': 'Text',
+			'g.scheme': 'Scheme',
+			'g.chatbg': 'Chat background',
+			'g.messages': 'Messages',
+			'g.emotes': 'Emotes & badges',
+			'g.animation': 'Animation',
+			font: 'Font',
+			size: 'Size',
+			theme: 'Theme',
+			accents: 'Accents',
+			'acc.platform': 'Platform colors',
+			'acc.mono': 'Monochrome',
+			transparent: 'Transparent (over the scene)',
+			color: 'Color',
+			order: 'Order',
+			'ord.bottom': 'Bottom up',
+			'ord.top': 'Top down',
+			maxVisible: 'Visible limit',
+			hide: 'Hide messages after',
+			sec: 'sec',
+			emoteScale: 'Emote scale',
+			platIcons: 'Platform icons',
+			appearance: 'Appearance',
+			'anim.fade': 'Smooth (fade)',
+			'anim.none': 'No animation',
+			'theme.dark': 'Dark (built-in)',
+			'theme.light': 'Light (built-in)',
+			'theme.group': 'App themes',
+			saved: 'Saved — the OBS overlay has updated ✓',
+			saveErr: 'Server rejected the config',
+			presetApplied: 'applied — remember to Save',
+			presetSaved: 'Preset saved',
+			presetErr: 'Server rejected the preset',
+			themeNotFound: 'Theme not found — built-in scheme',
+		},
+	};
+
+	const t = (key) => (I18N[lang] && I18N[lang][key]) || I18N.ru[key] || key;
+
+	function applyI18n() {
+		document.documentElement.lang = lang;
+		document.title = 'povly-stream — ' + t('title');
+		for (const el of document.querySelectorAll('[data-i18n]')) {
+			el.textContent = t(el.dataset.i18n);
+		}
+		// Тултип кнопки сохранения пресета — тоже словарь.
+		const presetSave = $('preset-save');
+		if (presetSave) presetSave.title = t('presetSaved');
+	}
+
+	function say(msg, kind) {
+		const toast = document.createElement('div');
+		toast.className = 'toast' + (kind === 'err' ? ' err' : '');
+		toast.textContent = msg;
+		$('toast-box').appendChild(toast);
+		setTimeout(() => toast.classList.add('out'), 2300);
+		setTimeout(() => toast.remove(), 2650);
 	}
 
 	// Контролы: id -> поле OverlayStyle. Значения приводим к типам —
@@ -79,23 +175,6 @@
 			win.applyOverlayStyle(readStyle(), palette);
 		}
 	}
-
-	// Выбор темы: встроенная (Dark/Light) или вариант приложения —
-	// палитра тянется с сервера (/api/theme-palette) и применяется
-	// вместе со стилем.
-	async function syncTheme() {
-		const value = $('theme').value;
-		if (value === 'Dark' || value === 'Light') {
-			appTheme = '';
-			palette = null;
-			return;
-		}
-		appTheme = value;
-		palette = await fetch('/api/theme-palette?name=' + encodeURIComponent(value))
-			.then((r) => (r.ok ? r.json() : null))
-			.catch(() => null);
-		if (!palette) say('Тема «' + value + '» не нашлась — встроенная схема');
-	}
 	iframe.addEventListener('load', applyLive);
 
 	document
@@ -112,17 +191,37 @@
 			});
 		});
 
-	// Шрифты — зеркала FontPreset (Rust enum): значения англ., подписи RU.
-	$('font_family').replaceChildren(
-		new Option('Системный', 'SystemUi'),
-		new Option('Arial', 'Arial'),
-		new Option('Roboto', 'Roboto'),
-		new Option('Open Sans', 'OpenSans'),
-		new Option('Inter', 'Inter'),
-	);
+	// Выбор темы: встроенная (Dark/Light) или вариант приложения —
+	// палитра тянется с сервера (/api/theme-palette) и применяется
+	// вместе со стилем.
+	async function syncTheme() {
+		const value = $('theme').value;
+		if (value === 'Dark' || value === 'Light') {
+			appTheme = '';
+			palette = null;
+			return;
+		}
+		appTheme = value;
+		palette = await fetch('/api/theme-palette?name=' + encodeURIComponent(value))
+			.then((r) => (r.ok ? r.json() : null))
+			.catch(() => null);
+		if (!palette) say(t('themeNotFound'), 'err');
+	}
 
-	// Селект темы: встроенные схемы + варианты приложения из
-	// themes/*.json (поставка + каталог пользователя).
+	// Шрифты — зеркала FontPreset (Rust enum): значения англ., подписи
+	// переводятся словарём при смене языка.
+	function fillFontSelect() {
+		const fonts = [
+			['SystemUi', lang === 'ru' ? 'Системный' : 'System'],
+			['Arial', 'Arial'],
+			['Roboto', 'Roboto'],
+			['OpenSans', 'Open Sans'],
+			['Inter', 'Inter'],
+		];
+		$('font_family').replaceChildren(...fonts.map(([v, l]) => new Option(l, v)));
+		$('font_family').value = readStyle().font_family || 'SystemUi';
+	}
+
 	async function loadThemes() {
 		const names = await fetch('/api/themes')
 			.then((r) => (r.ok ? r.json() : { themes: [] }))
@@ -130,12 +229,12 @@
 			.catch(() => []);
 		const sel = $('theme');
 		sel.replaceChildren(
-			new Option('Тёмная (встроенная)', 'Dark'),
-			new Option('Светлая (встроенная)', 'Light'),
+			new Option(t('theme.dark'), 'Dark'),
+			new Option(t('theme.light'), 'Light'),
 		);
 		if (names.length) {
 			const group = document.createElement('optgroup');
-			group.label = 'Темы приложения';
+			group.label = t('theme.group');
 			for (const name of names) group.appendChild(new Option(name, name));
 			sel.appendChild(group);
 		}
@@ -154,11 +253,11 @@
 		if (!preset) return;
 		writeStyle(preset.style);
 		applyLive();
-		say('Пресет «' + preset.name + '» применён — не забудь Сохранить');
+		say('«' + preset.name + '» ' + t('presetApplied'));
 	});
 
 	$('preset-save').addEventListener('click', async () => {
-		const name = prompt('Имя пресета:', 'Мой пресет');
+		const name = prompt(t('presetSaved') + ':', 'povly');
 		if (!name) return;
 		const resp = await fetch('/api/presets', {
 			method: 'POST',
@@ -166,10 +265,10 @@
 			body: JSON.stringify({ name, style: readStyle() }),
 		});
 		if (!resp.ok) {
-			say('Сервер отклонил пресет');
+			say(t('presetErr'), 'err');
 			return;
 		}
-		say('Пресет «' + name + '» сохранён');
+		say(t('presetSaved') + ' «' + name + '»');
 		await loadPresets();
 		$('preset').value = name;
 	});
@@ -181,18 +280,31 @@
 			body: JSON.stringify(Object.assign({}, prefs, { style: readStyle() })),
 		});
 		if (!resp.ok) {
-			say('Сервер отклонил конфиг');
+			say(t('saveErr'), 'err');
 			return;
 		}
 		prefs = await resp.json();
-		say('Сохранено — оверлей в OBS обновился ✓');
+		say(t('saved'));
 		$('save').disabled = true;
 		setTimeout(() => { $('save').disabled = false; }, 800);
+	});
+
+	// Переключатель языка: словарь на весь интерфейс + localStorage.
+	$('lang').addEventListener('change', () => {
+		lang = $('lang').value;
+		localStorage.setItem('overlay-editor-lang', lang);
+		applyI18n();
+		fillFontSelect();
+		loadThemes().then(() => {
+			$('theme').value = appTheme || (prefs.style && prefs.style.theme === 'Light' ? 'Light' : 'Dark');
+		});
 	});
 
 	// Старт: текущий конфиг (порт/автозапуск не трогаем — они в
 	// настройках приложения), стиль — в контролы, пресеты — в список.
 	(async () => {
+		applyI18n();
+		fillFontSelect();
 		prefs = await fetch('/api/prefs')
 			.then((r) => (r.ok ? r.json() : prefs))
 			.catch(() => prefs);

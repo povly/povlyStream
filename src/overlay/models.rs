@@ -213,14 +213,16 @@ impl ThemePalette {
 		}
 	}
 
-	/// Встроенная светлая палитра (theme = Light без темы приложения).
+	/// Встроенная светлая палитра (theme = Light без темы приложения)
+	/// — цвета Catppuccin Latte из поставки приложения (читаемая светлая
+	/// тема, фидбек 2026-12-24 «светлая некрасиво, нечитабельно»).
 	pub fn builtin_light() -> Self {
 		Self {
-			background: "#eef1f5".to_owned(),
-			foreground: "#1a1a20".to_owned(),
-			muted: "rgba(0, 0, 0, 0.66)".to_owned(),
-			border: "rgba(0, 0, 0, 0.10)".to_owned(),
-			accent: "#7287fd".to_owned(),
+			background: "#E5E9EF".to_owned(),
+			foreground: "#4c4f69".to_owned(),
+			muted: "#9a9db2".to_owned(),
+			border: "#CCD0DA".to_owned(),
+			accent: "#4c4f69".to_owned(),
 		}
 	}
 }
@@ -469,10 +471,13 @@ pub struct OverlaySuperchat {
 	pub color: u32,
 }
 
-/// Хайлайт строки: слаг события + биты для чира (страница локализует).
+/// Хайлайт строки: слаг события + локализованная подпись (те же
+/// ключи локалей, что в приложении — языком приложения) + биты для
+/// чира.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OverlayHighlight {
 	pub kind: String,
+	pub label: String,
 	pub bits: Option<u64>,
 }
 
@@ -534,23 +539,34 @@ impl OverlayMessage {
 			highlights: view
 				.highlights
 				.iter()
-				.map(|highlight| match highlight {
-					MessageHighlight::FirstMessage => OverlayHighlight {
-						kind: "first_message".to_owned(),
-						bits: None,
-					},
-					MessageHighlight::ReturningChatter => OverlayHighlight {
-						kind: "returning_chatter".to_owned(),
-						bits: None,
-					},
-					MessageHighlight::Cheer { bits } => OverlayHighlight {
-						kind: "cheer".to_owned(),
-						bits: Some(*bits),
-					},
-					MessageHighlight::Reward => OverlayHighlight {
-						kind: "reward".to_owned(),
-						bits: None,
-					},
+				.map(|highlight| {
+					// Подпись — из локалей приложения (язык приложения = язык
+					// оверлея; те же ключи, что рисует чат-панель).
+					let (kind, label) = match highlight {
+						MessageHighlight::FirstMessage => (
+							"first_message",
+							rust_i18n::t!("chat.highlight.first_message").to_string(),
+						),
+						MessageHighlight::ReturningChatter => (
+							"returning_chatter",
+							rust_i18n::t!("chat.highlight.returning_chatter").to_string(),
+						),
+						MessageHighlight::Cheer { bits } => (
+							"cheer",
+							rust_i18n::t!("chat.highlight.cheer", bits = bits).to_string(),
+						),
+						MessageHighlight::Reward => {
+							("reward", rust_i18n::t!("chat.highlight.reward").to_string())
+						}
+					};
+					OverlayHighlight {
+						kind: kind.to_owned(),
+						label,
+						bits: match highlight {
+							MessageHighlight::Cheer { bits } => Some(*bits),
+							_ => None,
+						},
+					}
 				})
 				.collect(),
 			segments: view

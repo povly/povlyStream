@@ -21,9 +21,41 @@ body {
 	background: #1b1b22;
 	border-bottom: 1px solid #2a2a33;
 }
-#logo { font-weight: 700; }
-#status { flex: 1; color: #9a9ab0; }
-#status:not(:empty) { color: #7ee787; }
+#logo { font-weight: 700; flex: 1; }
+
+/* Тосты: сверху по центру, таймер исчезновения (фидбек 2026-12-24
+   «приятным, как toast, по центру сверху, с таймером пропадает»). */
+#toast-box {
+	position: fixed;
+	top: 14px;
+	left: 50%;
+	transform: translateX(-50%);
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 6px;
+	z-index: 100;
+	pointer-events: none;
+}
+.toast {
+	background: #1b1b22;
+	color: #f2f2f7;
+	border: 1px solid #2a2a33;
+	border-left: 3px solid #7ee787;
+	padding: 8px 16px;
+	border-radius: 8px;
+	font-size: 13px;
+	font-weight: 600;
+	box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4);
+	animation: toast-in 180ms ease-out;
+	transition: opacity 300ms ease-out, transform 300ms ease-out;
+}
+.toast.err { border-left-color: #ff5c5c; }
+.toast.out { opacity: 0; transform: translateY(-8px); }
+@keyframes toast-in {
+	from { opacity: 0; transform: translateY(-8px); }
+	to { opacity: 1; transform: translateY(0); }
+}
 
 button {
 	background: #9146FF;

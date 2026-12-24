@@ -280,7 +280,9 @@
 			if (!def) continue;
 			const chip = document.createElement('span');
 			chip.className = 'hl';
-			chip.textContent = def.label(h.bits);
+			// Подпись приходит из локалей приложения (язык приложения);
+			// карта — фолбэк для старых payload'ов.
+			chip.textContent = h.label || def.label(h.bits);
 			chip.style.background = def.color;
 			chip.style.color = chipTextColor(def.color);
 			chips.appendChild(chip);
