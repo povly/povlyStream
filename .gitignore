@@ -10,3 +10,5 @@ vendor/gpui_platform_windows/target
 
 # Python кеш
 __pycache__/
+/node_modules/
+dist/

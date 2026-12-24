@@ -1,1 +1,325 @@
-// Логика оверлея (WS-фид, рендер) — план Task 7.
+// Логика страницы-оверлея (Plan Task 7, запрос 2026-12-24): WS-фид с
+// авто-reconnect (переживает перезапуск Browser Source OBS), рендер
+// сообщений из payload сервера (Task 6), применение стилей через
+// CSS-переменные. Превью-режим (?preview=1) рисует тестовые сообщения
+// без WS — его использует редактор (Task 8) как живое превью.
+//
+// Безопасность: весь пользовательский текст — только textContent;
+// URL картинок пропускаются строго http(s). innerHTML не используется.
+(() => {
+	'use strict';
+
+	const chatEl = document.getElementById('chat');
+	const params = new URLSearchParams(location.search);
+	const previewMode = params.get('preview') === '1';
+	const wsUrl = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws';
+
+	// Стиль до первого кадра — serde-дефолты OverlayStyle (единая истина).
+	let style = {
+		font_family: 'SystemUi',
+		font_size_px: 32,
+		theme: 'Dark',
+		accent_mode: 'Platform',
+		message_bg_opacity: 0.7,
+		direction: 'BottomUp',
+		max_visible: 30,
+		hide_after_sec: 20,
+		emote_scale: 2,
+		show_platform_badges: true,
+		animation: 'Fade',
+	};
+
+	// Web-safe стеки — зеркала FontPreset::css_stack в overlay/models.rs.
+	const FONT_STACKS = {
+		SystemUi: "system-ui, -apple-system, 'Segoe UI', sans-serif",
+		Arial: "Arial, 'Helvetica Neue', sans-serif",
+		Roboto: "'Roboto', 'Segoe UI', sans-serif",
+		OpenSans: "'Open Sans', 'Segoe UI', sans-serif",
+		Inter: "'Inter', 'Segoe UI', sans-serif",
+	};
+
+	// Google Fonts (дополнение 2026-12-24: «если в системе нет — от
+	// гугла»): SystemUi/Arial системные — CDN не трогаем; для остальных
+	// лениво вставляем <link> выбранного семейства (веса 400/700).
+	const GOOGLE_FONTS = {
+		Roboto: 'Roboto:wght@400;700',
+		OpenSans: 'Open+Sans:wght@400;700',
+		Inter: 'Inter:wght@400;700',
+	};
+	const loadedFonts = new Set();
+	function ensureFont(family) {
+		const spec = GOOGLE_FONTS[family];
+		if (!spec || loadedFonts.has(family)) return;
+		loadedFonts.add(family);
+		const link = document.createElement('link');
+		link.rel = 'stylesheet';
+		link.href = 'https://fonts.googleapis.com/css2?family=' + spec + '&display=swap';
+		document.head.appendChild(link);
+	}
+
+	// Цвета платформ — зеркала Platform::color домена.
+	const PLATFORM_COLORS = {
+		twitch: '#9146FF',
+		youtube: '#FF0033',
+		kick: '#53FC18',
+		vk: '#0077FF',
+	};
+
+	function applyStyle(next) {
+		style = Object.assign({}, style, next);
+		const root = document.documentElement.style;
+		root.setProperty('--ov-font', FONT_STACKS[style.font_family] || FONT_STACKS.SystemUi);
+		root.setProperty('--ov-font-size', style.font_size_px + 'px');
+		root.setProperty('--ov-emote-size', (1.05 + 0.15 * style.emote_scale) + 'em');
+		root.setProperty('--ov-panel', panelColor(style));
+		root.setProperty('--ov-shadow', style.theme === 'Light'
+			? '0 2px 3px rgba(255,255,255,0.9)'
+			: '0 2px 3px rgba(0,0,0,0.85)');
+		root.setProperty('--ov-accent', style.accent_mode === 'Monochrome'
+			? (style.theme === 'Light' ? '#666' : '#aaa')
+			: PLATFORM_COLORS.twitch);
+		chatEl.classList.toggle('mono', style.accent_mode === 'Monochrome');
+		chatEl.classList.toggle('anim-fade', style.animation === 'Fade');
+		chatEl.classList.toggle('dir-bottom-up', style.direction !== 'TopDown');
+		chatEl.classList.toggle('dir-top-down', style.direction === 'TopDown');
+		ensureFont(style.font_family);
+	}
+
+	// Пластина: тёмная/светлая с непрозрачностью из стиля (rgb без альфы
+	// + отдельная переменная нельзя в одном значении — собираем rgba).
+	function panelColor(s) {
+		const a = clamp(Number(s.message_bg_opacity) || 0, 0, 1);
+		return s.theme === 'Light'
+			? 'rgba(248, 248, 252, ' + a + ')'
+			: 'rgba(14, 14, 18, ' + a + ')';
+	}
+	function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+
+	// URL только http(s) (атрибут src — безопасен для javascript:, но
+	// фильтр чище и на будущее).
+	function safeUrl(url) {
+		return typeof url === 'string' && /^https:\/\//.test(url) ? url : '';
+	}
+
+	// Хайлайты: слаги сервера → подписи страницы (RU-дефолт оверлея).
+	const HIGHLIGHT_LABELS = {
+		first_message: 'Первое сообщение',
+		returning_chatter: 'Возвращается',
+		cheer: null, // подпись собирается с битами
+		reward: 'Награда',
+	};
+
+	function renderMessage(payload) {
+		const el = document.createElement('div');
+		el.className = 'msg'
+			+ (payload.system ? ' system' : '')
+			+ (payload.accent ? ' accent' : '')
+			+ (payload.superchat ? ' superchat' : '');
+		el.dataset.platform = payload.platform;
+		el.style.setProperty('--msg-accent',
+			payload.accent_mode === 'Monochrome' ? '' : PLATFORM_COLORS[payload.platform] || '');
+
+		const meta = document.createElement('span');
+		meta.className = 'meta';
+		if (style.show_platform_badges && !payload.system) {
+			const badge = document.createElement('img');
+			badge.src = safeUrl('/assets/icons/platform/' + payload.platform + '.svg');
+			badge.alt = payload.platform;
+			badge.title = payload.platform;
+			meta.appendChild(badge);
+		}
+		for (const b of payload.badges || []) {
+			if (!safeUrl(b.url)) continue;
+			const img = document.createElement('img');
+			img.src = b.url;
+			img.alt = b.title || b.kind;
+			img.title = b.title || b.kind;
+			meta.appendChild(img);
+		}
+		if (payload.author) {
+			const author = document.createElement('span');
+			author.className = 'author';
+			author.textContent = payload.author;
+			if (payload.color) author.style.setProperty('--author-color', payload.color);
+			meta.appendChild(author);
+		}
+		el.appendChild(meta);
+
+		const body = document.createElement('span');
+		body.className = 'body';
+		if (payload.superchat) {
+			const chip = document.createElement('span');
+			chip.className = 'superchip';
+			chip.textContent = payload.superchat.amount;
+			chip.style.background = 'rgb(' + (payload.superchat.color >> 16 & 255) + ','
+				+ (payload.superchat.color >> 8 & 255) + ','
+				+ (payload.superchat.color & 255) + ')';
+			body.appendChild(chip);
+		}
+		for (const seg of payload.segments || []) {
+			if (seg.type === 'emote') {
+				const img = document.createElement('img');
+				img.className = 'emote';
+				img.src = safeUrl(seg.url);
+				img.alt = seg.code || 'emote';
+				img.title = seg.code || '';
+				img.loading = 'eager'; // в кадре OBS ленивые смайлы «догоняют» рывком
+				body.appendChild(img);
+			} else {
+				const span = document.createElement('span');
+				span.textContent = seg.text;
+				body.appendChild(span);
+			}
+		}
+		for (const hl of payload.highlights || []) {
+			const pill = document.createElement('span');
+			pill.className = 'hl';
+			pill.textContent = hl.kind === 'cheer' && hl.bits
+				? 'Cheer ' + hl.bits
+				: (HIGHLIGHT_LABELS[hl.kind] || '');
+			if (pill.textContent) body.appendChild(pill);
+		}
+		el.appendChild(body);
+
+		const time = document.createElement('span');
+		time.className = 'time';
+		time.textContent = payload.time || '';
+		el.appendChild(time);
+
+		chatEl.appendChild(el);
+		prune();
+		scheduleHide(el);
+	}
+
+	// Лимит видимых: считаем живые строки; исчезающие (.hiding) не
+	// считаем занятыми — после transition DOM чистит transitionend.
+	function prune() {
+		const live = [...chatEl.children].filter((el) => !el.classList.contains('hiding'));
+		while (live.length > style.max_visible) {
+			const oldest = live.shift();
+			hideNow(oldest);
+		}
+	}
+
+	function hideNow(el) {
+		if (el.classList.contains('hiding')) return;
+		el.classList.add('hiding');
+		el.addEventListener('transitionend', () => el.remove(), { once: true });
+		// Страховка: transitionend может не прийти (скрытая вкладка OBS).
+		setTimeout(() => el.remove(), 800);
+	}
+
+	function scheduleHide(el) {
+		if (style.hide_after_sec == null) return;
+		setTimeout(() => hideNow(el), style.hide_after_sec * 1000);
+	}
+
+	// ─── WS-фид с reconnect (перезапуск источника OBS — норма) ───
+	let ws = null;
+	let reconnectDelay = 1000;
+	function connect() {
+		ws = new WebSocket(wsUrl);
+		ws.onopen = () => { reconnectDelay = 1000; };
+		ws.onmessage = (ev) => {
+			let data;
+			try { data = JSON.parse(ev.data); } catch { return; }
+			handlePush(data);
+		};
+		ws.onclose = () => {
+			setTimeout(connect, reconnectDelay);
+			reconnectDelay = Math.min(reconnectDelay * 2, 30000); // 1с → 30с
+		};
+		ws.onerror = () => ws.close();
+	}
+
+	function handlePush(push) {
+		switch (push.type) {
+			case 'init':
+				chatEl.replaceChildren();
+				applyStyle(push.style || {});
+				for (const m of push.history || []) renderMessage(m);
+				break;
+			case 'message':
+				renderMessage(push.message || {});
+				break;
+			case 'style':
+				applyStyle(push.style || {});
+				break;
+			case 'status':
+				// v1: статусы не рисуем; кадр игнорируем (карта активных
+				// каналов пригодится фильтру в будущих версиях).
+				break;
+			default:
+				break;
+		}
+	}
+
+	// ─── Превью для редактора (?preview=1): без WS, тестовый набор ───
+	function fakeEmote(letter, hue) {
+		const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">'
+			+ '<rect width="64" height="64" rx="12" fill="hsl(' + hue + ',70%,55%)"/>'
+			+ '<text x="32" y="44" font-size="36" text-anchor="middle">' + letter + '</text>'
+			+ '</svg>';
+		return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
+	}
+
+	function previewMessages() {
+		const base = (platform, author, text, extra) => Object.assign({
+			platform,
+			channel: 'povly',
+			author,
+			color: PLATFORM_COLORS[platform],
+			time: '12:0' + (1 + Math.floor(Math.random() * 8)),
+			system: false,
+			accent: false,
+			message_id: null,
+			badges: [],
+			superchat: null,
+			highlights: [],
+			segments: [{ type: 'text', text }],
+		}, extra || {});
+		const emoteSeg = (letter, hue) => ({ type: 'emote', code: letter, url: fakeEmote(letter, hue) });
+		applyStyle(style);
+		renderMessage(base('twitch', 'ЗрительТвич', 'Привет! Оверлей работает 👋', {
+			segments: [{ type: 'text', text: 'Привет! Оверлей работает ' }, emoteSeg('K', 260)],
+			badges: [{ kind: 'subscriber', url: fakeEmote('★', 45), title: 'Подписчик (12 мес.)' }],
+			highlights: [{ kind: 'first_message', bits: null }],
+		}));
+		renderMessage(base('kick', 'ОченьДлинныйНикКикСтримера', 'Тест длинного ника и переноса: '
+			+ 'сообщение должно читаться и не ломать строку чата вообще никак', {}));
+		renderMessage(base('youtube', 'ЮтубСмотритель', 'Смайлы подряд: ', {
+			segments: [
+				{ type: 'text', text: 'Смайлы подряд: ' },
+				emoteSeg('A', 120), emoteSeg('B', 200), emoteSeg('C', 300),
+			],
+		}));
+		renderMessage(base('vk', 'ВкЛайвГость', 'Монохромный режим проверяется выбором в редакторе', {}));
+		renderMessage(Object.assign(base('youtube', 'ЩедрыйЗритель', 'Держи суперчат!'), {
+			superchat: { amount: '500 ₽', color: 0xFF0033 },
+		}));
+		renderMessage({ platform: 'twitch', channel: 'povly', author: '', color: null, time: '12:05',
+			system: true, accent: false, message_id: null, badges: [], superchat: null,
+			highlights: [], segments: [{ type: 'text', text: 'ЗрительТвич оформил подписку (12 мес.)' }] });
+		renderMessage(Object.assign(base('twitch', 'ЧитерБитсов', 'Чир на развитие канала!'), {
+			highlights: [{ kind: 'cheer', bits: 500 }],
+		}));
+	}
+
+	// Стиль от родителя-редактора (same-origin iframe): применяется
+	// локально, без сохранения — «Сохранить» шлёт POST на сервер (Task 8).
+	window.addEventListener('message', (ev) => {
+		if (ev.origin !== location.origin) return;
+		const data = ev.data || {};
+		if (data.type === 'overlay-style' && data.style) applyStyle(data.style);
+	});
+	// Прямой вызов из editor.js (тот же origin — доступ к contentWindow).
+	window.applyOverlayStyle = applyStyle;
+
+	// Старт.
+	applyStyle(style);
+	if (previewMode) {
+		previewMessages();
+	} else {
+		connect();
+	}
+})();
