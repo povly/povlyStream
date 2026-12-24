@@ -356,9 +356,11 @@
 			.then((r) => (r.ok ? r.json() : { emotes: [] }))
 			.then((j) => j.emotes || [])
 			.catch(() => []);
+		// Настоящие коды — чтобы ховер показывал их как в живом чате.
+		const EMOTE_CODES = ['Kappa', 'PogChamp', 'LUL', 'KEKW', 'Pog'];
 		const emoteSeg = (i) => ({
 			type: 'emote',
-			code: 'emote',
+			code: EMOTE_CODES[i % EMOTE_CODES.length],
 			url: emotes.length
 				? emotes[i % emotes.length]
 				: fakeEmote(['K', 'A', 'B', 'C'][i % 4], 120 + i * 60),

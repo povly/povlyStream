@@ -63,7 +63,8 @@ html, body {
 	flex-direction: row;
 	align-items: stretch;
 	border-radius: 6px; /* rounded_md */
-	overflow: hidden;
+	/* overflow не режем: тултипы ховера выезжают за строку (фидбек
+	   2026-12-24); полосу хайлайта рисует border-left — тот же вид */
 	color: var(--ov-text);
 	text-shadow: var(--ov-shadow);
 	word-break: break-word;
@@ -119,6 +120,28 @@ html, body {
 	white-space: nowrap;
 }
 
+/* Ховер-тултип (как Tooltip в приложении): пилюля над элементом.
+   Через ::after — у <img> псевдоэлементов нет, поэтому оборачиваем
+   в span.tip (overlay.js). */
+.msg .tip { position: relative; display: inline-flex; }
+.msg .tip:hover::after {
+	content: attr(data-tip);
+	position: absolute;
+	bottom: calc(100% + 4px);
+	left: 50%;
+	transform: translateX(-50%);
+	background: #1a1a20;
+	color: #f2f2f7;
+	padding: 2px 7px;
+	border-radius: 4px;
+	font-size: 12px;
+	font-weight: 600;
+	white-space: nowrap;
+	text-shadow: none;
+	z-index: 20;
+	pointer-events: none;
+}
+
 /* Время — приглушённое, в шапке, не сжимается (как в приложении). */
 .msg .time { color: var(--ov-muted); flex-shrink: 0; }
 
@@ -166,13 +189,13 @@ html, body {
 }
 
 /* Подсветка строки: без текстовой тени — на цветном tint она даёт
-   «мыло» снизу (фидбек 2026-12-24); контраст даёт сам фон. */
-.msg.highlighted { margin-top: 5px; background: var(--hl-bg); text-shadow: none; }
-.msg.highlighted::before {
-	content: '';
-	width: 3px;
-	flex-shrink: 0;
-	background: var(--hl);
+   «мыло» снизу (фидбек 2026-12-24); контраст даёт сам фон. Полоса
+   слева 3px — border-left (сплошной цвет события). */
+.msg.highlighted {
+	margin-top: 5px;
+	background: var(--hl-bg);
+	border-left: 3px solid var(--hl);
+	text-shadow: none;
 }
 .msg.highlighted .content { padding: 3px 10px 5px; } /* снизу меньше (фидбек 2026-12-24) */
 
