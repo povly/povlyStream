@@ -14,7 +14,7 @@
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{
-	WindowExt,
+	TitleBar, WindowExt,
 	button::{Button, ButtonVariants},
 	input::{Input, InputState},
 	label::Label,
@@ -134,14 +134,17 @@ impl Render for ConnectView {
 			.flex_col()
 			.size_full()
 			.bg(theme_colors.background)
-			.p_3()
+			// TitleBar обязателен в дереве: он рисует контролы окна
+			// (закрыть/растянуть); window_options только отдаёт ему drag
+			// (как в settings.rs; фикс 2026-12-24: окно не закрывалось).
+			.child(TitleBar::new().child(Label::new(t!("main.connect_window.title"))))
 			.child(
 				div()
 					.id("connect-scroll")
 					.flex_1()
 					.min_h_0()
 					.overflow_y_scrollbar()
-					.child(rows),
+					.child(div().flex().flex_col().p_3().child(rows)),
 			)
 	}
 }
