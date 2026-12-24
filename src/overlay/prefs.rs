@@ -121,6 +121,7 @@ mod tests {
 		let prefs = OverlayPrefs {
 			port: 9000,
 			server_enabled: false,
+			preset_name: String::new(),
 			style: OverlayStyle {
 				font_size_px: 40,
 				theme: crate::overlay::models::OverlayTheme::Light,

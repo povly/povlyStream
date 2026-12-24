@@ -365,6 +365,11 @@ pub struct OverlayPrefs {
 	/// Текущий стиль страницы.
 	#[serde(default)]
 	pub style: OverlayStyle,
+	/// Последний применённый пресет — чтобы селект в редакторе после
+	/// перезапуска показывал его (фидбек 2026-12-24 «пресет
+	/// сбрасывается»). Только для UI: на рендер не влияет.
+	#[serde(default)]
+	pub preset_name: String,
 }
 
 fn default_port() -> u16 {
@@ -377,6 +382,7 @@ impl Default for OverlayPrefs {
 			port: default_port(),
 			server_enabled: default_true(),
 			style: OverlayStyle::default(),
+			preset_name: String::new(),
 		}
 	}
 }
@@ -694,6 +700,7 @@ mod tests {
 		let prefs = OverlayPrefs {
 			port: 9000,
 			server_enabled: false,
+			preset_name: "Тест".to_owned(),
 			style: OverlayStyle {
 				font_family: FontPreset::Inter,
 				font_size_px: 40,

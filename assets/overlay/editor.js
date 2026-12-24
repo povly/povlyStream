@@ -308,7 +308,12 @@
 		const resp = await fetch('/api/prefs', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify(Object.assign({}, prefs, { style: readStyle() })),
+			body: JSON.stringify(
+				Object.assign({}, prefs, {
+					style: readStyle(),
+					preset_name: $('preset').value || '',
+				}),
+			),
 		});
 		if (!resp.ok) {
 			say(t('saveErr'), 'err');
@@ -347,6 +352,8 @@
 		// (фидбек 2026-12-24 «сбрасывается после перезагрузки»).
 		await syncTheme();
 		await loadPresets();
+		// Восстановить выбор пресета (если стиль сохранён из пресета).
+		if (prefs.preset_name) $('preset').value = prefs.preset_name;
 		applyLive();
 	})();
 })();
