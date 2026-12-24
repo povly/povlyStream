@@ -273,7 +273,16 @@
 	$('preset').addEventListener('change', () => {
 		const preset = presets.find((p) => p.name === $('preset').value);
 		if (!preset) return;
+		// Пресет меняет стиль, но НЕ тему: выбранная в селекте тема
+		// (встроенная или приложения) остаётся — фидбек 2026-12-24
+		// «выбрал пресет и сохранил, после перезагрузки сбрасывается».
+		const keptThemeValue = $('theme').value;
+		const keptAppTheme = appTheme;
+		const keptPalette = palette;
 		writeStyle(preset.style);
+		$('theme').value = keptThemeValue;
+		appTheme = keptAppTheme;
+		palette = keptPalette;
 		applyLive();
 		say('«' + preset.name + '» ' + t('presetApplied'));
 	});
