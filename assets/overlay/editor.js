@@ -142,7 +142,16 @@
 			? (Number($('hide_after_sec').value) || null)
 			: null;
 		style.chat_bg = $('chat_bg_transparent').checked ? '' : $('chat_bg').value;
-		style.app_theme = appTheme;
+		// Тема: имя варианта приложения — в app_theme; в theme (enum
+		// Dark/Light) — только база-фолбэк, иначе сервер не разберёт.
+		const themeValue = $('theme').value;
+		if (themeValue === 'Dark' || themeValue === 'Light') {
+			style.theme = themeValue;
+			style.app_theme = '';
+		} else {
+			style.theme = 'Dark';
+			style.app_theme = themeValue;
+		}
 		return style;
 	}
 
