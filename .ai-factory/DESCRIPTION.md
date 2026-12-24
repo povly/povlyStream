@@ -18,7 +18,7 @@
 | YouTube | innertube live_chat без токена | — |
 | VK Видео Live | Centrifugo v2, анонимное чтение | — |
 | HTTP-клиент | reqwest (rustls) + мост gpui→reqwest (`http_client`, alias `gpui_http_client`) | 0.13 / 0.3 |
-| WebSocket | tokio-tungstenite: rustls (EventSub Twitch), native-tls/OpenSSL (Kick realtime) | 0.28 |
+| WebSocket | tokio-tungstenite: rustls (EventSub Twitch), native-tls/OpenSSL (Kick realtime) | 0.30 |
 | Сериализация | serde / serde_json | 1.0 |
 | Локализация | rust-i18n (`locales/en.yml`, `locales/ru.yml`; переключение EN⇄RU) | 4 |
 | Кеш путей | dirs (`cache_dir` для кеша смайлов) | 7.0 |
