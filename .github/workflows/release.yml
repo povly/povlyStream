@@ -23,8 +23,27 @@ permissions:
   contents: write
 
 jobs:
+  # Минификация оверлей-ассетов (esbuild): минифицированные css/js едут
+  # в артефакте, каждая ОС-сборка кладёт их в assets/overlay ПЕРЕД
+  # cargo build — rust-embed вшивает уже сжатые файлы. Имена файлов
+  # не меняются — маршруты сервера оверлея остаются прежними.
+  overlay-assets:
+    name: Overlay assets (minify)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run build:overlay
+      - uses: actions/upload-artifact@v7
+        with:
+          name: overlay-assets
+          path: assets/overlay/
+          if-no-files-found: error
+
   build:
     name: Build (${{ matrix.target }})
+    needs: overlay-assets
     strategy:
       fail-fast: false
       matrix:
@@ -88,6 +107,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+
+      # Минифицированные оверлей-ассеты (checkout ДО download — checkout
+      # делает git clean и затёр бы скачанное, ловушка №1 GitHub Actions).
+      - uses: actions/download-artifact@v8
+        with:
+          name: overlay-assets
+          path: assets/overlay
 
       - uses: dtolnay/rust-toolchain@stable
         with:

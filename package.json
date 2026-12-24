@@ -1,11 +1,13 @@
 {
 	"dependencies": {},
 	"devDependencies": {
+		"esbuild": "^0.28.2",
 		"vite": "^8.4.6"
 	},
 	"name": "povly-stream",
 	"private": true,
 	"scripts": {
-		"dev:overlay": "vite"
+		"dev:overlay": "vite",
+		"build:overlay": "esbuild assets/overlay/overlay.js --minify --allow-overwrite --outfile=assets/overlay/overlay.js && esbuild assets/overlay/editor.js --minify --allow-overwrite --outfile=assets/overlay/editor.js && esbuild assets/overlay/overlay.css --minify --allow-overwrite --outfile=assets/overlay/overlay.css && esbuild assets/overlay/editor.css --minify --allow-overwrite --outfile=assets/overlay/editor.css"
 	}
 }
