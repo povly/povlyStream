@@ -9,7 +9,7 @@
 ## Обоснование выбора
 
 - **Тип проекта:** десктоп-приложение мультичат (gpui-kit + tokio), каркас → ранняя зрелость
-- **Стек:** Rust 2024, gpui-kit 1.1.0 (движок gpui 0.3.0 и платформы gpui_platform_linux/windows 0.3.0 вендорятся с патчами), twitch-irc 6.2.0, reqwest (rustls), tokio-tungstenite 0.28
+- **Стек:** Rust 2024, gpui-kit 1.1.0 (движок gpui 0.3.0 и платформы gpui_platform_linux/windows 0.3.0 вендорятся с патчами), twitch-irc 6.2.0, reqwest (rustls), tokio-tungstenite 0.30, axum 0.8 (сервер OBS-оверлея)
 - **Ключевой фактор:** команда ~1 человек, домен растёт «платформами» → новые платформы добавляются новым адаптером без касания ядра и UI; эволюция к Explicit Architecture по мере усложнения домена
 
 ## Структура папок (реальная)
@@ -41,6 +41,7 @@ src/
 ├── kick/                          # ── АДАПТЕР KICK ── api.rs, realtime.rs (гостевой JWT), transport.rs (Centrifugo-WS)
 ├── youtube/                       # ── АДАПТЕР YOUTUBE ── bootstrap.rs, models.rs, transport.rs (innertube)
 ├── vk/                            # ── АДАПТЕР VK ── transport.rs (Centrifugo v2, анонимно)
+├── overlay/                       # ── OBS-ОВЕРЛЕЙ ── models.rs, prefs.rs, presets.rs, server.rs (axum: /overlay /editor /ws /api/*)
 └── ui/                            # ── МОДУЛЬ UI ──
     ├── main.rs                    # корневой view: вкладки с точками статуса, чат, тайтлбар (+ UI-pump)
     ├── views/                     # chat_panel.rs, user_card.rs — рендер и обработка событий

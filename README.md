@@ -73,6 +73,7 @@ Every release comes in four speeds, like CachyOS packages:
 
 - **Four platforms, one window** — Twitch, YouTube, Kick, VK Video Live; merge them all or filter by platform with the tabs (green/yellow dots show what's connected).
 - **Native emotes** — BTTV / 7TV / FFZ and platform emotes right in the text, with a fast two-level cache.
+- **OBS overlay** — put your chat on the scene: built-in local server, style editor with live preview, presets and app themes. Browser Source → done.
 - **Twitch viewer dossier** — click a nick: profile, recent messages and "suspicious" statuses from EventSub. Bot spam in history collapses into a single line with a ×N counter.
 - **Everything reads chats anonymously** — no tokens, no accounts.
 - **21 themes**, dark and light, live switching.

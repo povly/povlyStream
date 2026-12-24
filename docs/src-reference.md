@@ -1,6 +1,6 @@
 # Референс исходников — каждый файл `src/` по элементам
 
-> Соответствует коду на **2026-12-19** (после включения всех платформ). Потоки и
+> Соответствует коду на **2026-12-24** (после включения всех платформ и OBS-оверлея). Потоки и
 > архитектура — `docs/ui.md` (§6 «Как работает подключение»), запуск/сборка —
 > `docs/how-it-works.md`, внешние API — `docs/integrations.md`.
 
@@ -34,6 +34,11 @@ src/
 │   ├── cache.rs           — двухуровневый кеш (память + диск, TTL)
 │   ├── images.rs          — дисковый кеш картинок, дедупликация загрузок
 │   └── tokenize.rs        — EmoteDictionary → MessageSegment (смайлы в тексте)
+├── overlay/               — OBS-оверлей: HTTP+WS-сервер, редактор, пресеты тем
+│   ├── models.rs          — OverlayStyle/OverlayPrefs/OverlayPreset + ThemePalette
+│   ├── prefs.rs           — толерантный IO overlay.json
+│   ├── presets.rs         — встроенные пресеты + каталог пользователя (bootstrap)
+│   └── server.rs          — axum: /overlay /editor /ws /api/*, бейджи-прокси
 ├── infrastructure/
 │   ├── logging.rs         — tracing-subscriber + мост log→tracing
 │   └── http_client.rs     — мост gpui http_client → reqwest
@@ -56,7 +61,7 @@ src/
 
 | Элемент | Что делает | Почему так |
 |---------|-----------|------------|
-| `mod app/chat/emotes/infrastructure/kick/state/twitch/ui/vk` | объявления модулей | модуль без `mod` компилятор молча игнорирует |
+| `mod app/chat/emotes/infrastructure/kick/overlay/state/twitch/ui/vk` | объявления модулей | модуль без `mod` компилятор молча игнорирует |
 | `infrastructure::logging::init()` | лог-бэкенд до окна | gpui пишет в `log` — ранние ошибки не теряются |
 | `app::run()` | Composition Root | конкретные типы — только здесь |
 
@@ -151,6 +156,19 @@ src/
 | `cache.rs::EmoteCache` | двухуровневый кеш (память LRU + диск, TTL) | CPU/RAM-оптимизация — `docs/emotes.md` |
 | `images.rs` | дисковый кеш картинок; дедупликация одновременных загрузок (`Started`/`Pending`); негативный кеш упавших URL с экспоненциальным backoff 60 c → 10 мин (Task 6) и потолком 1024 записей — при переполнении сперва чистятся истёкшие окна (равнозначны отсутствию), затем ближайшие к истечению; лимит тела 16 МБ чанками (Task 7); eviction диска 512 МБ по mtime LRU (Task 9) | упавший URL не дёргает сеть каждый кадр; сломанный CDN не всплеснет RAM и не раздуёт карту неудач |
 | `tokenize.rs::EmoteDictionary → segment_with_native` | текст → сегменты с смайлами (позиции) | рендер подставляет `img()`/`NativeEmote.url` |
+
+## `src/overlay/` — OBS-оверлей
+
+| Элемент | Что делает | Почему так |
+|---------|-----------|------------|
+| `models.rs::OverlayStyle` | стиль страницы: шрифт (10 пресетов), размер, тема, акценты, порядок, лимит, авто-скрытие, масштаб смайлов, бейджи, анимация, фон чата, `app_theme` | согласованный набор v1; санитизация зажимает значения с WARN — файл не роняет запуск |
+| `models.rs::ThemePalette` (builtin_dark/light) | палитра страницы: background/foreground/muted/border/accent | приоритет — палитра темы приложения (`app_theme`), фолбэк — встроенные схемы |
+| `prefs.rs` | `overlay.json` толерантно (нет файла/битый JSON → дефолты); `preset_name` — последний пресет | паттерн `ui/preferences.rs`: предпочтения пользователя не роняют запуск |
+| `presets.rs` | 4 встроенных пресета (dark-classic/light/neon/compact) + каталог пользователя; bootstrap копирует только отсутствующие | паттерн `ui/theme.rs`: правки пользователя обновления не затирают |
+| `server.rs::router` (axum) | `/overlay`, `/editor`, `/assets/*`, `/badge/{role}` (прокси глобальных бейджей Twitch, allowlist), `/cache-images/*` (реальные смайлы из кеша), `/api/prefs|presets|themes|theme-palette|preview-emotes|health` | страница и редактор обслуживаются самим приложением; bind только 127.0.0.1 |
+| `server.rs::OverlayEvent/OverlayPush` | шина из UI-pump: Message/Status/Deleted → страницы; Init (снапшот истории + палитра + статусы) / Style-push (живое обновление без перезагрузки) / Delete | нормализация одна — в `AppState::apply`; сервер потребляет готовые вьюхи |
+| `server.rs::apply_from_global` | сохранение конфига + остановка старого + спавн нового сервера | один путь запуска/рестарта из старта приложения и настроек |
+| `OverlayGlobal` | статус, shutdown, шина, entity `OverlayPrefs`, `OverlayPaths` | настройки управляют сервером через глобал |
 
 ## `src/state/mod.rs` — состояние приложения
 

@@ -18,7 +18,8 @@
 | YouTube | innertube live_chat без токена | — |
 | VK Видео Live | Centrifugo v2, анонимное чтение | — |
 | HTTP-клиент | reqwest (rustls) + мост gpui→reqwest (`http_client`, alias `gpui_http_client`) | 0.13 / 0.3 |
-| WebSocket | tokio-tungstenite: rustls (EventSub Twitch), native-tls/OpenSSL (Kick realtime) | 0.30 |
+| WebSocket | tokio-tungstenite: rustls (EventSub Twitch), native-tls/OpenSSL (Kick realtime), серверная сторона — оверлей | 0.30 |
+| HTTP-сервер | axum (ws) — OBS-оверлей: /overlay, /editor, /ws, бейджи-прокси | 0.8 |
 | Сериализация | serde / serde_json | 1.0 |
 | Локализация | rust-i18n (`locales/en.yml`, `locales/ru.yml`; переключение EN⇄RU) | 4 |
 | Кеш путей | dirs (`cache_dir` для кеша смайлов) | 7.0 |
@@ -38,6 +39,7 @@ povly-stream/
 │   ├── app/              # каркас приложения: tokio-рантайм, хаб, окно (глобалы GPUI)
 │   ├── chat/             # ядро чата (фича): модели, порт ChatTransport, хаб
 │   ├── emotes/           # смайлы BTTV/7TV/FFZ: модели, порт EmoteProvider, кеш (память+диск)
+│   ├── overlay/          # OBS-оверлей: HTTP+WS-сервер (axum), редактор, пресеты тем
 │   ├── infrastructure/   # кросс-модульная инфраструктура: логирование, HTTP-мост gpui→reqwest, открытие ссылок, обновления
 │   ├── kick/             # адаптер Kick: публичный API канала + Centrifugo-транспорт чата (гостевой JWT)
 │   ├── state/            # AppState: сообщения + статусы подключений (GPUI Entity)
