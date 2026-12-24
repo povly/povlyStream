@@ -834,6 +834,7 @@ mod tests {
 			badges: Vec::new(),
 			superchat: None,
 			highlights: Vec::new(),
+			reply: None,
 		}
 	}
 

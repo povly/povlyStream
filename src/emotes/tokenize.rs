@@ -227,19 +227,13 @@ pub fn segment_with_native(
 }
 
 /// Сегмент родного смайла платформы:
-/// - URL в аннотации → картинка напрямую (YouTube runs, Kick emotes);
+/// - URL в аннотации → картинка напрямую со всеми масштабами (YouTube runs,
+///   Kick emotes, VK small/medium/large = 1x/2x/3x);
 /// - без URL → шаблон CDN Twitch по id (масштабы 1.0–3.0).
 ///
 /// Битый код — WARN и None (требования логирования Task 15.1).
 fn native_emote_segment(native: &NativeEmote, code: &str) -> Option<MessageSegment> {
-	let built = if let Some(url) = &native.url {
-		Emote::new(
-			Provider::Native,
-			native.id.clone(),
-			code.to_owned(),
-			[(1, url.clone())],
-		)
-	} else {
+	let built = if native.urls.is_empty() {
 		let urls = (1..=3).map(|scale| {
 			(
 				scale,
@@ -247,6 +241,16 @@ fn native_emote_segment(native: &NativeEmote, code: &str) -> Option<MessageSegme
 			)
 		});
 		Emote::new(Provider::Twitch, native.id.clone(), code.to_owned(), urls)
+	} else {
+		Emote::new(
+			Provider::Native,
+			native.id.clone(),
+			code.to_owned(),
+			native
+				.urls
+				.iter()
+				.map(|(scale, url)| (*scale, url.clone())),
+		)
 	};
 	match built {
 		Ok(emote) => Some(MessageSegment::Emote(emote)),
@@ -398,6 +402,35 @@ mod tests {
 				assert_eq!(emote.provider(), Provider::Native);
 				assert_eq!(emote.url(1), Some("https://yt3.ggpht.com/emoji.png"));
 				assert_eq!(emote.best_url(), Some("https://yt3.ggpht.com/emoji.png"));
+			}
+			other => panic!("ожидали Emote-сегмент, получили {other:?}"),
+		}
+	}
+
+	#[test]
+	fn native_scale_urls_map_all_scales() {
+		// Смена 2026-12-24 («смайлы VK мыльные»): аннотация с small/medium/large
+		// (28/56/112 px = 1x/2x/3x) — сегмент хранит все масштабы: строка
+		// рендерится из url(2) (medium, чётко на HiDPI), тултип — best (large).
+		let dict = EmoteDictionary::empty();
+		let native = [NativeEmote::new("smile-uuid", 0, 5)
+			.expect("диапазон валиден")
+			.with_url("https://images.live.vkvideo.ru/smile/x/icon/size/small")
+			.with_url_at(2, "https://images.live.vkvideo.ru/smile/x/icon/size/medium")
+			.with_url_at(3, "https://images.live.vkvideo.ru/smile/x/icon/size/large")];
+		let segments = segment_with_native(&dict, ":s40:", &native);
+
+		match &segments[0] {
+			MessageSegment::Emote(emote) => {
+				assert_eq!(emote.provider(), Provider::Native);
+				assert_eq!(
+					emote.url(2),
+					Some("https://images.live.vkvideo.ru/smile/x/icon/size/medium")
+				);
+				assert_eq!(
+					emote.best_url(),
+					Some("https://images.live.vkvideo.ru/smile/x/icon/size/large")
+				);
 			}
 			other => panic!("ожидали Emote-сегмент, получили {other:?}"),
 		}

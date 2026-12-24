@@ -3,6 +3,7 @@
 
 pub mod chat;
 pub mod connect;
+pub mod connections;
 pub mod locale;
 pub mod main;
 pub mod platforms;

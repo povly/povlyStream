@@ -1,0 +1,64 @@
+{
+ "author": {
+  "id": 10120474,
+  "displayName": "bratishkinOFF",
+  "nick": "bratishkinOFF",
+  "name": "bratishkinOFF",
+  "nickColor": 16744448,
+  "avatarUrl": "https://images.live.vkvideo.ru/user/10120474/avatar",
+  "hasAvatar": true,
+  "isOwner": true,
+  "isChatModerator": false,
+  "isChannelModerator": false,
+  "isVerifiedStreamer": false,
+  "isExternalUserFromTwitch": false,
+  "vkplayProfileLink": "",
+  "profileLinks": [],
+  "badges": [
+   {
+    "id": "badge-1",
+    "name": "Маршал",
+    "isCreated": true,
+    "achievement": { "name": "Маршал", "type": "achievement" },
+    "smallUrl": "https://images.live.vkvideo.ru/badge/badge-1/icon/size/small",
+    "mediumUrl": "https://images.live.vkvideo.ru/badge/badge-1/icon/size/medium",
+    "largeUrl": "https://images.live.vkvideo.ru/badge/badge-1/icon/size/large"
+   }
+  ],
+  "roles": [
+   {
+    "id": "role-1",
+    "name": "Умница",
+    "priority": 13,
+    "smallUrl": "https://images.live.vkvideo.ru/role/role-1/icon/size/small",
+    "mediumUrl": "https://images.live.vkvideo.ru/role/role-1/icon/size/medium",
+    "largeUrl": "https://images.live.vkvideo.ru/role/role-1/icon/size/large"
+   },
+   {
+    "id": "role-2",
+    "name": "Олд Канала",
+    "priority": 27,
+    "smallUrl": "https://images.live.vkvideo.ru/role/role-2/icon/size/small",
+    "mediumUrl": "https://images.live.vkvideo.ru/role/role-2/icon/size/medium",
+    "largeUrl": "https://images.live.vkvideo.ru/role/role-2/icon/size/large"
+   }
+  ]
+ },
+ "createdAt": 1766587000000,
+ "data": [
+  {
+   "type": "text",
+   "content": "[\"привет из новых ролей\",\"unstyled\",[]]",
+   "modificator": "unstyled",
+   "donation": false
+  }
+ ],
+ "id": 753222347,
+ "styles": [],
+ "user": { "id": 10120474 },
+ "isPrivate": false,
+ "flags": { "isFirstMessage": false, "isParentDeleted": false },
+ "parent": null,
+ "threadId": null,
+ "streamSlot": null
+}

@@ -28,7 +28,8 @@ use tokio_tungstenite::{
 };
 
 use crate::chat::models::{
-	Author, Badge, BadgeKind, ChatEvent, ChatMessage, NativeEmote, Platform,
+	Author, Badge, BadgeImage, BadgeKind, ChatEvent, ChatMessage, NativeEmote, Platform,
+	ReplyContext,
 };
 use crate::chat::transport::{ChatTransport, TransportError};
 
@@ -164,6 +165,20 @@ impl VkChatTransport {
 			self.seen_ids.pop_front();
 		}
 		true
+	}
+
+	/// Откат пометки дедупа (репорт 2026-12-24): id помечается до разбора
+	/// payload, и упавший разбор без отката «съедает» id — следом приходящая
+	/// реплика той же реплики в другом формате отбрасывается как «дубликат»,
+	/// сообщение теряется целиком. Откат даёт реплике второй шанс.
+	///
+	/// Вызывается только на serde-ошибке разбора: осознанная отбраковка
+	/// маппингом (приватные, пустой текст) остаётся липкой — реплика в другом
+	/// формате не должна воскрешать спрятанное сообщение.
+	fn seen_forget(&mut self, id: &str) {
+		if let Some(pos) = self.seen_ids.iter().position(|seen| seen == id) {
+			self.seen_ids.remove(pos);
+		}
 	}
 
 	/// Нормализация ввода: `povly` | `https://live.vkplay.ru/povly/` |
@@ -333,6 +348,127 @@ impl VkChatTransport {
 		tracing::info!(ws_channel = %ws_channel, "[vk.connect] подписки public-chat + channel-info отправлены");
 		Ok((sink, stream))
 	}
+
+	/// Разбор кадра события (`push.pub.data`) → `ChatEvent`; `None` — кадр
+	/// не стал событием (служебный, дубликат, отбраковка). Вынесено из
+	/// `next_event` для юнит-тестов дедупа v1+v8 без живого WS.
+	fn handle_event(&mut self, event: &serde_json::Value, slug: &str) -> Option<ChatEvent> {
+		let Some(event_type) = event.get("type").and_then(|v| v.as_str()) else {
+			tracing::debug!(frame = %event, "[vk.transport] событие без type — пропущено");
+			return None;
+		};
+		match event_type {
+			// payload завёрнут в поле data: {type, data:{author, data:[blocks], isPrivate}}
+			// (наблюдение 2026-12-19, живой лог) — распаковываем.
+			"message" => {
+				let payload = event.get("data").cloned().unwrap_or_default();
+				// Дедуп v1+v8 (репорт 2026-12-19): одна реплика приходит
+				// дважды в разных форматах — вторую копию отбрасываем.
+				let id = payload
+					.get("id")
+					.map(|v| match v {
+						serde_json::Value::Number(n) => n.to_string(),
+						serde_json::Value::String(s) => s.clone(),
+						_ => String::new(),
+					})
+					.unwrap_or_default();
+				if !id.is_empty() && !self.seen_new(&id) {
+					tracing::debug!(id = %id, "[vk.transport] дубликат v1 — пропущен");
+				} else {
+					match serde_json::from_value::<VkMessageData>(payload) {
+						Ok(data) => match map_message(&data, slug) {
+							Ok(chat_event) => {
+								tracing::debug!("[vk.transport] сообщение чата");
+								return Some(chat_event);
+							}
+							Err(reason) => {
+								tracing::debug!(%reason, "[vk.transport] сообщение отбраковано")
+							}
+						},
+						Err(err) => {
+							// Репорт 2026-12-24 («не все сообщения приходят»):
+							// дедуп пометил id до разбора, и упавший v1-парсинг
+							// без отката «съедал» id — v8-реплика той же реплики
+							// уходила как «дубликат», сообщение терялось целиком.
+							// Откат даёт реплике второй шанс; кадр в WARN —
+							// диагностика смены контракта.
+							self.seen_forget(&id);
+							tracing::warn!(
+								%err,
+								frame = %event,
+								"[vk.transport] v1-сообщение не разобрано — смена контракта?"
+							)
+						}
+					}
+				}
+				None
+			}
+			"message_v8" => {
+				// Дедуп v1+v8: id из chatMessageSend.message.id.
+				let id = event
+					.pointer("/data/chatMessageSend/message/id")
+					.map(|v| match v {
+						serde_json::Value::Number(n) => n.to_string(),
+						serde_json::Value::String(s) => s.clone(),
+						_ => String::new(),
+					})
+					.unwrap_or_default();
+				if !id.is_empty() && !self.seen_new(&id) {
+					tracing::debug!(id = %id, "[vk.transport] дубликат v8 — пропущен");
+				} else {
+					match serde_json::from_value::<VkMessageV8Data>(event.clone()) {
+						Ok(data) => match map_message_v8(&data, slug) {
+							Ok(chat_event) => {
+								tracing::debug!("[vk.transport] сообщение чата (v8)");
+								return Some(chat_event);
+							}
+							Err(reason) => {
+								tracing::debug!(%reason, "[vk.transport] v8-сообщение отбраковано")
+							}
+						},
+						Err(err) => {
+							// Репорт 2026-12-24: откат пометки дедупа — v1-реплика
+							// получит шанс; кадр в WARN — диагностика контракта.
+							self.seen_forget(&id);
+							tracing::warn!(
+								%err,
+								frame = %event,
+								"[vk.transport] v8-сообщение не разобрано — смена контракта?"
+							)
+						}
+					}
+				}
+				None
+			}
+			// Task 14: статус стрима из фида channel-info — live + зрители.
+			"stream_online_status" => map_stream_status(event, slug),
+			"stream_start"
+			| "stream_end"
+			| "cp_reward_demand"
+			| "stream_like_counter"
+			| "stream_slot_like_counter"
+			| "stream_slot_online_status"
+			| "actions_journal_new_event"
+			// Служебные события чата (репорт 2026-12-24): бан/таймаут
+			// зрителя и очистка сообщений модератором — известные
+			// события, не смена контракта (WARN спамил при каждом бане).
+			| "chat_ban"
+			| "clean_chat_messages" => {
+				tracing::debug!(
+					event = event_type,
+					"[vk.transport] событие вне MVP VK — пропущено"
+				);
+				None
+			}
+			other => {
+				tracing::warn!(
+					event = other,
+					"[vk.transport] неизвестное событие — смена контракта?"
+				);
+				None
+			}
+		}
+	}
 }
 
 /// Читает кадры до ответа метода с данным `id`; `{}` — pong.
@@ -391,10 +527,19 @@ enum VkBlock {
 	Smile {
 		#[serde(default)]
 		name: String,
-		/// Прямой URL картинки (Task VK-смайлы 2026-12-19): рендерим как
-		/// нативный смайл через общий ImageCache-пайплайн.
+		/// UUID смайла — уникальный ключ дискового кеша картинок (имя может
+		/// совпасть у разных каналов, uuid — нет).
+		#[serde(default)]
+		id: Option<String>,
+		/// Прямые URL картинки: small/medium/large = 28/56/112 px —
+		/// официальные требования VK Play Live (1x/2x/3x; смена
+		/// 2026-12-24: рендер строки брал только small — мыло на HiDPI).
 		#[serde(rename = "smallUrl", default)]
 		small_url: Option<String>,
+		#[serde(rename = "mediumUrl", default)]
+		medium_url: Option<String>,
+		#[serde(rename = "largeUrl", default)]
+		large_url: Option<String>,
 	},
 	Mention {
 		#[serde(default)]
@@ -428,43 +573,208 @@ struct VkMessageData {
 	data: Vec<VkBlock>,
 	#[serde(rename = "isPrivate", default)]
 	is_private: bool,
+	/// Родительское сообщение удалено (репорт 2026-12-24): цитата ответа
+	/// рисуется «сообщение удалено».
+	#[serde(rename = "isDeleted", default)]
+	is_deleted: bool,
+	/// Ответ на другое сообщение (реплай, запрос 2026-12-24): полный
+	/// payload родителя той же формы `{id, author, data[], isDeleted…}`;
+	/// у обычных сообщений — null/отсутствует.
+	#[serde(default)]
+	parent: Option<serde_json::Value>,
 }
 
-/// Бейдж автора VK: форма `{"type": "moderator"}` — lenient (поля
-/// могут отсутствовать; наблюдение Task 23).
+/// Бейдж автора VK (запрос 2026-12-24 «иконки перед ником»): старый
+/// контракт `{"type": "moderator"}`; новый — индиго-значки веб-чата
+/// `{id, name, smallUrl/mediumUrl/largeUrl}` (v1, плоско) и
+/// `{id, name, image: {smallUrl/mediumUrl/largeUrl}}` (v8, вложено).
+/// Lenient: старые поля опциональны, неизвестные отбрасываются.
 #[derive(Debug, Deserialize, Default)]
 struct VkBadge {
 	#[serde(default, rename = "type")]
 	kind: String,
+	#[serde(default)]
+	name: Option<String>,
+	#[serde(default, rename = "smallUrl")]
+	small_url: Option<String>,
+	#[serde(default, rename = "mediumUrl")]
+	medium_url: Option<String>,
+	#[serde(default, rename = "largeUrl")]
+	large_url: Option<String>,
+	#[serde(default)]
+	image: Option<VkImage>,
 }
 
-/// Роли автора VK (запрос 2026-12-21): бейджи события (`badges[].type`)
-/// плюс роли (`roles[]`) маппятся в доменные `BadgeKind`; дубликаты
-/// между источниками убираются с сохранением порядка, пустые строки
-/// отбраковываются. Незнакомые роли — `Other` (иконка с сырым именем).
-fn vk_badges(badges: &[VkBadge], roles: &[String]) -> Vec<Badge> {
-	let mut kinds: Vec<&str> = Vec::new();
-	for name in badges
-		.iter()
-		.map(|badge| badge.kind.as_str())
-		.chain(roles.iter().map(String::as_str))
-	{
-		if !name.is_empty() && !kinds.contains(&name) {
-			kinds.push(name);
+/// Тройка URL картинки (v8 вложена в `image`; v1 — плоские поля).
+#[derive(Debug, Deserialize, Default, Clone)]
+struct VkImage {
+	#[serde(default, rename = "smallUrl")]
+	small_url: Option<String>,
+	#[serde(default, rename = "mediumUrl")]
+	medium_url: Option<String>,
+	#[serde(default, rename = "largeUrl")]
+	large_url: Option<String>,
+}
+
+impl VkImage {
+	/// Внешний вид: строке чата нужен medium (56px при 18px рендере,
+	/// чётко на HiDPI; как у смайлов VK).
+	fn best(&self) -> Option<&String> {
+		self.medium_url
+			.as_ref()
+			.or(self.large_url.as_ref())
+			.or(self.small_url.as_ref())
+			.filter(|url| !url.trim().is_empty())
+	}
+}
+
+impl VkBadge {
+	/// Картинка бейджа в единой форме: плоские URL (v1) или вложенные (v8).
+	fn image_combined(&self) -> Option<VkImage> {
+		let flat = VkImage {
+			small_url: self.small_url.clone(),
+			medium_url: self.medium_url.clone(),
+			large_url: self.large_url.clone(),
+		};
+		if flat.best().is_some() {
+			Some(flat)
+		} else {
+			self.image.clone()
 		}
 	}
-	kinds
-		.into_iter()
-		.map(|name| {
-			Badge::of_kind(match name {
-				"owner" => BadgeKind::Broadcaster,
-				"moderator" => BadgeKind::Moderator,
-				"subscriber" => BadgeKind::Subscriber,
-				"vip" => BadgeKind::Vip,
-				other => BadgeKind::Other(other.to_owned()),
-			})
-		})
-		.collect()
+}
+
+/// Роль автора VK (смена контракта 2026-12-24): была строкой
+/// (`"owner"`, `"moderator"` — наблюдение 2026-12-21), стала объектом —
+/// v1 `{name, priority, urls…}`, v8 `{title, priority, image, …}`.
+/// Untagged-парсинг обеих форм: имя роли — `name` | `title` | сама строка;
+/// иконка роли — для значков перед ником (запрос 2026-12-24).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+enum VkRole {
+	Str(String),
+	Obj {
+		#[serde(default)]
+		name: Option<String>,
+		#[serde(default)]
+		title: Option<String>,
+		#[serde(default, rename = "smallUrl")]
+		small_url: Option<String>,
+		#[serde(default, rename = "mediumUrl")]
+		medium_url: Option<String>,
+		#[serde(default, rename = "largeUrl")]
+		large_url: Option<String>,
+		#[serde(default)]
+		image: Option<VkImage>,
+	},
+}
+
+impl VkRole {
+	/// Имя роли для бейджа; `None` — форма без имени (не маппится).
+	fn name(&self) -> Option<&str> {
+		match self {
+			VkRole::Str(name) => Some(name.as_str()),
+			VkRole::Obj { name, title, .. } => name.as_deref().or(title.as_deref()),
+		}
+	}
+
+	/// Картинка роли, если есть (v1 — плоские URL, v8 — вложенные).
+	fn image(&self) -> Option<VkImage> {
+		match self {
+			VkRole::Str(_) => None,
+			VkRole::Obj {
+				small_url,
+				medium_url,
+				large_url,
+				image,
+				..
+			} => {
+				let flat = VkImage {
+					small_url: small_url.clone(),
+					medium_url: medium_url.clone(),
+					large_url: large_url.clone(),
+				};
+				if flat.best().is_some() {
+					Some(flat)
+				} else {
+					image.clone()
+				}
+			}
+		}
+	}
+}
+
+/// Роли автора VK (запрос 2026-12-21 + значки 2026-12-24): бейджи
+/// события (`badges[]`) и роли (`roles[]`) → доменные `Badge` с
+/// картинками (иконки перед ником, как в веб-чате VK). Порядок VK —
+/// бейджи, затем роли; дубликаты имён убираются с сохранением порядка,
+/// пустые имена отбраковываются. Старый контракт — `badges[].type`
+/// («moderator») и роли-строки («owner»); новый — `name`/`title` +
+/// URL картинки. Незнакомые — `Other(имя)` с картинкой или иконкой.
+fn vk_badges(badges: &[VkBadge], roles: &[VkRole]) -> Vec<Badge> {
+	let mut out: Vec<Badge> = Vec::new();
+	let mut seen: Vec<String> = Vec::new();
+
+	for badge in badges {
+		// Старый контракт: type — каноническое имя набора; новый: name.
+		let title = badge.name.clone().unwrap_or_else(|| badge.kind.clone());
+		let kind = match badge.kind.as_str() {
+			"owner" => BadgeKind::Broadcaster,
+			"moderator" => BadgeKind::Moderator,
+			"subscriber" => BadgeKind::Subscriber,
+			"vip" => BadgeKind::Vip,
+			_ => BadgeKind::Other(title.clone()),
+		};
+		let image = badge_image(badge.image_combined().as_ref(), &title);
+		push_badge(&mut out, &mut seen, &title, kind, image);
+	}
+
+	for role in roles {
+		let Some(name) = role.name() else {
+			continue;
+		};
+		let kind = match name {
+			"owner" => BadgeKind::Broadcaster,
+			"moderator" => BadgeKind::Moderator,
+			"subscriber" => BadgeKind::Subscriber,
+			"vip" => BadgeKind::Vip,
+			other => BadgeKind::Other(other.to_owned()),
+		};
+		let image = badge_image(role.image().as_ref(), name);
+		push_badge(&mut out, &mut seen, name, kind, image);
+	}
+
+	out
+}
+
+/// Пуш бейджа с дедупом по имени (порядок сохраняется); пустые имена — пропуск.
+fn push_badge(
+	out: &mut Vec<Badge>,
+	seen: &mut Vec<String>,
+	name: &str,
+	kind: BadgeKind,
+	image: Option<BadgeImage>,
+) {
+	if name.is_empty() || seen.iter().any(|s| s == name) {
+		return;
+	}
+	seen.push(name.to_owned());
+	let mut badge = Badge::of_kind(kind);
+	badge.image = image;
+	out.push(badge);
+}
+
+/// Картинка бейджа (medium → large → small) с тултипом-именем; URL нет —
+/// `None` (рендер возьмёт иконку роли по типу).
+fn badge_image(image: Option<&VkImage>, title: &str) -> Option<BadgeImage> {
+	let url = image.and_then(VkImage::best)?.clone();
+	if url.trim().is_empty() {
+		return None;
+	}
+	Some(BadgeImage {
+		url,
+		title: title.to_owned(),
+	})
 }
 
 /// Автор сообщения VK.
@@ -480,12 +790,33 @@ struct VkUser {
 	name: String,
 	#[serde(default)]
 	badges: Vec<VkBadge>,
+	/// Роли (смена контракта 2026-12-24: строки → объекты с `name`).
 	#[serde(default)]
-	roles: Vec<String>,
+	roles: Vec<VkRole>,
+	/// Владелец канала (2026-12-24: признак owner переехал из roles в булево поле).
+	#[serde(default, rename = "isOwner")]
+	is_owner: bool,
+	/// Модератор чата (2026-12-24: moderator переехал из roles в булевы поля).
+	#[serde(default, rename = "isChatModerator")]
+	is_chat_moderator: bool,
+	/// Модератор канала (второй булев признак модерации).
+	#[serde(default, rename = "isChannelModerator")]
+	is_channel_moderator: bool,
 }
 
 impl VkUser {
 	fn author(&self) -> Author {
+		// Модерация (2026-12-24): owner/moderator больше не приходят ролями-
+		// строками — читаем булевы поля автора как псевдо-роли; кастомные
+		// роли канала (объекты с name) идут следом.
+		let mut roles = Vec::with_capacity(self.roles.len() + 2);
+		if self.is_owner {
+			roles.push(VkRole::Str("owner".to_owned()));
+		}
+		if self.is_chat_moderator || self.is_channel_moderator {
+			roles.push(VkRole::Str("moderator".to_owned()));
+		}
+		roles.extend(self.roles.iter().cloned());
 		Author {
 			id: self.id.to_string(),
 			login: if self.nick.is_empty() {
@@ -498,7 +829,7 @@ impl VkUser {
 			} else {
 				self.display_name.clone()
 			},
-			badges: vk_badges(&self.badges, &self.roles),
+			badges: vk_badges(&self.badges, &roles),
 			color: None,
 		}
 	}
@@ -528,16 +859,38 @@ fn render_blocks(blocks: &[VkBlock]) -> (String, Vec<NativeEmote>) {
 	for block in blocks {
 		match block {
 			VkBlock::Text { content } => text.push_str(&decode_content(content)),
-			VkBlock::Smile { name, small_url } => {
+			VkBlock::Smile {
+				name,
+				id,
+				small_url,
+				medium_url,
+				large_url,
+			} => {
 				let start = text.chars().count();
 				text.push(':');
 				text.push_str(name);
 				text.push(':');
 				let end = text.chars().count();
-				if let Some(url) = small_url
-					&& let Ok(annotation) = NativeEmote::new(name.clone(), start, end)
+				// Task VK-смайлы (2026-12-19): смайл — нативная аннотация с
+				// прямым URL через общий ImageCache-пайплайн. Смена
+				// 2026-12-24: все три масштаба (small/medium/large = 1x/2x/3x)
+				// — строка рендерится из medium, тултип из large; ключ кеша —
+				// uuid смайла, не имя (имя может совпасть у разных каналов).
+				if let Ok(mut annotation) =
+					NativeEmote::new(id.clone().unwrap_or_else(|| name.clone()), start, end)
 				{
-					emotes.push(annotation.with_url(url.clone()));
+					if let Some(url) = small_url {
+						annotation = annotation.with_url(url.clone());
+					}
+					if let Some(url) = medium_url {
+						annotation = annotation.with_url_at(2, url.clone());
+					}
+					if let Some(url) = large_url {
+						annotation = annotation.with_url_at(3, url.clone());
+					}
+					if !annotation.urls.is_empty() {
+						emotes.push(annotation);
+					}
 				}
 			}
 			VkBlock::Mention {
@@ -576,10 +929,87 @@ fn map_message(data: &VkMessageData, slug: &str) -> Result<ChatEvent, String> {
 	let (text, emotes) = render_blocks(&data.data);
 	let mut message = ChatMessage::new(Platform::VkLive, slug, data.author.author(), &text)
 		.map_err(|err| format!("модель отбраковала сообщение: {err}"))?;
+	// Платформенный id (репорт 2026-12-24): клик по цитате находит
+	// родителя в истории; удалений у VK нет — сCLEARMSG не конфликтует.
+	if let Some(id) = data.id {
+		message = message.with_id(id.to_string());
+	}
+	// Ответ на сообщение (запрос 2026-12-24): цитата родителя над текстом.
+	if let Some(reply) = data.parent.as_ref().and_then(map_reply_v1) {
+		message = message.with_reply(Some(reply));
+	}
 	if !emotes.is_empty() {
 		message = message.with_native_emotes(emotes);
 	}
 	Ok(ChatEvent::Message(message))
+}
+
+/// Цитата ответа из v1-`parent` (форма совпадает с `message`; репорт
+/// 2026-12-24 «не видно, что это ответ»): автор + текст родителя,
+/// удалённый родитель — маркер deleted. Родитель без id/автора — None.
+fn map_reply_v1(parent: &serde_json::Value) -> Option<ReplyContext> {
+	let data: VkMessageData = serde_json::from_value(parent.clone()).ok()?;
+	if data.id.is_none() {
+		return None;
+	}
+	let author = data.author.author();
+	let nick = if author.login.is_empty() {
+		author.display
+	} else {
+		author.login
+	};
+	if data.is_deleted {
+		return Some(
+			ReplyContext::new(nick, String::new(), true)
+				.with_parent_id(data.id.unwrap_or_default().to_string()),
+		);
+	}
+	if nick.is_empty() {
+		return None;
+	}
+	let text = render_blocks(&data.data).0;
+	Some(
+		ReplyContext::new(nick, text, false)
+			.with_parent_id(data.id.unwrap_or_default().to_string()),
+	)
+}
+
+/// Цитата ответа из v8-`parent` (форма совпадает с
+/// `chatMessageSend.message`).
+fn map_reply_v8(parent: &serde_json::Value) -> Option<ReplyContext> {
+	let message: VkMessageV8 = serde_json::from_value(parent.clone()).ok()?;
+	let author = message.author.as_ref().map(|a| a.author());
+	let nick = author
+		.map(|a| if a.login.is_empty() { a.display } else { a.login })
+		.unwrap_or_default();
+	if nick.is_empty() {
+		return None;
+	}
+	Some(
+		ReplyContext::new(nick, v8_plain_text(&message), false)
+			.with_parent_id(message.id.clone().unwrap_or_default()),
+	)
+}
+
+/// Плоский текст v8-блоков для цитаты (текст + имена смайлов).
+fn v8_plain_text(message: &VkMessageV8) -> String {
+	let mut text = String::new();
+	for block in &message.text_data {
+		if let Some(payload) = &block.text {
+			text.push_str(&decode_content(&payload.content));
+		} else if let Some(smile) = &block.smile {
+			let name = smile
+				.name
+				.clone()
+				.or_else(|| smile.full_name.clone())
+				.or_else(|| smile.base_name.clone())
+				.unwrap_or_default();
+			text.push(':');
+			text.push_str(&name);
+			text.push(':');
+		}
+	}
+	text
 }
 
 /// Событие `message_v8` (новый формат, наблюдение 2026-12-19):
@@ -613,6 +1043,10 @@ struct VkMessageV8 {
 	author: Option<VkMessageV8Author>,
 	#[serde(default, rename = "textData")]
 	text_data: Vec<VkBlockV8>,
+	/// Ответ на другое сообщение (реплай, запрос 2026-12-24): payload
+	/// родителя той же формы, что `chatMessageSend.message`.
+	#[serde(default)]
+	parent: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -628,8 +1062,9 @@ struct VkMessageV8Author {
 	nick_color: Option<u64>,
 	#[serde(default)]
 	badges: Vec<VkBadge>,
+	/// Роли (смена контракта 2026-12-24: строки → объекты с `title`).
 	#[serde(default)]
-	roles: Vec<String>,
+	roles: Vec<VkRole>,
 }
 
 /// Блок `message_v8`: тип блока — имя ключа-обёртки (`text`, `smile`,
@@ -644,12 +1079,25 @@ struct VkBlockV8 {
 }
 
 /// Смайл в v8-блоке: имя + URL картинки (варианты полей — lenient).
+/// Смена контракта 2026-12-24: код смайла теперь в `fullName`/`baseName`
+/// (поля `name` нет), URL — small/medium/large (28/56/112 px = 1x/2x/3x);
+/// анимированные смайлы идут webp (`format`).
 #[derive(Debug, Deserialize, Default)]
 struct VkBlockV8Smile {
 	#[serde(default)]
+	id: Option<String>,
+	#[serde(default)]
 	name: Option<String>,
+	#[serde(default, rename = "baseName")]
+	base_name: Option<String>,
+	#[serde(default, rename = "fullName")]
+	full_name: Option<String>,
 	#[serde(default, rename = "smallUrl")]
 	small_url: Option<String>,
+	#[serde(default, rename = "mediumUrl")]
+	medium_url: Option<String>,
+	#[serde(default, rename = "largeUrl")]
+	large_url: Option<String>,
 	#[serde(default)]
 	url: Option<String>,
 }
@@ -694,18 +1142,39 @@ fn map_message_v8(data: &VkMessageV8Data, slug: &str) -> Result<ChatEvent, Strin
 		if let Some(payload) = &block.text {
 			text.push_str(&decode_content(&payload.content));
 		} else if let Some(smile) = &block.smile {
-			// Task VK-смайлы: форма полей lenient — name + smallUrl/url.
-			let name = smile.name.clone().unwrap_or_default();
+			// Task VK-смайлы: форма полей lenient — код в name|fullName|baseName
+			// (смена 2026-12-24: v8 шлёт baseName/fullName, поля name нет),
+			// URL — small/medium/large = 1x/2x/3x, ключ кеша — uuid смайла.
+			let name = smile
+				.name
+				.clone()
+				.or_else(|| smile.full_name.clone())
+				.or_else(|| smile.base_name.clone())
+				.unwrap_or_default();
 			let start = text.chars().count();
 			text.push(':');
 			text.push_str(&name);
 			text.push(':');
 			let end = text.chars().count();
-			if let Some(url) = smile.small_url.as_ref().or(smile.url.as_ref())
-				&& !name.is_empty()
-				&& let Ok(annotation) = NativeEmote::new(name.clone(), start, end)
+			if !name.is_empty()
+				&& let Ok(mut annotation) = NativeEmote::new(
+					smile.id.clone().unwrap_or_else(|| name.clone()),
+					start,
+					end,
+				)
 			{
-				emotes.push(annotation.with_url(url.clone()));
+				if let Some(url) = smile.small_url.as_ref().or(smile.url.as_ref()) {
+					annotation = annotation.with_url(url.clone());
+				}
+				if let Some(url) = &smile.medium_url {
+					annotation = annotation.with_url_at(2, url.clone());
+				}
+				if let Some(url) = &smile.large_url {
+					annotation = annotation.with_url_at(3, url.clone());
+				}
+				if !annotation.urls.is_empty() {
+					emotes.push(annotation);
+				}
 			}
 		} else {
 			tracing::debug!("[vk.transport] message_v8: блок пропущен");
@@ -724,6 +1193,15 @@ fn map_message_v8(data: &VkMessageV8Data, slug: &str) -> Result<ChatEvent, Strin
 		});
 	let mut chat_message = ChatMessage::new(Platform::VkLive, slug, author, &text)
 		.map_err(|err| format!("модель отбраковала v8-сообщение: {err}"))?;
+	// Платформенный id (репорт 2026-12-24): клик по цитате находит
+	// родителя в истории.
+	if let Some(id) = message.id.clone() {
+		chat_message = chat_message.with_id(id);
+	}
+	// Ответ на сообщение (запрос 2026-12-24): цитата родителя над текстом.
+	if let Some(reply) = message.parent.as_ref().and_then(map_reply_v8) {
+		chat_message = chat_message.with_reply(Some(reply));
+	}
 	if !emotes.is_empty() {
 		chat_message = chat_message.with_native_emotes(emotes);
 	}
@@ -863,103 +1341,8 @@ impl ChatTransport for VkChatTransport {
 				tracing::debug!(frame = %text, "[vk.transport] кадр без push.pub.data — пропущен");
 				continue;
 			};
-			let Some(event_type) = event.get("type").and_then(|v| v.as_str()) else {
-				tracing::debug!(frame = %text, "[vk.transport] событие без type — пропущено");
-				continue;
-			};
-			match event_type {
-				// payload завёрнут в поле data: {type, data:{author, data:[blocks], isPrivate}}
-				// (наблюдение 2026-12-19, живой лог) — распаковываем.
-				"message" => {
-					let payload = event.get("data").cloned().unwrap_or_default();
-					// Дедуп v1+v8 (репорт 2026-12-19): одна реплика приходит
-					// дважды в разных форматах — вторую копию отбрасываем.
-					let id = payload
-						.get("id")
-						.map(|v| match v {
-							serde_json::Value::Number(n) => n.to_string(),
-							serde_json::Value::String(s) => s.clone(),
-							_ => String::new(),
-						})
-						.unwrap_or_default();
-					if !id.is_empty() && !self.seen_new(&id) {
-						tracing::debug!(id = %id, "[vk.transport] дубликат v1 — пропущен");
-					} else {
-						match serde_json::from_value::<VkMessageData>(payload) {
-							Ok(data) => match map_message(&data, &slug) {
-								Ok(chat_event) => {
-									tracing::debug!("[vk.transport] сообщение чата");
-									return Some(chat_event);
-								}
-								Err(reason) => {
-									tracing::debug!(%reason, "[vk.transport] сообщение отбраковано")
-								}
-							},
-							Err(err) => {
-								tracing::warn!(
-									%err,
-									"[vk.transport] v1-сообщение не разобрано — смена контракта?"
-								)
-							}
-						}
-					}
-				}
-				"message_v8" => {
-					// Дедуп v1+v8: id из chatMessageSend.message.id.
-					let id = event
-						.pointer("/data/chatMessageSend/message/id")
-						.map(|v| match v {
-							serde_json::Value::Number(n) => n.to_string(),
-							serde_json::Value::String(s) => s.clone(),
-							_ => String::new(),
-						})
-						.unwrap_or_default();
-					if !id.is_empty() && !self.seen_new(&id) {
-						tracing::debug!(id = %id, "[vk.transport] дубликат v8 — пропущен");
-					} else {
-						match serde_json::from_value::<VkMessageV8Data>(event.clone()) {
-							Ok(data) => match map_message_v8(&data, &slug) {
-								Ok(chat_event) => {
-									tracing::debug!("[vk.transport] сообщение чата (v8)");
-									return Some(chat_event);
-								}
-								Err(reason) => {
-									tracing::debug!(%reason, "[vk.transport] v8-сообщение отбраковано")
-								}
-							},
-							Err(err) => {
-								tracing::warn!(
-									%err,
-									"[vk.transport] v8-сообщение не разобрано — смена контракта?"
-								)
-							}
-						}
-					}
-				}
-				// Task 14: статус стрима из фида channel-info — live + зрители.
-				"stream_online_status" => {
-					if let Some(chat_event) = map_stream_status(event, &slug) {
-						return Some(chat_event);
-					}
-				}
-				"stream_start"
-				| "stream_end"
-				| "cp_reward_demand"
-				| "stream_like_counter"
-				| "stream_slot_like_counter"
-				| "stream_slot_online_status"
-				| "actions_journal_new_event" => {
-					tracing::debug!(
-						event = event_type,
-						"[vk.transport] событие вне MVP VK — пропущено"
-					);
-				}
-				other => {
-					tracing::warn!(
-						event = other,
-						"[vk.transport] неизвестное событие — смена контракта?"
-					);
-				}
+			if let Some(chat_event) = self.handle_event(event, &slug) {
+				return Some(chat_event);
 			}
 		}
 	}
@@ -970,8 +1353,20 @@ mod tests {
 	use super::*;
 
 	const CHAT_MESSAGE: &str = include_str!("tests/fixtures/vk-chat-message.json");
+	const CHAT_MESSAGE_ROLES_OBJECT: &str =
+		include_str!("tests/fixtures/vk-chat-message-roles-object.json");
 	const PRIVATE: &str = include_str!("tests/fixtures/vk-chat-private.json");
 	const UNKNOWN_BLOCK: &str = include_str!("tests/fixtures/vk-chat-unknown-block.json");
+
+	/// Транспорт без соединения — для юнит-тестов дедупа/разбора.
+	fn empty_transport() -> VkChatTransport {
+		VkChatTransport {
+			http: None,
+			init_error: None,
+			connected: None,
+			seen_ids: VecDeque::new(),
+		}
+	}
 
 	#[test]
 	fn vk_badges_maps_owner_moderator_and_unknown_with_dedup() {
@@ -981,12 +1376,17 @@ mod tests {
 			&[
 				VkBadge {
 					kind: "moderator".to_owned(),
+					..Default::default()
 				},
 				VkBadge {
 					kind: String::new(),
+					..Default::default()
 				},
 			],
-			&["owner".to_owned(), "moderator".to_owned()],
+			&[
+				VkRole::Str("owner".to_owned()),
+				VkRole::Str("moderator".to_owned()),
+			],
 		);
 		assert_eq!(
 			badges,
@@ -999,12 +1399,98 @@ mod tests {
 		let unknown = vk_badges(
 			&[VkBadge {
 				kind: "sub_gifter".to_owned(),
+				..Default::default()
 			}],
 			&[],
 		);
 		assert_eq!(
 			unknown,
 			vec![Badge::of_kind(BadgeKind::Other("sub_gifter".to_owned()))]
+		);
+	}
+
+	#[test]
+	fn vk_badges_maps_role_objects_from_both_contracts() {
+		// Репорт 2026-12-24 (смена контракта): роли — объекты; имя в `name`
+		// (v1) или `title` (v8); без имени — не маппится. Строки работают как
+		// раньше (старый контракт).
+		let roles = vk_badges(
+			&[],
+			&[
+				VkRole::Obj {
+					name: Some("Умница".to_owned()),
+					title: None,
+					small_url: None,
+					medium_url: None,
+					large_url: None,
+					image: None,
+				},
+				VkRole::Obj {
+					name: None,
+					title: Some("Extra Олд Канала".to_owned()),
+					small_url: None,
+					medium_url: None,
+					large_url: None,
+					image: None,
+				},
+				VkRole::Obj {
+					name: None,
+					title: None,
+					small_url: None,
+					medium_url: None,
+					large_url: None,
+					image: None,
+				},
+				VkRole::Str("moderator".to_owned()),
+			],
+		);
+		assert_eq!(
+			roles,
+			vec![
+				Badge::of_kind(BadgeKind::Other("Умница".to_owned())),
+				Badge::of_kind(BadgeKind::Other("Extra Олд Канала".to_owned())),
+				Badge::of_kind(BadgeKind::Moderator),
+			]
+		);
+	}
+
+	#[test]
+	fn vk_badges_map_images_from_both_contracts() {
+		// Значки перед ником (запрос 2026-12-24): картинка бейджа v1 —
+		// плоские URL, роли v8 — вложенные `image`; medium приоритетнее.
+		let badges = vk_badges(
+			&[VkBadge {
+				kind: String::new(),
+				name: Some("Рядовой".to_owned()),
+				small_url: Some("https://images.live.vkvideo.ru/badge/b1/icon/size/small".to_owned()),
+				medium_url: Some("https://images.live.vkvideo.ru/badge/b1/icon/size/medium".to_owned()),
+				large_url: None,
+				image: None,
+			}],
+			&[VkRole::Obj {
+				name: None,
+				title: Some("Умница".to_owned()),
+				small_url: None,
+				medium_url: None,
+				large_url: None,
+				image: Some(VkImage {
+					small_url: Some("https://images.live.vkvideo.ru/role/r1/icon/size/small".to_owned()),
+					medium_url: None,
+					large_url: Some("https://images.live.vkvideo.ru/role/r1/icon/size/large".to_owned()),
+				}),
+			}],
+		);
+		assert_eq!(badges.len(), 2);
+		let badge_image = badges[0].image.as_ref().expect("бейдж с картинкой");
+		assert_eq!(badge_image.url, "https://images.live.vkvideo.ru/badge/b1/icon/size/medium", "medium для строки чата");
+		assert_eq!(badge_image.title, "Рядовой");
+		let role_image = badges[1].image.as_ref().expect("роль с картинкой");
+		assert_eq!(role_image.url, "https://images.live.vkvideo.ru/role/r1/icon/size/large", "medium нет — large");
+		assert_eq!(role_image.title, "Умница");
+		assert_eq!(
+			badges[0].kind,
+			BadgeKind::Other("Рядовой".to_owned()),
+			"новый контракт без type — Other с именем"
 		);
 	}
 
@@ -1030,10 +1516,206 @@ mod tests {
 		let native = message.emotes();
 		assert_eq!(native.len(), 1, "смайл стал нативной аннотацией");
 		assert_eq!(
-			native[0].url.as_deref(),
+			native[0].url_at(1),
 			Some("https://static.vkplay.ru/smile/s.png")
 		);
 		assert_eq!((native[0].start, native[0].end), (7, 12));
+	}
+
+	#[test]
+	fn vk_message_smile_carries_all_scale_urls() {
+		// Смена 2026-12-24 («смайлы VK мыльные»): смайл несёт small/medium/large
+		// = 28/56/112 px (1x/2x/3x); ключ дискового кеша — uuid смайла.
+		let data: VkMessageData =
+			serde_json::from_value(serde_json::json!({
+				"id": 42u64,
+				"author": { "id": 1, "nick": "viewer", "name": "viewer" },
+				"data": [
+					{ "type": "text", "content": "привет " },
+					{
+						"type": "smile",
+						"id": "8161352c-d2e0-42dd-aef6-1fb8a0602e64",
+						"name": "inveyBaHaHa",
+						"smallUrl": "https://images.live.vkvideo.ru/smile/x/icon/size/small?change_time=1",
+						"mediumUrl": "https://images.live.vkvideo.ru/smile/x/icon/size/medium?change_time=1",
+						"largeUrl": "https://images.live.vkvideo.ru/smile/x/icon/size/large?change_time=1",
+						"isAnimated": false,
+						"imageFormat": "png"
+					}
+				],
+				"isPrivate": false,
+			}))
+			.expect("payload разбирается");
+		let event = map_message(&data, "jove").expect("сообщение маппится");
+		let ChatEvent::Message(message) = event else {
+			panic!("ожидали Message");
+		};
+		assert_eq!(message.text(), "привет :inveyBaHaHa:");
+		let native = message.emotes();
+		assert_eq!(native.len(), 1, "смайл стал нативной аннотацией");
+		assert_eq!(native[0].id, "8161352c-d2e0-42dd-aef6-1fb8a0602e64", "ключ кеша — uuid");
+		assert_eq!(native[0].url_at(1), Some("https://images.live.vkvideo.ru/smile/x/icon/size/small?change_time=1"));
+		assert_eq!(native[0].url_at(2), Some("https://images.live.vkvideo.ru/smile/x/icon/size/medium?change_time=1"));
+		assert_eq!(native[0].url_at(3), Some("https://images.live.vkvideo.ru/smile/x/icon/size/large?change_time=1"));
+	}
+
+	#[test]
+	fn vk_message_v8_smile_maps_full_name_and_scales() {
+		// Смена контракта 2026-12-24: v8-смайл — код в fullName/baseName
+		// (поля name нет), URL — small/medium/large; анимированные — webp.
+		let rich = serde_json::json!({
+			"type": "message_v8",
+			"data": {
+				"chatMessageSend": {
+					"message": {
+						"id": "v8-smile",
+						"author": { "id": 7, "nick": "viewer7" },
+						"textData": [
+							{ "text": { "content": "[\"го \",\"unstyled\",[]]" } },
+							{
+								"smile": {
+									"id": "aaf32396-b636-442a-beff-2f4dd1ddaddf",
+									"baseName": "S40",
+									"fullName": "buynS40",
+									"smallUrl": "https://images.live.vkvideo.ru/smile/y/icon/size/small",
+									"mediumUrl": "https://images.live.vkvideo.ru/smile/y/icon/size/medium",
+									"largeUrl": "https://images.live.vkvideo.ru/smile/y/icon/size/large",
+									"isAnimated": true,
+									"format": "webp"
+								}
+							}
+						]
+					}
+				}
+			}
+		});
+		let data: VkMessageV8Data = serde_json::from_value(rich).expect("v8-смайл разбирается");
+		let event = map_message_v8(&data, "c1ymba").expect("v8 маппится");
+		let ChatEvent::Message(message) = event else {
+			panic!("ожидали Message");
+		};
+		assert_eq!(message.text(), "го :buynS40:", "код смайла — fullName");
+		let native = message.emotes();
+		assert_eq!(native.len(), 1);
+		assert_eq!(native[0].id, "aaf32396-b636-442a-beff-2f4dd1ddaddf");
+		assert_eq!(native[0].url_at(2), Some("https://images.live.vkvideo.ru/smile/y/icon/size/medium"));
+		assert_eq!(native[0].url_at(3), Some("https://images.live.vkvideo.ru/smile/y/icon/size/large"));
+	}
+
+	#[test]
+	fn vk_message_reply_maps_parent_quote() {
+		// Репорт 2026-12-24 («не видно, что это ответ на кого-то»): v1-ответ
+		// несёт `parent` — автор + текст родителя уходят в цитату над текстом.
+		let data: VkMessageData = serde_json::from_value(serde_json::json!({
+			"id": 753222640u64,
+			"author": { "id": 2, "nick": "viewer2", "name": "viewer2" },
+			"data": [{ "type": "text", "content": "у меня только 1" }],
+			"isPrivate": false,
+			"parent": {
+				"id": 753222500u64,
+				"author": { "id": 3, "nick": "WoW___", "name": "WoW___" },
+				"data": [{ "type": "text", "content": "не знаю, у меня все баны за дело" }],
+				"isDeleted": false,
+			},
+		}))
+		.expect("payload разбирается");
+		let event = map_message(&data, "jove").expect("сообщение маппится");
+		let ChatEvent::Message(message) = event else {
+			panic!("ожидали Message");
+		};
+		let reply = message.reply().expect("реплай распознан");
+		assert_eq!(reply.author, "WoW___");
+		assert_eq!(reply.text, "не знаю, у меня все баны за дело");
+		assert!(!reply.deleted, "родитель жив — текст цитаты");
+		assert_eq!(
+			reply.parent_id.as_deref(),
+			Some("753222500"),
+			"id родителя — клик скроллит к нему"
+		);
+	}
+
+	#[test]
+	fn vk_message_deleted_parent_marks_quote() {
+		// Удалённый родитель — цитата «сообщение удалено» (маркер deleted;
+		// текст локализует UI, как в веб-чате VK).
+		let data: VkMessageData = serde_json::from_value(serde_json::json!({
+			"id": 753222800u64,
+			"author": { "id": 2, "nick": "viewer2", "name": "viewer2" },
+			"data": [{ "type": "text", "content": "ответ" }],
+			"isPrivate": false,
+			"parent": {
+				"id": 753222700u64,
+				"author": { "id": 3, "nick": "WoW___", "name": "WoW___" },
+				"data": [],
+				"isDeleted": true,
+			},
+		}))
+		.expect("payload разбирается");
+		let event = map_message(&data, "jove").expect("сообщение маппится");
+		let ChatEvent::Message(message) = event else {
+			panic!("ожидали Message");
+		};
+		let reply = message.reply().expect("реплай распознан");
+		assert!(reply.deleted, "удалённый родитель — маркер deleted");
+		assert!(reply.text.is_empty());
+	}
+
+	#[test]
+	fn vk_message_without_parent_has_no_quote() {
+		// parent: null / без id — обычное сообщение без цитаты.
+		let data: VkMessageData = serde_json::from_value(serde_json::json!({
+			"id": 753222900u64,
+			"author": { "id": 2, "nick": "viewer2", "name": "viewer2" },
+			"data": [{ "type": "text", "content": "обычное" }],
+			"isPrivate": false,
+			"parent": null,
+		}))
+		.expect("payload разбирается");
+		let event = map_message(&data, "jove").expect("сообщение маппится");
+		let ChatEvent::Message(message) = event else {
+			panic!("ожидали Message");
+		};
+		assert!(message.reply().is_none(), "parent null — не реплай");
+	}
+
+	#[test]
+	fn vk_message_v8_reply_maps_parent_quote() {
+		// v8-ответ: parent формы chatMessageSend.message; код смайла в
+		// цитате — fullName.
+		let data: VkMessageV8Data = serde_json::from_value(serde_json::json!({
+			"type": "message_v8",
+			"data": {
+				"chatMessageSend": {
+					"message": {
+						"id": "v8-reply",
+						"author": { "id": 7, "nick": "viewer7" },
+						"textData": [{ "text": { "content": "[\"+1\",\"unstyled\",[]]" } }],
+						"parent": {
+							"id": "753221765",
+							"author": { "id": 9, "nick": "WoW___" },
+							"textData": [
+								{ "text": { "content": "[\"го \",\"unstyled\",[]]" } },
+								{ "smile": { "id": "s1", "baseName": "S40", "fullName": "buynS40" } }
+							]
+						}
+					}
+				}
+			}
+		}))
+		.expect("v8 разбирается");
+		let event = map_message_v8(&data, "jove").expect("v8 маппится");
+		let ChatEvent::Message(message) = event else {
+			panic!("ожидали Message");
+		};
+		let reply = message.reply().expect("реплай распознан");
+		assert_eq!(reply.author, "WoW___");
+		assert_eq!(reply.text, "го :buynS40:", "код смайла в цитате — fullName");
+		assert!(!reply.deleted);
+		assert_eq!(
+			reply.parent_id.as_deref(),
+			Some("753221765"),
+			"id родителя — клик скроллит к нему"
+		);
 	}
 
 	#[test]
@@ -1176,18 +1858,218 @@ mod tests {
 	}
 
 	#[test]
+	fn vk_message_with_role_objects_maps_moderation_and_roles() {
+		// Репорт 2026-12-24 (смена контракта, «не все сообщения приходят»):
+		// роли — объекты {name, …}, owner/moderator — булевы поля автора.
+		// Сообщение разбирается; owner → Broadcaster, кастомные роли → Other.
+		let data = data_of(CHAT_MESSAGE_ROLES_OBJECT);
+		let event = map_message(&data, "jove").expect("сообщение с ролями-объектами маппится");
+		let ChatEvent::Message(message) = event else {
+			panic!("ожидали Message");
+		};
+		assert_eq!(message.text(), "привет из новых ролей");
+		assert_eq!(message.author().login, "bratishkinOFF");
+		let badges = &message.author().badges;
+		assert_eq!(
+			badges
+				.iter()
+				.map(|badge| badge.kind.clone())
+				.collect::<Vec<_>>(),
+			vec![
+				BadgeKind::Other("Маршал".to_owned()),
+				BadgeKind::Broadcaster,
+				BadgeKind::Other("Умница".to_owned()),
+				BadgeKind::Other("Олд Канала".to_owned()),
+			],
+			"порядок VK web — бейджи события, затем owner (булево поле) и роли"
+		);
+		let marshal_image = badges[0].image.as_ref().expect("бейдж Маршал с картинкой");
+		assert_eq!(
+			marshal_image.url,
+			"https://images.live.vkvideo.ru/badge/badge-1/icon/size/medium",
+			"иконка значка — medium (2x)"
+		);
+		assert_eq!(marshal_image.title, "Маршал");
+	}
+
+	#[test]
+	fn vk_message_v8_with_role_objects_maps_badges() {
+		// Смена контракта 2026-12-24: роли v8 — объекты {title, priority, image…}.
+		let rich = serde_json::json!({
+			"type": "message_v8",
+			"data": {
+				"chatMessageSend": {
+					"message": {
+						"id": "v8-roles",
+						"author": {
+							"id": 9,
+							"nick": "viewer9",
+							"roles": [
+								{
+									"id": "role-1",
+									"title": "Extra Олд Канала",
+									"priority": 18,
+									"image": {
+										"smallUrl": "https://images.live.vkvideo.ru/role/role-1/icon/size/small",
+										"mediumUrl": "https://images.live.vkvideo.ru/role/role-1/icon/size/medium",
+										"largeUrl": "https://images.live.vkvideo.ru/role/role-1/icon/size/large"
+									},
+									"channelId": 0
+								}
+							]
+						},
+						"textData": [{"text": {"content": "[\"привет\",\"unstyled\",[]]"}}]
+					}
+				}
+			}
+		});
+		let data: VkMessageV8Data = serde_json::from_value(rich).expect("роли-объекты разбираются");
+		let event = map_message_v8(&data, "c1ymba").expect("v8 маппится");
+		let ChatEvent::Message(message) = event else {
+			panic!("ожидали Message");
+		};
+		assert_eq!(message.text(), "привет");
+		let role_image = message.author().badges[0]
+			.image
+			.as_ref()
+			.expect("роль с картинкой (v8 — вложенное image)");
+		assert_eq!(role_image.url, "https://images.live.vkvideo.ru/role/role-1/icon/size/medium");
+		assert_eq!(role_image.title, "Extra Олд Канала");
+		assert_eq!(
+			message.author().badges[0].kind,
+			BadgeKind::Other("Extra Олд Канала".to_owned())
+		);
+	}
+
+	#[test]
 	fn seen_ids_dedupe_v1_v8() {
 		// Репорт 2026-12-19: одна реплика приходит дважды (v1 + v8);
 		// повторный id отбрасывается, новый — проходит.
-		let mut transport = VkChatTransport {
-			http: None,
-			init_error: None,
-			connected: None,
-			seen_ids: VecDeque::new(),
-		};
+		let mut transport = empty_transport();
 		assert!(transport.seen_new("748753820"));
 		assert!(!transport.seen_new("748753820"), "дубликат отброшен");
 		assert!(transport.seen_new("777"));
+	}
+
+	#[test]
+	fn seen_forget_rolls_back_poisoned_id() {
+		// Репорт 2026-12-24: упавший разбор откатывает пометку дедупа.
+		let mut transport = empty_transport();
+		assert!(transport.seen_new("753200090"));
+		transport.seen_forget("753200090");
+		assert!(
+			transport.seen_new("753200090"),
+			"после отката id снова считается новым"
+		);
+	}
+
+	#[test]
+	fn handle_event_broken_v1_lets_v8_twin_through() {
+		// Репорт 2026-12-24 («не все сообщения приходят»): дедуп помечает id до
+		// разбора; v1-кадр со сменившимся контрактом (content — объект) падал
+		// на serde, id оставался «съеденным» — и v8-реплика той же реплики
+		// уходила как «дубликат». Сообщение терялось целиком.
+		let mut transport = empty_transport();
+		let v1 = serde_json::json!({
+			"type": "message",
+			"data": {
+				"id": 753200090u64,
+				"author": { "id": 1, "nick": "viewer", "name": "viewer" },
+				"data": [{ "type": "text", "content": { "новая": "форма" } }],
+				"isPrivate": false,
+			},
+		});
+		assert!(
+			transport.handle_event(&v1, "jove").is_none(),
+			"v1 со сменённым контрактом не разбирается"
+		);
+		let v8 = serde_json::json!({
+			"type": "message_v8",
+			"data": {
+				"chatMessageSend": {
+					"message": {
+						"id": "753200090",
+						"author": { "id": 1, "nick": "viewer" },
+						"textData": [{ "text": { "content": "[\"привет\",\"unstyled\",[]]" } }]
+					}
+				}
+			}
+		});
+		let event = transport
+			.handle_event(&v8, "jove")
+			.expect("v8-реплика проходит после сломанного v1");
+		let ChatEvent::Message(message) = event else {
+			panic!("ожидали Message");
+		};
+		assert_eq!(message.text(), "привет");
+	}
+
+	#[test]
+	fn handle_event_broken_v8_lets_v1_twin_through() {
+		// Симметричный случай: упавший v8 откатывает id — v1-реплика проходит.
+		let mut transport = empty_transport();
+		let v8 = serde_json::json!({
+			"type": "message_v8",
+			"data": {
+				"chatMessageSend": {
+					"message": {
+						"id": "753200100",
+						"author": { "id": 1, "nick": "viewer" },
+						"textData": [{ "text": { "content": { "новая": "форма" } } }]
+					}
+				}
+			}
+		});
+		assert!(transport.handle_event(&v8, "jove").is_none());
+		let v1 = serde_json::json!({
+			"type": "message",
+			"data": {
+				"id": 753200100u64,
+				"author": { "id": 1, "nick": "viewer", "name": "viewer" },
+				"data": [{ "type": "text", "content": "привет" }],
+				"isPrivate": false,
+			},
+		});
+		let event = transport
+			.handle_event(&v1, "jove")
+			.expect("v1-реплика проходит после сломанного v8");
+		let ChatEvent::Message(message) = event else {
+			panic!("ожидали Message");
+		};
+		assert_eq!(message.text(), "привет");
+	}
+
+	#[test]
+	fn handle_event_private_v1_keeps_v8_twin_hidden() {
+		// Липкость осознанной отбраковки: приватное v1 спрятано маппингом —
+		// откат дедупа только на serde-ошибке, v8-реплика не воскрешает его.
+		let mut transport = empty_transport();
+		let v1_private = serde_json::json!({
+			"type": "message",
+			"data": {
+				"id": 753200200u64,
+				"author": { "id": 1, "nick": "viewer", "name": "viewer" },
+				"data": [{ "type": "text", "content": "секрет" }],
+				"isPrivate": true,
+			},
+		});
+		assert!(transport.handle_event(&v1_private, "jove").is_none());
+		let v8 = serde_json::json!({
+			"type": "message_v8",
+			"data": {
+				"chatMessageSend": {
+					"message": {
+						"id": "753200200",
+						"author": { "id": 1, "nick": "viewer" },
+						"textData": [{ "text": { "content": "секрет" } }]
+					}
+				}
+			}
+		});
+		assert!(
+			transport.handle_event(&v8, "jove").is_none(),
+			"приватное не воскрешается v8-репликой"
+		);
 	}
 
 	#[test]

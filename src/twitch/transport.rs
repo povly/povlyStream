@@ -19,6 +19,7 @@ use twitch_irc::{ClientConfig, SecureTCPTransport, TwitchIRCClient};
 
 use crate::chat::models::{
 	Author, Badge, BadgeKind, ChatEvent, ChatMessage, MessageHighlight, NativeEmote, Platform,
+	ReplyContext,
 };
 use crate::chat::transport::{ChatTransport, TransportError};
 
@@ -348,12 +349,24 @@ fn server_message_to_event(msg: ServerMessage) -> Option<ChatEvent> {
 			let channel_id = m.channel_id.clone();
 			// Task 17: id сообщения — ключ CLEARMSG-удалений.
 			let message_id = Some(m.message_id.clone());
+			// Ответ на сообщение (запрос 2026-12-24 «везде как в VK»):
+			// теги reply-parent-* twitch-irc отдаёт готовым ReplyParent —
+			// цитата над текстом, как в веб-чате Twitch.
+			let reply = m.reply_parent.as_ref().map(|parent| {
+				ReplyContext::new(
+					parent.reply_parent_user.name.clone(),
+					parent.message_text.clone(),
+					false,
+				)
+				.with_parent_id(parent.message_id.clone())
+			});
 			match ChatMessage::new(Platform::Twitch, m.channel_login, author, m.message_text).map(
 				|mut message| {
 					message = message
 						.with_channel_id(channel_id)
 						.with_native_emotes(native)
-						.with_highlights(highlights);
+						.with_highlights(highlights)
+						.with_reply(reply);
 					if let Some(id) = message_id {
 						message = message.with_id(id);
 					}
@@ -630,6 +643,34 @@ mod tests {
 			panic!("ожидали ChatEvent::Message");
 		};
 		assert!(message.highlights().is_empty());
+	}
+
+	#[test]
+	fn privmsg_reply_maps_parent_quote() {
+		// Запрос 2026-12-24 («везде как в VK»): теги reply-parent-* —
+		// цитата над текстом ответа, клик скроллит к родителю.
+		let raw = concat!(
+			"@badge-info=;badges=;color=;display-name=LeftSwing;emotes=;",
+			"first-msg=0;id=5b4f63a9-776f-4fce-bf3c-d9707f52e32d;mod=0;",
+			"reply-parent-display-name=Retoon;reply-parent-msg-body=hello;",
+			"reply-parent-msg-id=6b13e51b-7ecb-43b5-ba5b-2bb5288df696;",
+			"reply-parent-user-id=37940952;reply-parent-user-login=retoon;",
+			"room-id=37940952;subscriber=0;tmi-sent-ts=1673925983585;user-id=133651738 ",
+			":leftswing!leftswing@leftswing.tmi.twitch.tv PRIVMSG #retoon :@Retoon yes"
+		);
+		let event = server_message_to_event(parse_raw(raw)).expect("Privmsg маппится");
+		let ChatEvent::Message(message) = event else {
+			panic!("ожидали ChatEvent::Message");
+		};
+		let reply = message.reply().expect("реплай распознан");
+		assert_eq!(reply.author, "Retoon", "автор цитаты — display-name");
+		assert_eq!(reply.text, "hello");
+		assert!(!reply.deleted);
+		assert_eq!(
+			reply.parent_id.as_deref(),
+			Some("6b13e51b-7ecb-43b5-ba5b-2bb5288df696"),
+			"id родителя — клик скроллит к нему"
+		);
 	}
 
 	#[test]

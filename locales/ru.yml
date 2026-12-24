@@ -49,6 +49,8 @@ chat:
     jump_to_latest: "К свежим"
   author:
     system: "⚙ система"
+  reply:
+    deleted: "Сообщение удалено"
   role:
     broadcaster: "Стример (владелец канала)"
     moderator: "Модератор"
@@ -177,6 +179,7 @@ settings:
       small: "Маленький"
       normal: "Обычный"
       large: "Крупный"
+    hide_bots_hint: "Скрывать ботов в чате (nightbot, streamelements и т.п. — «bot» в нике)"
   overlay:
     status_listening: "✅ Работает: http://127.0.0.1:%{port}"
     status_disabled: "⬤ Сервер выключен"
@@ -203,6 +206,12 @@ settings:
     save_button: "Сохранить логи в файл"
     save_done: "Логи сохранены: %{path}"
     save_failed: "Не удалось сохранить логи: %{err}"
+  logging:
+    hint: "Логирование (вкл. — при разборе багов). Применяется сразу, без перезапуска; сохраняется в logging.json"
+    changed: "Логирование: %{state}"
+    state_on: "включено"
+    state_off: "выключено"
+    rust_log_override: "Задан RUST_LOG — он перекрывает переключатель"
   contacts:
     issues: "GitHub Issues — сообщить о проблеме"
     telegram: "Telegram — связаться с автором"

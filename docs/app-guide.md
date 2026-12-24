@@ -24,6 +24,9 @@ Kick и VK Video Live в одном окне, с вкладками-фильтр
 | `<config>/povly-stream/theme.json` | выбранная тема (имя) | приложение |
 | `<config>/povly-stream/themes/*.json` | **живой** каталог тем (источник реестра) | приложение (bootstrap) + вы |
 | `<config>/povly-stream/twitch.json` | токен Helix, права 0600, никогда не логируется | приложение |
+| `<config>/povly-stream/connections.json` | сохранённые каналы платформ — предзаполнение окна подключения (репорт 2026-12-24: «ник пропадает») | приложение |
+| `<config>/povly-stream/logging.json` | переключатель логирования (по умолчанию выключено — логи только при разборе багов; применяется на лету, без перезапуска) | приложение |
+| `<config>/povly-stream/chat.json` | размер текста чата + «скрывать ботов» | приложение |
 | `<data>/povly-stream/themes/*.json` | «поставка» стандартных наборов | install.sh / приложение |
 | `<cache>/povly-stream/emotes` | кеш наборов смайлов (TTL) | приложение |
 | `<cache>/povly-stream/images` | картинки смайлов (LRU + диск) | приложение |

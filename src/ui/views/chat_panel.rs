@@ -11,16 +11,18 @@ use std::sync::Arc;
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::*;
+use futures::FutureExt as _;
 use rust_i18n::t;
 
 use crate::app::{EmoteGlobal, TokioGlobal};
-use crate::chat::models::{Badge, BadgeImage, BadgeKind, MessageHighlight};
+use crate::chat::models::{Badge, BadgeImage, BadgeKind, MessageHighlight, ReplyContext};
 use crate::emotes::images::{ImageCache, ImageRequest, ext_from_url};
 use crate::emotes::models::{Emote, Provider};
 use crate::emotes::tokenize::MessageSegment;
 use crate::state::AppState;
 use crate::state::StateGlobal;
 use crate::state::SuperChatChip;
+use crate::ui::main::BaseRender;
 use crate::ui::view_models::Tab;
 use gpui_kit::component::theme::ThemeColor;
 
@@ -73,18 +75,21 @@ pub fn messages_list(
 	tab: Tab,
 	colors: &PanelColors,
 	scroller: &Entity<MessageScrollerState>,
+	hide_bots: bool,
+	flash: Option<usize>,
+	root: WeakEntity<BaseRender>,
 ) -> AnyElement {
 	// Rc-снапшот истории: клонируем только указатель, не сами сообщения
 	// (Task 15.4 — без клона всех текстов/сегментов на каждый кадр).
 	let snapshot = Rc::clone(&state.snapshot);
-	let indices: Rc<Vec<usize>> = Rc::new(
-		snapshot
-			.iter()
-			.enumerate()
-			.filter(|(_, m)| tab.matches(m.platform))
-			.map(|(ix, _)| ix)
-			.collect(),
-	);
+	// Индексы — по общей функции фильтрации (`view_models::visible_indices`):
+	// счётчик строк скроллера синхронизируется по ней же в ui/main —
+	// рассинхрон фильтров = паника индексов (репорт 2026-12-24).
+	let indices: Rc<Vec<usize>> = Rc::new(crate::ui::view_models::visible_indices(
+		&snapshot,
+		tab,
+		hide_bots,
+	));
 
 	if indices.is_empty() {
 		// Пустой чат (запрос 2026-12-22): иконка + подсказка вместо
@@ -141,13 +146,80 @@ pub fn messages_list(
 			..colors.border
 		});
 	let list_style = StyleRefinement::default().pt(px(4.)).pb(px(4.));
+	// Клик по цитате (запрос 2026-12-24): скролл к родительскому
+	// сообщению и подсветка на 2 с. Родителя нет в истории (старше 3000
+	// или до старта приложения) — тихо ничего не делаем.
+	let on_quote_click: Rc<dyn Fn(Option<&str>, &mut Window, &mut App)> = {
+		let snapshot = Rc::clone(&snapshot);
+		let indices = Rc::clone(&indices);
+		let scroller = scroller.clone();
+		let root = root.clone();
+		Rc::new(move |parent_id: Option<&str>, _window: &mut Window, cx: &mut App| {
+			let Some(parent_id) = parent_id else {
+				return;
+			};
+			// Родитель ищем с конца: чаще всего недавний.
+			let Some(target_ix) = snapshot
+				.iter()
+				.rposition(|m| m.message_id.as_deref() == Some(parent_id))
+			else {
+				return;
+			};
+			let Some(row) = indices.iter().position(|&ix| ix == target_ix) else {
+				return;
+			};
+			let view_id = snapshot[target_ix].id;
+			scroller.update(cx, |s, s_cx| {
+				s.scroll_to_item(row, s_cx);
+			});
+			let Some(root) = root.upgrade() else {
+				return;
+			};
+			// Подсветка строки на 2 с: поколение не даёт старому таймеру
+			// снять подсветку нового клика. (`gen` — зарезервированное
+			// слово edition 2024, потому `generation`.)
+			let generation = root.read(cx).reply_flash_gen.wrapping_add(1);
+			root.update(cx, |r, rcx| {
+				r.reply_flash = Some(view_id);
+				r.reply_flash_gen = generation;
+				rcx.notify();
+			});
+			cx.spawn(async move |cx| {
+				let timer = cx
+					.update(|app| {
+						app.background_executor()
+							.timer(std::time::Duration::from_secs(2))
+					})
+					.fuse();
+				timer.await;
+				let _ = root.update(cx, |r, rcx| {
+					if r.reply_flash_gen == generation {
+						r.reply_flash = None;
+						rcx.notify();
+					}
+				});
+			})
+			.detach();
+		})
+	};
 	MessageScroller::new("messages", scroller.clone(), move |ix, window, cx| {
 		let images = cx.global::<EmoteGlobal>().images.clone();
 		// Ширина пробела — зазор между словными чанками (перенос строк,
 		// запрос 2026-12-21); меряется на строку: window доступен только
 		// здесь, шейпинг пробела кешируется системой текста.
 		let space = space_width(window);
-		message_row(&snapshot[indices[ix]], &colors, space, cx, &images).into_any_element()
+		let message = &snapshot[indices[ix]];
+		let flash = flash == Some(message.id);
+		message_row(
+			message,
+			&colors,
+			space,
+			cx,
+			&images,
+			flash,
+			Some(on_quote_click.clone()),
+		)
+		.into_any_element()
 	})
 	.with_jump_button_label(t!("chat.scroll.jump_to_latest").to_string())
 	.with_row_style(row_style)
@@ -168,6 +240,8 @@ fn message_row(
 	space: Pixels,
 	cx: &mut App,
 	images: &Arc<ImageCache>,
+	flash: bool,
+	on_quote_click: Option<Rc<dyn Fn(Option<&str>, &mut Window, &mut App)>>,
 ) -> Div {
 	let author_color = message
 		.color
@@ -289,7 +363,51 @@ fn message_row(
 	// настроек чата — ник упоминаний + размер текста (запрос 2026-12-22).
 	let chat_prefs = crate::ui::preferences::chat_render_prefs(cx);
 	let body = message_body(message, *colors, &chat_prefs, space, cx, images);
-	let content = div().flex().flex_col().gap_px().child(head).child(body);
+	// Цитата ответа (запрос 2026-12-24 «ответ на кого-то как на твиче»):
+	// приглушённая строка над текстом — реплай VK (`parent`); клик —
+	// скролл к родителю + подсветка (запрос 2026-12-24).
+	let quote = message.reply.as_ref().map(|reply| {
+		reply_quote(message.id, reply, colors, on_quote_click.as_ref())
+	});
+	let content = div()
+		.flex()
+		.flex_col()
+		.gap_px()
+		.child(head)
+		.children(quote)
+		.child(body);
+
+	// Подсветка после клика по цитате (запрос 2026-12-24 «чтобы было
+	// заметнее»): вся строка акцентом активной темы + полоса слева —
+	// заметность как у хайлайтов; снимается таймером за 2 с. Приоритет
+	// над хайлайтами сообщения: строка мигает ровно при переходе.
+	// Геометрия — как у хайлайтов: отступ сверху, воздух слева/снизу
+	// (фидбек 2026-12-24: «слева отступы и снизу не хватает»).
+	if flash {
+		let bg_hex = hsla_to_hex(colors.accent);
+		return div()
+			.flex()
+			.flex_row()
+			.items_stretch()
+			.rounded_md()
+			.overflow_hidden()
+			.mt(px(5.))
+			.bg(gpui::rgba((bg_hex << 8) | 0x38))
+			.child(div().w(px(3.)).bg(colors.accent))
+			.child(
+				div()
+					.flex()
+					.flex_row()
+					.items_start()
+					.gap_1()
+					.flex_1()
+					.min_w_0()
+					.px(px(6.))
+					.pt(px(3.))
+					.pb(px(10.))
+					.child(content.flex_1().min_w_0()),
+			);
+	}
 
 	// Хайлайты (запрос 2026-12-21): подсветка строки цветом события +
 	// плашки справа наверху («Первое сообщение», «Возвращается», чир).
@@ -325,6 +443,67 @@ fn message_row(
 				.child(content.flex_1().min_w_0())
 				.child(highlight_chips(&message.highlights, message.id)),
 		)
+}
+
+/// Строка цитаты ответа (запрос 2026-12-24 «ответ на кого-то как на
+/// твиче»; реплай VK — `parent`): «↩ @ник текст…» приглушённым мелким
+/// текстом, одна строка с многоточием; полный текст цитаты — в тултипе.
+/// Удалённый родитель — локализованное «Сообщение удалено» (как в
+/// веб-чате VK). Клик (есть `parent_id` и колбэк) — скролл чата к
+/// родителю; подсветка строки — в `message_row` (flash).
+fn reply_quote(
+	message_id: usize,
+	reply: &ReplyContext,
+	colors: &PanelColors,
+	on_click: Option<&Rc<dyn Fn(Option<&str>, &mut Window, &mut App)>>,
+) -> AnyElement {
+	let body = if reply.deleted {
+		t!("chat.reply.deleted").to_string()
+	} else {
+		format!("@{}: {}", reply.author, reply.text)
+	};
+	let tooltip = if reply.deleted {
+		body.clone()
+	} else {
+		format!("{}: {}", reply.author, reply.text)
+	};
+	let mut quote = div()
+		.id(format!("reply-{message_id}"))
+		.flex()
+		.flex_row()
+		.items_center()
+		.gap_1()
+		.min_w_0()
+		.max_w_full()
+		.text_size(px(12.))
+		.text_color(colors.muted_foreground)
+		.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+		.child(
+			svg()
+				.path("icons/corner-up-left.svg")
+				.size(px(12.))
+				.text_color(colors.muted_foreground),
+		)
+		.child(
+			div()
+				.min_w_0()
+				.whitespace_nowrap()
+				.text_ellipsis()
+				.child(body),
+		);
+	if let Some(on_click) = on_click
+		&& reply.parent_id.is_some()
+	{
+		let on_click = on_click.clone();
+		// Захватываем id родителя (строка жить дольше рендера не может).
+		let parent_id = reply.parent_id.clone();
+		quote = quote
+			// Аффорданс кликабельности (как у ника): курсор + подсветка.
+			.cursor(gpui::CursorStyle::PointingHand)
+			.hover(move |style| style.text_color(colors.foreground))
+			.on_click(move |_, window, cx| on_click(parent_id.as_deref(), window, cx));
+	}
+	quote.into_any_element()
 }
 
 /// Акцентный цвет хайлайта (запрос 2026-12-21): первый в списке
@@ -1200,11 +1379,26 @@ fn badge_image_element(
 		.into_any_element()
 }
 
-/// Стабильный id файла кеша из URL бейджа: uuid — предпоследний сегмент
-/// (`https://static-cdn.jtvnw.net/badges/v1/<uuid>/2`); неожиданный
-/// формат — FNV-хэш URL (детерминированный между запусками).
+/// Стабильный id файла кеша из URL бейджа: uuid-подобный сегмент пути
+/// (Twitch `…/badges/v1/<uuid>/2` — предпоследний; VK
+/// `…/badge/<uuid>/icon/size/medium?change_time=N` — uuid глубже, query
+/// отсекается — репорт 2026-12-24: без этого все VK-бейджи делили один
+/// файл кеша `size-2x.png`). Неожиданный формат — FNV-хэш URL
+/// (детерминированный между запусками).
 fn badge_cache_id(url: &str) -> String {
-	let candidate = url.rsplit('/').nth(1).unwrap_or(url);
+	// Query (VK `?change_time=…`) не участвует ни в сегментах, ни в хэше.
+	let path = url.split('?').next().unwrap_or(url);
+	let looks_like_uuid = |segment: &str| {
+		segment.len() == 36
+			&& segment
+				.chars()
+				.all(|c| c.is_ascii_hexdigit() || c == '-')
+	};
+	if let Some(candidate) = path.rsplit('/').find(|segment| looks_like_uuid(segment)) {
+		return candidate.to_owned();
+	}
+	// Прежнее поведение для форматов без uuid: предпоследний сегмент.
+	let candidate = path.rsplit('/').nth(1).unwrap_or(path);
 	let filename_safe = !candidate.is_empty()
 		&& candidate
 			.chars()
@@ -1331,6 +1525,23 @@ mod tests {
 			good_nick,
 			"контраст ≥3:1 — цвет сохранён"
 		);
+	}
+
+	#[test]
+	fn badge_cache_id_handles_vk_url_with_query() {
+		// Репорт 2026-12-24 («бейджи перед ником не рисуются»): VK-URL
+		// `…/badge/<uuid>/icon/size/medium?change_time=N` — uuid глубже,
+		// query отсекается; прежде id = "size" для всех VK-бейджей — все
+		// делили один файл кеша.
+		let badge = badge_cache_id(
+			"https://images.live.vkvideo.ru/badge/641467e6-6a9a-477d-8e7b-b54d0575ea76/icon/size/medium?change_time=1733399768",
+		);
+		assert_eq!(badge, "641467e6-6a9a-477d-8e7b-b54d0575ea76");
+		let role = badge_cache_id(
+			"https://images.live.vkvideo.ru/role/959750ab-3c7e-489e-9cbb-617007593318/icon/size/medium?change_time=1777487674",
+		);
+		assert_eq!(role, "959750ab-3c7e-489e-9cbb-617007593318");
+		assert_ne!(badge, role, "разные значки — разные файлы кеша");
 	}
 
 	#[test]

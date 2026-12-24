@@ -738,7 +738,7 @@ mod tests {
 		assert_eq!(native.len(), 1, "одна аннотация");
 		assert_eq!((native[0].start, native[0].end), (6, 13));
 		assert_eq!(
-			native[0].url.as_deref(),
+			native[0].url_at(1),
 			Some("https://yt3.ggpht.com/big.png"),
 			"последний thumbnail — самый крупный"
 		);

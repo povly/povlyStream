@@ -298,8 +298,53 @@ impl ImageCache {
 	/// Скачать и атомно положить на место (temp → rename: обрыв не оставит
 	/// битый файл под финальным именем). Вызывается из tokio-задачи —
 	/// reqwest требует tokio-контекст.
+	///
+	/// Ретрай транзиентных сбоев на месте (репорт 2026-12-24: VK CDN рвёт
+	/// keep-alive — один `IncompleteMessage` уводил бейджи в негативный
+	/// кеш на минуту, иконки не рисовались, а ховер работал). Постоянные
+	/// отказы (4xx, лимит размера, файловые) — сразу в негативный кеш.
 	pub async fn download(&self, url: &str, path: PathBuf) -> Result<(), EmoteError> {
-		let response = self.http.get(url).send().await?.error_for_status()?;
+		const ATTEMPTS: u32 = 3;
+		const RETRY_DELAY: Duration = Duration::from_millis(400);
+
+		let mut attempt = 0;
+		loop {
+			attempt += 1;
+			match self.download_once(url, &path).await {
+				Ok(()) => return Ok(()),
+				Err((err, transient)) if transient && attempt < ATTEMPTS => {
+					tracing::debug!(
+						attempt,
+						url,
+						%err,
+						"[emotes.images] сбой загрузки — ретрай"
+					);
+					tokio::time::sleep(RETRY_DELAY * attempt).await;
+				}
+				Err((err, _)) => return Err(err),
+			}
+		}
+	}
+
+	/// Одна попытка: GET → лимит → чанки → атомная запись. Ошибка помечена
+	/// `transient`: обрыв соединения/тела и 5xx — ретраятся; 4xx, лимит
+	/// размера, файловые — нет.
+	async fn download_once(&self, url: &str, path: &Path) -> Result<(), (EmoteError, bool)> {
+		let classify = |err: reqwest::Error| -> (EmoteError, bool) {
+			let transient = err.is_body()
+				|| err.is_decode()
+				|| err.is_request()
+				|| err.status().is_some_and(|status| status.is_server_error());
+			(EmoteError::Provider(format!("{url}: {err}")), transient)
+		};
+		let response = match self.http.get(url).send().await {
+			Ok(response) => response,
+			Err(err) => return Err(classify(err)),
+		};
+		let response = match response.error_for_status() {
+			Ok(response) => response,
+			Err(err) => return Err(classify(err)),
+		};
 		// Task 7: не буферизуем тело целиком до проверки лимита —
 		// content-length отклоняем сразу, дальше читаем чанками и
 		// обрываем при превышении (сломанный CDN не всплеснет RAM).
@@ -307,19 +352,38 @@ impl ImageCache {
 			.content_length()
 			.is_some_and(|len| len as usize > MAX_IMAGE_BYTES)
 		{
-			return Err(EmoteError::TooLarge(response.content_length().unwrap_or(0)));
+			return Err((
+				EmoteError::TooLarge(response.content_length().unwrap_or(0)),
+				false,
+			));
 		}
 		let mut bytes = Vec::new();
 		let mut response = response;
-		while let Some(chunk) = response.chunk().await? {
-			append_capped(&mut bytes, &chunk)?;
+		loop {
+			match response.chunk().await {
+				Ok(Some(chunk)) => {
+					if let Err(err) = append_capped(&mut bytes, &chunk) {
+						return Err((err, false));
+					}
+				}
+				Ok(None) => break,
+				Err(err) => return Err(classify(err)),
+			}
 		}
-		if let Some(parent) = path.parent() {
-			fs::create_dir_all(parent)?;
+		if let Some(parent) = path.parent()
+			&& let Err(err) = fs::create_dir_all(parent)
+		{
+			return Err((EmoteError::Provider(format!("{err}")), false));
 		}
 		let tmp = path.with_extension("part");
-		fs::write(&tmp, &bytes)?;
-		fs::rename(&tmp, &path)?;
+		if let Err(err) = fs::write(&tmp, &bytes) {
+			let _ = fs::remove_file(&tmp);
+			return Err((EmoteError::Provider(format!("{err}")), false));
+		}
+		if let Err(err) = fs::rename(&tmp, path) {
+			let _ = fs::remove_file(&tmp);
+			return Err((EmoteError::Provider(format!("{err}")), false));
+		}
 		Ok(())
 	}
 }

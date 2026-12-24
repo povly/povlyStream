@@ -51,6 +51,12 @@ pub struct BaseRender {
 	pub(crate) kick_profile: Option<crate::kick::api::KickChannelProfile>,
 	/// Сколько prune'ов истории скроллер уже знает (Task 15.6).
 	synced_pruned: usize,
+	/// Подсветка строки после клика по цитате (запрос 2026-12-24):
+	/// view id строки + поколение (старый таймер не снимает новую
+	/// подсветку); `None` — нет активной подсветки. pub(crate): читается
+	/// из chat_panel (клик по цитате).
+	pub(crate) reply_flash: Option<usize>,
+	pub(crate) reply_flash_gen: u64,
 }
 
 impl BaseRender {
@@ -414,6 +420,8 @@ impl BaseRender {
 			chat_scroller,
 			kick_profile: None,
 			synced_pruned: 0,
+			reply_flash: None,
+			reply_flash_gen: 0,
 		}
 	}
 }
@@ -552,14 +560,15 @@ impl Render for BaseRender {
 
 		// 6. Список сообщений: MessageScroller — виртуализация (Task 15.3)
 		// + видимая полоса прокрутки (Task 15.4). Синхронизация количества
-		// строк и prune'ов головы истории (Task 15.6).
+		// строк и prune'ов головы истории (Task 15.6). Счётчик — по ТОЙ ЖЕ
+		// функции фильтрации, что строит строки (`visible_indices`): иначе
+		// скроллер просит строку, которой нет в списке — паника
+		// (репорт 2026-12-24).
+		let hide_bots = crate::ui::preferences::chat_render_prefs(cx).hide_bots;
 		let (visible_count, pruned_total) = {
 			let s = self.state.read(cx);
 			(
-				s.snapshot
-					.iter()
-					.filter(|m| self.tab.matches(m.platform))
-					.count(),
+				crate::ui::view_models::visible_indices(&s.snapshot, self.tab, hide_bots).len(),
 				s.pruned_total(),
 			)
 		};
@@ -586,7 +595,15 @@ impl Render for BaseRender {
 			});
 			self.synced_pruned = pruned_total;
 		}
-		let list = messages_list(self.state.read(cx), self.tab, &panel, &self.chat_scroller);
+		let list = messages_list(
+			self.state.read(cx),
+			self.tab,
+			&panel,
+			&self.chat_scroller,
+			hide_bots,
+			self.reply_flash,
+			view.downgrade(),
+		);
 
 		// 7. Поле ввода + отправка.
 		let message_input = self.message_input.clone().expect("инпут создан выше");
@@ -649,6 +666,7 @@ impl Render for BaseRender {
 								Vec::new(),
 								Vec::new(),
 								Vec::new(),
+								None,
 								None,
 							);
 							s_cx.notify();

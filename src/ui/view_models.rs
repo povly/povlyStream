@@ -1,5 +1,6 @@
 //! Вью-модели UI: вкладки-фильтры и утилиты отображения.
 
+use crate::state::ChatMessageView;
 use crate::ui::platforms::{LinkState, Platform};
 use rust_i18n::t;
 
@@ -144,6 +145,32 @@ pub fn is_bot_author(login: &str, display: &str) -> bool {
 	login.to_lowercase().contains("bot") || display.to_lowercase().contains("bot")
 }
 
+/// Видима ли строка в чате (запрос 2026-12-24 «не показывать бота»):
+/// при включённой настройке строки ботов (nightbot, streamelements и
+/// т.п. — «bot» в логине/имени) прячутся целиком. Системные строки и
+/// эхо (автор пуст) остаются. Чистая функция — тесты ниже.
+pub fn chat_row_visible(message: &ChatMessageView, hide_bots: bool) -> bool {
+	!(hide_bots && is_bot_author(&message.author_login, &message.author))
+}
+
+/// Индексы видимых строк (вкладка + скрытие ботов) — **единственный**
+/// источник фильтрации: и синхронизация счётчика скроллера (ui/main),
+/// и построение строк (chat_panel) обязаны считать по одной функции —
+/// рассинхрон = паника индексов в row-билдере (репорт 2026-12-24:
+/// клик по вкладке с включённым «скрывать ботов» ронял приложение).
+pub fn visible_indices(
+	snapshot: &[std::sync::Arc<ChatMessageView>],
+	tab: Tab,
+	hide_bots: bool,
+) -> Vec<usize> {
+	snapshot
+		.iter()
+		.enumerate()
+		.filter(|(_, m)| tab.matches(m.platform) && chat_row_visible(m, hide_bots))
+		.map(|(ix, _)| ix)
+		.collect()
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -168,7 +195,48 @@ mod tests {
 			badges: Vec::new(),
 			superchat: None,
 			highlights: Vec::new(),
+			reply: None,
 		}
+	}
+
+	#[test]
+	fn chat_row_visible_hides_only_bots() {
+		// Запрос 2026-12-24 «не показывать бота»: строки с «bot» в
+		// логине/имени прячутся; люди и системные (пустой автор) — нет.
+		let bot = row("nightbot", Some("1"));
+		let human = row("viewer", Some("2"));
+		let mut system = row("", None);
+		system.system = true;
+		assert!(!chat_row_visible(&bot, true), "бот скрыт");
+		assert!(chat_row_visible(&human, true), "человек виден");
+		assert!(chat_row_visible(&system, true), "система видна");
+		assert!(chat_row_visible(&bot, false), "выключено — боты видны");
+	}
+
+	#[test]
+	fn visible_indices_matches_row_filter() {
+		// Репорт 2026-12-24 (паника «index out of bounds» при клике по
+		// вкладке с включённым «скрывать ботов»): счётчик скроллера и
+		// строки чата обязаны считать по одной функции — рассинхрон
+		// фильтров недопустим.
+		let human_twitch = row("viewer", Some("1"));
+		let bot_twitch = row("nightbot", Some("2"));
+		let human_youtube = {
+			let mut m = row("yt_viewer", Some("3"));
+			m.platform = Platform::YouTube;
+			m
+		};
+		let snapshot = [
+			std::sync::Arc::new(human_twitch),
+			std::sync::Arc::new(bot_twitch),
+			std::sync::Arc::new(human_youtube),
+		];
+		let with_bots = visible_indices(&snapshot, Tab::All, false);
+		assert_eq!(with_bots, vec![0, 1, 2], "выключено — все строки");
+		let without_bots = visible_indices(&snapshot, Tab::All, true);
+		assert_eq!(without_bots, vec![0, 2], "бот скрыт, индексы — позиции снапшота");
+		let youtube = visible_indices(&snapshot, Tab::Channel(Platform::YouTube), true);
+		assert_eq!(youtube, vec![2], "вкладка + боты вместе");
 	}
 
 	#[test]

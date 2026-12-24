@@ -35,7 +35,7 @@ pub(crate) struct ApiEmote {
 }
 
 /// Ответ `GET /3/cached/users/twitch/<userId>`.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub(crate) struct ApiUser {
 	#[serde(rename = "channelEmotes", default)]
 	pub channel_emotes: Vec<ApiEmote>,
@@ -67,6 +67,34 @@ impl BttvProvider {
 	/// Подменить HTTP-клиент (переиспользование, тесты).
 	pub fn with_client(http: reqwest::Client) -> Self {
 		Self { http }
+	}
+
+	/// GET → JSON; HTTP 404 — «канала нет у провайдера»: `Ok(None)` без
+	/// ERROR. Пустой набор кешируется как любой другой — иначе 404
+	/// спамил ERROR и дёргал сеть на каждое сообщение канала
+	/// (репорт 2026-12-24: канал без BTTV/FFZ смайлов).
+	async fn fetch_json_optional<T: serde::de::DeserializeOwned>(
+		&self,
+		url: &str,
+	) -> Result<Option<T>, EmoteError> {
+		let response = self.http.get(url).send().await.map_err(|err| {
+			tracing::error!(url, %err, "[emotes.bttv] HTTP-ошибка запроса");
+			EmoteError::Provider(format!("BTTV {url}: {err}"))
+		})?;
+		if response.status() == reqwest::StatusCode::NOT_FOUND {
+			tracing::info!(url, "[emotes.bttv] 404 — канала нет, пустой набор");
+			return Ok(None);
+		}
+		let response = response.error_for_status().map_err(|err| {
+			tracing::error!(url, %err, "[emotes.bttv] HTTP-статус не 2xx");
+			EmoteError::Provider(format!("BTTV {url}: {err}"))
+		})?;
+
+		let json = response.json::<T>().await.map_err(|err| {
+			tracing::error!(url, %err, "[emotes.bttv] не удалось разобрать JSON");
+			EmoteError::Provider(format!("BTTV {url}: {err}"))
+		})?;
+		Ok(Some(json))
 	}
 
 	/// GET → проверка статуса → JSON. HTTP и десериализация
@@ -164,7 +192,10 @@ impl EmoteProvider for BttvProvider {
 			"[emotes.bttv] запрос набора канала"
 		);
 
-		let user: ApiUser = self.fetch_json(&url).await?;
+		let user: ApiUser = self
+			.fetch_json_optional(&url)
+			.await?
+			.unwrap_or_default();
 		let mapped = map_user_response(&user);
 
 		if mapped.is_empty() {

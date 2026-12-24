@@ -6,6 +6,8 @@
 //! данные в эти типы. Поля `ChatMessage` приватные — доступ через
 //! геттеры, чтобы состояние нельзя было испортить снаружи.
 
+use std::collections::BTreeMap;
+
 use thiserror::Error;
 
 /// Максимальная длина сообщения — по самому строгому лимиту платформ
@@ -282,17 +284,21 @@ pub struct NativeEmote {
 	pub id: String,
 	pub start: usize,
 	pub end: usize,
-	/// Прямой URL картинки (платформы без CDN-шаблона: YouTube emoji-runs,
-	/// Kick files.kick.com). `None` — URL собирает токенизатор по шаблону
-	/// платформы (Twitch). Решение 2026-12-18: смайлы в сообщениях всех
-	/// платформ.
-	pub url: Option<String>,
+	/// Прямые URL картинки по масштабам (`1x..=3x`): платформы без
+	/// CDN-шаблона отдают ссылку в событии (YouTube emoji-runs, Kick
+	/// `files.kick.com`, VK — small/medium/large = 28/56/112 px,
+	/// официальные требования VK Play Live; смена 2026-12-24 —
+	/// «смайлы VK мыльные»: рендер строки берёт 2x, тултип — лучший).
+	/// Пусто — URL собирает токенизатор по шаблону платформы (Twitch).
+	/// Решение 2026-12-18: смайлы в сообщениях всех платформ.
+	pub urls: BTreeMap<u8, String>,
 }
 
 impl NativeEmote {
 	/// Создание с валидацией: id не пустой, `start < end` (DEBUG-лог
 	/// количества — у [`ChatMessage::with_native_emotes`], WARN отбраковки
-	/// здесь — требования логирования Task 15.1). URL — [`Self::with_url`].
+	/// здесь — требования логирования Task 15.1). URL — [`Self::with_url`]
+	/// и [`Self::with_url_at`].
 	pub fn new(id: impl Into<String>, start: usize, end: usize) -> Result<Self, MessageError> {
 		let id = id.into();
 		if id.trim().is_empty() {
@@ -312,14 +318,79 @@ impl NativeEmote {
 			id,
 			start,
 			end,
-			url: None,
+			urls: BTreeMap::new(),
 		})
 	}
 
-	/// Прямой URL картинки (builder): URL-шаблона платформы нет —
+	/// Прямой URL картинки 1x (builder): URL-шаблона платформы нет —
 	/// ссылку даёт само событие (YouTube emoji-runs, Kick `emotes[]`).
 	pub fn with_url(mut self, url: impl Into<String>) -> Self {
-		self.url = Some(url.into());
+		self.urls.insert(1, url.into());
+		self
+	}
+
+	/// URL конкретного масштаба (builder): VK отдаёт small/medium/large —
+	/// 28/56/112 px. Масштаб вне `1..=4` — WARN и пропуск (смайл не
+	/// разваливается на текст из-за одного кривого URL).
+	pub fn with_url_at(mut self, scale: u8, url: impl Into<String>) -> Self {
+		if !(1..=4).contains(&scale) {
+			tracing::warn!(
+				id = %self.id,
+				scale,
+				"[chat.models] URL масштаба отбракован: недопустимый масштаб"
+			);
+			return self;
+		}
+		self.urls.insert(scale, url.into());
+		self
+	}
+
+	/// URL конкретного масштаба, если задан.
+	#[cfg(test)]
+	pub fn url_at(&self, scale: u8) -> Option<&str> {
+		self.urls.get(&scale).map(String::as_str)
+	}
+}
+
+/// Цитата ответа (реплай) на другое сообщение (запрос 2026-12-24:
+/// «в VK не видно, что это ответ на кого-то — как на твиче»): строка
+/// цитаты рисуется приглушённо над текстом ответа, как в VK веб-чате.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplyContext {
+	/// Ник автора цитируемого сообщения.
+	pub author: String,
+	/// Текст цитируемого сообщения (укорочен до [`REPLY_QUOTE_MAX`]
+	/// символов); пустой, если родитель удалён.
+	pub text: String,
+	/// Родительское сообщение удалено модератором (`parent.isDeleted`) —
+	/// цитата рисуется локализованным «Сообщение удалено».
+	pub deleted: bool,
+	/// id родительского сообщения (запрос 2026-12-24): клик по цитате
+	/// скроллит чат к родителю и подсвечивает его; `None` — не найти.
+	pub parent_id: Option<String>,
+}
+
+/// Максимальная длина текста цитаты (символы): VK веб-чат укорачивает
+/// реплай-цитату; длинный родитель не должен раздувать строку чата.
+pub const REPLY_QUOTE_MAX: usize = 120;
+
+impl ReplyContext {
+	/// Создание с обрезкой текста до [`REPLY_QUOTE_MAX`] символов
+	/// (граница символов, не байт — кириллица/эмодзи не ломаются).
+	pub fn new(author: impl Into<String>, text: impl Into<String>, deleted: bool) -> Self {
+		let text: String = text.into().chars().take(REPLY_QUOTE_MAX).collect();
+		Self {
+			author: author.into(),
+			text,
+			deleted,
+			parent_id: None,
+		}
+	}
+
+	/// id родительского сообщения (builder): клик по цитате скроллит чат
+	/// к родителю и подсвечивает его.
+	pub fn with_parent_id(mut self, id: impl Into<String>) -> Self {
+		self.parent_id = Some(id.into());
 		self
 	}
 }
@@ -344,6 +415,9 @@ pub struct ChatMessage {
 	/// Заметные события сообщения (запрос 2026-12-21) — подсветка и
 	/// плашки UI; пусто у обычных строк.
 	highlights: Vec<MessageHighlight>,
+	/// Цитата ответа (VK `parent`, запрос 2026-12-24); `None` — обычное
+	/// сообщение.
+	reply: Option<ReplyContext>,
 }
 
 impl ChatMessage {
@@ -381,6 +455,7 @@ impl ChatMessage {
 			emotes: Vec::new(),
 			id: None,
 			highlights: Vec::new(),
+			reply: None,
 		};
 
 		tracing::debug!(
@@ -447,6 +522,17 @@ impl ChatMessage {
 	pub fn with_highlights(mut self, highlights: Vec<MessageHighlight>) -> Self {
 		self.highlights = highlights;
 		self
+	}
+
+	/// Цитата ответа (builder; запрос 2026-12-24). `None` — не реплай.
+	pub fn with_reply(mut self, reply: Option<ReplyContext>) -> Self {
+		self.reply = reply;
+		self
+	}
+
+	/// Цитата ответа, если сообщение — реплай.
+	pub fn reply(&self) -> Option<&ReplyContext> {
+		self.reply.as_ref()
 	}
 
 	/// Позиционные аннотации родных смайлов (builder). Twitch-транспорт
@@ -541,6 +627,34 @@ mod tests {
 			badges: vec![Badge::of_kind(BadgeKind::Moderator)],
 			color: Some("#FF0000".to_owned()),
 		}
+	}
+
+	#[test]
+	fn native_emote_carries_scale_urls() {
+		// Смена 2026-12-24 («смайлы VK мыльные»): VK отдаёт small/medium/large
+		// = 28/56/112 px; аннотация хранит масштабы 1x/2x/3x.
+		let emote = NativeEmote::new("smile-uuid", 0, 5)
+			.unwrap()
+			.with_url("https://images.live.vkvideo.ru/smile/x/icon/size/small")
+			.with_url_at(2, "https://images.live.vkvideo.ru/smile/x/icon/size/medium")
+			.with_url_at(3, "https://images.live.vkvideo.ru/smile/x/icon/size/large");
+		assert_eq!(emote.url_at(1), Some("https://images.live.vkvideo.ru/smile/x/icon/size/small"));
+		assert_eq!(emote.url_at(2), Some("https://images.live.vkvideo.ru/smile/x/icon/size/medium"));
+		assert_eq!(emote.url_at(3), Some("https://images.live.vkvideo.ru/smile/x/icon/size/large"));
+		assert_eq!(emote.url_at(4), None, "масштаб не задан — None");
+	}
+
+	#[test]
+	fn native_emote_invalid_scale_is_skipped() {
+		// Масштаб вне 1..=4 — WARN и пропуск: один кривой URL не разваливает
+		// смайл в текст при разборе сегмента (Emote::new отбраковал бы всё).
+		let emote = NativeEmote::new("smile-uuid", 0, 5)
+			.unwrap()
+			.with_url("https://cdn.test/s.png")
+			.with_url_at(0, "https://cdn.test/zero.png")
+			.with_url_at(9, "https://cdn.test/nine.png");
+		assert_eq!(emote.urls.len(), 1, "кривые масштабы не попали в карту");
+		assert_eq!(emote.url_at(1), Some("https://cdn.test/s.png"));
 	}
 
 	#[test]

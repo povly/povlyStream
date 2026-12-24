@@ -876,6 +876,7 @@ mod tests {
 				MessageHighlight::FirstMessage,
 				MessageHighlight::Cheer { bits: 100 },
 			],
+			reply: None,
 		}
 	}
 

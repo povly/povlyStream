@@ -39,7 +39,7 @@ pub(crate) struct ApiEmoteSet {
 }
 
 /// Ответ `GET /v3/users/twitch/<userId>`.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub(crate) struct ApiUser {
 	#[serde(default)]
 	pub emote_set: ApiEmoteSet,
@@ -69,6 +69,33 @@ impl SevenTvProvider {
 	/// Подменить HTTP-клиент (переиспользование, тесты).
 	pub fn with_client(http: reqwest::Client) -> Self {
 		Self { http }
+	}
+
+	/// GET → JSON; HTTP 404 — «канала нет у провайдера»: `Ok(None)` без
+	/// ERROR (пустой набор кешируется — сеть не дёргается на каждое
+	/// сообщение канала, репорт 2026-12-24).
+	async fn fetch_json_optional<T: serde::de::DeserializeOwned>(
+		&self,
+		url: &str,
+	) -> Result<Option<T>, EmoteError> {
+		let response = self.http.get(url).send().await.map_err(|err| {
+			tracing::error!(url, %err, "[emotes.7tv] HTTP-ошибка запроса");
+			EmoteError::Provider(format!("7TV {url}: {err}"))
+		})?;
+		if response.status() == reqwest::StatusCode::NOT_FOUND {
+			tracing::info!(url, "[emotes.7tv] 404 — канала нет, пустой набор");
+			return Ok(None);
+		}
+		let response = response.error_for_status().map_err(|err| {
+			tracing::error!(url, %err, "[emotes.7tv] HTTP-статус не 2xx");
+			EmoteError::Provider(format!("7TV {url}: {err}"))
+		})?;
+
+		let json = response.json::<T>().await.map_err(|err| {
+			tracing::error!(url, %err, "[emotes.7tv] не удалось разобрать JSON");
+			EmoteError::Provider(format!("7TV {url}: {err}"))
+		})?;
+		Ok(Some(json))
 	}
 
 	/// GET → проверка статуса → JSON (ERROR + `EmoteError::Provider`).
@@ -156,7 +183,10 @@ impl EmoteProvider for SevenTvProvider {
 			"[emotes.7tv] запрос набора канала"
 		);
 
-		let user: ApiUser = self.fetch_json(&url).await?;
+		let user: ApiUser = self
+			.fetch_json_optional(&url)
+			.await?
+			.unwrap_or_default();
 		let mapped = map_emotes(&user.emote_set.emotes);
 
 		if mapped.is_empty() {

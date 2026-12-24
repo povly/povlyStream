@@ -84,8 +84,9 @@ src/
 | `Platform` (Twitch/YouTube/Kick/VkLive) | единственный enum платформ; `label`/`from_label` («vk», «vkplay» → VkLive) | UI реэкспортит; два enum'а = вечные маппинги |
 | `MAX_MESSAGE_LEN = 500`, `MessageError` | Empty / TooLong / UnknownPlatform | самый строгий лимит; unicode по символам |
 | `ChatMessage::new(...)` + `with_channel_id` | единственный конструктор с инвариантами; channel_id платформенный | правила в модели, не в адаптерах |
-| `NativeEmote { id, start, end, url }` + `with_url` | родной смайл в тексте; `url` — прямая ссылка для платформ без CDN-шаблона (YouTube emoji-runs, Kick) | решение 2026-12-18: смайлы в сообщениях всех платформ |
+| `NativeEmote { id, start, end, urls }` + `with_url`/`with_url_at` | родной смайл в тексте; `urls` — прямые ссылки по масштабам `1x..=3x` для платформ без CDN-шаблона (YouTube emoji-runs, Kick; VK — small/medium/large = 28/56/112 px, смена 2026-12-24: рендер строки берёт 2x, тултип — лучший; кривой масштаб — WARN и пропуск) | решение 2026-12-18: смайлы в сообщениях всех платформ; качество VK-смайлов (репорт «мыльные» 2026-12-24) |
 | `ChatMessage::with_id` | платформенный id сообщения (Twitch msg-id, Kick uuid, YouTube renderer id) | ключ реальных удалений (Task 17/20) |
+| `ReplyContext` + `ChatMessage::with_reply` | цитата ответа (запрос 2026-12-24 «ответ на кого-то как на твиче»): ник автора + текст родителя (≤120 символов) или маркер deleted; рендер — приглушённая строка над текстом, как в веб-чате VK | VK несёт `parent` (v1 — форма `message`, v8 — `chatMessageSend.message`); удалённый родитель — `isDeleted` → локализованное «Сообщение удалено» |
 | `Author` (`display_name()`, `is_moderator()`) | богатая модель автора | бейджи/цвет приходят из адаптеров |
 | `Badge { kind, version, months, image }` / `BadgeImage` | бейдж автора: тип + версия тега (`subscriber/12` — тиры сабов 1–24) + накопленные месяцы подписки (`badge-info`, они расходятся с версией картинки — фикс 2026-12-22) + картинка/тултип | Task 18: rich-структура вместо плоского enum; тултип саба — месяцы из badge-info |
 | `BadgeSet`/`BadgeVersion`, `resolve_badge_image` | наборы бейджей платформы (Helix `chat/badges/*`); резолв: канальные перекрывают глобальные, точная версия — иначе первая | чистая функция — тесты без сети |
@@ -115,7 +116,7 @@ src/
 
 | Элемент | Что делает | Почему так |
 |---------|-----------|------------|
-| `transport.rs::TwitchIrcTransport` | анонимный вход (`ClientConfig::default()`), `server_message_to_event`: Privmsg → модель (с id сообщения и бейджами из тега), Notice/UserNotice → System, `ClearMsg` → MessageDeleted, служебные IRC — тихо | чтение без токена; twitch-irc 6.2 парсит CLEARMSG в отдельный вариант (Task 21), строгие теги учтены в фикстурах |
+| `transport.rs::TwitchIrcTransport` | анонимный вход (`ClientConfig::default()`), `server_message_to_event`: Privmsg → модель (с id сообщения и бейджами из тега), Notice/UserNotice → System, `ClearMsg` → MessageDeleted, служебные IRC — тихо; **реплай** — теги `reply-parent-*` → `ReplyContext` (цитата над текстом + клик к родителю, запрос 2026-12-24 «везде как в VK») | чтение без токена; twitch-irc 6.2 парсит CLEARMSG в отдельный вариант (Task 21), строгие теги учтены в фикстурах; `reply_parent` приходит готовым |
 | `helix.rs::HelixClient` | `users`/`me`, `global/channel_chat_badges` (Task 18), `moderation/banned` (метод готов, вызов — фаза авторизации) | досье зрителя и бейджи; Bearer из `HelixCredentials` |
 | `helix.rs::HelixCredentials::load()/save()` | токен в файле 0600 | безопасность токенов (integrations §9) |
 | `eventsub.rs::EventSubClient` | WS `eventsub.wss.twitch.tv`: welcome/ping/keepalive, подписки каналов | suspicious-статусы (low-trust, баны в связанных каналах) |
@@ -143,8 +144,12 @@ src/
 | Элемент | Что делает | Почему так |
 |---------|-----------|------------|
 | `transport.rs::VkChatTransport` | `/v1/blog/<ch>` → `publicWebSocketChannel` (числовой хвост) → `/v1/ws/connect` (анонимно) → WS `pubsub.live.vkvideo.ru` (Origin) → `connect` → `subscribe public-chat:<id>`; фид-сверка 2026-12-19 | официальный DevAPI анонимного чтения не даёт (Task 25); протокол — `docs/research/vk-live-chat-api.md` |
-| `render_blocks` / `decode_content` | text → текст (content бывает JSON-массив-строкой — lenient-декод), smile → `:name:`, mention → `@ник`, link → content/url; неизвестные блоки — DEBUG | живые сообщения 2026-12-19 шлют массив-строку |
-| `map_message_v8` / `VkMessageV8Data` | новый формат `message_v8` (`chatMessageSend.message.textData`) → тот же `ChatEvent::Message` | сервер шлёт оба формата параллельно; фикс-дрифт 2026-12-19 |
+| `handle_event` | разбор `push.pub.data` по `type` (message/message_v8/stream_*/прочие); дедуп v1+v8 по id; вынесен из `next_event` для юнит-тестов без живого WS | одна реплика приходит дважды (v1 + v8) — вторая копия отбрасывается |
+| `seen_new` / `seen_forget` | дедуп: пометка id до разбора; **откат при serde-ошибке** (репорт 2026-12-24 «не все сообщения приходят»: упавший v1-парсинг «съедал» id — v8-реплика той же реплики уходила как «дубликат», сообщение терялось целиком). Откат только на serde-ошибке: осознанная отбраковка маппингом (приватные, пустой текст) остаётся липкой — реплика в другом формате не воскрешает спрятанное; кадр дампится в WARN для диагностики контракта | дедуп помечает до разбора — без отката смена контракта теряла сообщения массово (20 из 24 живых кадров 2026-12-24) |
+| `VkRole` (untagged Str/Obj) + `vk_badges` | роли автора: строки старого контракта и объекты нового (v1 `{name, priority, urls}`, v8 `{title, priority, image}`); owner/moderator — булевы поля автора (`isOwner`/`isChatModerator`/`isChannelModerator`) как псевдо-роли; бейджи и роли несут **иконки** (medium → BadgeImage, тултип — имя) — значки перед ником, как в веб-чате VK (порядок: бейджи, затем роли) | смена контракта 2026-12-24: роли были `["owner"]`, стали объектами; `Vec<String>` падал с `invalid type: map, expected a string`; иконки — запрос « insignia перед ником» |
+| Ответы (`parent` → `ReplyContext`) | реплай VK: `parent` — полный payload родителя (v1 — форма `message`, v8 — `chatMessageSend.message`) → цитата «↩ @автор: текст» над ответом (рендер chat_panel); удалённый родитель (`isDeleted`) — «Сообщение удалено» | запрос 2026-12-24 «не видно, что это ответ на кого-то — как на твиче»; в живой пробе 16 из 24 сообщений — реплаи |
+| `render_blocks` / `decode_content` | text → текст (content бывает JSON-массив-строкой — lenient-декод), smile → `:имя:` + NativeEmote со всеми масштабами (small/medium/large = 1x/2x/3x, ключ кеша — uuid смайла), mention → `@ник`, link → content/url; неизвестные блоки — DEBUG | живые сообщения 2026-12-19 шлют массив-строку; смайлы VK — репорт «мыльные» 2026-12-24 |
+| `map_message_v8` / `VkMessageV8Data` | новый формат `message_v8` (`chatMessageSend.message.textData`) → тот же `ChatEvent::Message`; v8-смайл — код в `fullName`/`baseName` (поля `name` нет), анимированные — webp | сервер шлёт оба формата параллельно; фикс-дрифт 2026-12-19; контракт смайлов 2026-12-24 |
 | ping/pong | пустые кадры `{}` в обе стороны | конвенция Centrifugo v2 |
 
 ## `src/emotes/` — смайлы
@@ -152,10 +157,10 @@ src/
 | Элемент | Что делает | Почему так |
 |---------|-----------|------------|
 | `provider.rs::EmoteProvider` | порт: глобальный + канальный наборы | BTTV/7TV/FFZ взаимозаменяемы |
-| `bttv.rs / seventv.rs / ffz.rs` | провайдеры (`new()` + `with_client`) | общий HTTP-клиент из Composition Root |
+| `bttv.rs / seventv.rs / ffz.rs` | провайдеры (`new()` + `with_client`); канальный 404 — **пустой набор** (`fetch_json_optional`), не ERROR | общий HTTP-клиент из Composition Root; у канала без смайлов BTTV/FFZ 404 спамил ERROR и дёргал сеть на каждое сообщение (репорт 2026-12-24) |
 | `cache.rs::EmoteCache` | двухуровневый кеш (память LRU + диск, TTL) | CPU/RAM-оптимизация — `docs/emotes.md` |
-| `images.rs` | дисковый кеш картинок; дедупликация одновременных загрузок (`Started`/`Pending`); негативный кеш упавших URL с экспоненциальным backoff 60 c → 10 мин (Task 6) и потолком 1024 записей — при переполнении сперва чистятся истёкшие окна (равнозначны отсутствию), затем ближайшие к истечению; лимит тела 16 МБ чанками (Task 7); eviction диска 512 МБ по mtime LRU (Task 9) | упавший URL не дёргает сеть каждый кадр; сломанный CDN не всплеснет RAM и не раздуёт карту неудач |
-| `tokenize.rs::EmoteDictionary → segment_with_native` | текст → сегменты с смайлами (позиции) | рендер подставляет `img()`/`NativeEmote.url` |
+| `images.rs` | дисковый кеш картинок; дедупликация одновременных загрузок (`Started`/`Pending`); негативный кеш упавших URL с экспоненциальным backoff 60 c → 10 мин (Task 6) и потолком 1024 записей — при переполнении сперва чистятся истёкшие окна (равнозначны отсутствию), затем ближайшие к истечению; лимит тела 16 МБ чанками (Task 7); eviction диска 512 МБ по mtime LRU (Task 9); **ретрай транзиентных сбоев на месте** (обрыв соединения/тела, 5xx — VK CDN рвёт keep-alive; репорт 2026-12-24: один сбой уводил бейджи в негативный кеш на минуту) | упавший URL не дёргает сеть каждый кадр; сломанный CDN не всплеснет RAM и не раздуёт карту неудач; сетевой моргает — ретрай, не негативный кеш |
+| `tokenize.rs::EmoteDictionary → segment_with_native` | текст → сегменты с смайлами (позиции); аннотация с URL-масштабами (VK small/medium/large) → `Emote` со всеми масштабами, без URL — CDN-шаблон Twitch (1.0–3.0) | рендер подставляет `img()`; строка берёт `url(2)`, тултип — `best_url` |
 
 ## `src/overlay/` — OBS-оверлей
 
@@ -174,7 +179,7 @@ src/
 
 | Элемент | Что делает | Почему так |
 |---------|-----------|------------|
-| `ChatMessageView` | строка UI: платформа, канал, автор, `author_login`/`author_id` (досье), цвет, текст, сегменты смайлов, время, system, `badges` (Task 18), `superchat` (Task 20), `message_id` (Task 17) | render только отрисовывает — всё подготовлено заранее |
+| `ChatMessageView` | строка UI: платформа, канал, автор, `author_login`/`author_id` (досье), цвет, текст, сегменты смайлов, время, system, `badges` (Task 18), `superchat` (Task 20), `message_id` (Task 17), `reply` (цитата ответа VK — запрос 2026-12-24) | render только отрисовывает — всё подготовлено заранее |
 | `AppState::snapshot: Rc<Vec<Arc<ChatMessageView>>>` | журнал — единственное хранилище истории; рендер берёт `Rc`-клон указателя, мутации — `Rc::make_mut` (COW) через `journal_mut`/`push_message` | раньше журнал и снапшот жили раздельно: каждый push делал глубокий клон всей истории (× 3000 строк); теперь — копия вектора указателей (~24 КБ), а при свободном журнале — ноль копий |
 | `AppState::apply(&ChatEvent)` | единственная точка входа сетевых данных (включая удаление по id, суперчат-плашки и `Ended` → системное «Стрим завершён» без смены статуса связи) | фильтрация по вкладкам — при построении дерева |
 | `set_global_badges / set_channel_badges` | кеш наборов бейджей Twitch (Task 18); история перевычисляет картинки | паттерн `set_emote_dictionary` — наборы приходят позже сообщений; редкие правки строк — `Arc::make_mut` (клон только строк, что держит прошлый кадр) |
@@ -185,7 +190,7 @@ src/
 
 | Элемент | Что делает | Почему так |
 |---------|-----------|------------|
-| `logging.rs` | `LogTracer` + `EnvFilter` (`RUST_LOG`, default debug) + `set_global_default` | один бэкенд на gpui-`log` и наш `tracing` |
+| `logging.rs` | `LogTracer` + `EnvFilter` (`RUST_LOG`) + `set_global_default`; **reload-слой фильтра** — переключатель логирования в настройках меняет уровень на лету (`logging.json`, по умолчанию выключено — логи только при разборе багов; `RUST_LOG` перекрывает) | один бэкенд на gpui-`log` и наш `tracing`; логи нужны не всегда (запрос 2026-12-24) |
 | `http_client.rs` | мост gpui `http_client` → reqwest | `img(url)` gpui качает тем же клиентом, что и адаптеры |
 | `process.rs` | `no_window`/`no_window_tokio` + `CREATE_NO_WINDOW`: спавн дочерних процессов (curl Kick, certutil/tar обновления, explorer) без консольных окон на Windows, no-op на других ОС | вспышки консоли на пару секунд при подключении/обновлении раздражали стримера |
 
@@ -201,17 +206,26 @@ src/
 
 | Элемент | Что делает | Почему так |
 |---------|-----------|------------|
-| `ConnectView` | окно подключения: карточка каждой платформы — иконка + цветной статус + поле канала + кнопка; инпуты ленивые (persist до открытия окна) | перенесено из сайдбара (план platform-connect-modal); состояние связей — глобальный `AppState.links` |
-| `connect_button` | Offline/Connecting/Online/Disconnecting: «Подключить» (пустой канал → Warning), во время Connecting — красная «Отключить» (запрос 2026-12-18), «Отключение…» | hub.disconnect работает и в offline-фазе хаба; состояние — напрямую в `StateGlobal`, kick-профиль — по `WeakEntity<BaseRender>` |
+| `ConnectView` | окно подключения: карточка каждой платформы — иконка + цветной статус + поле канала + кнопка; инпуты ленивые (persist до открытия окна); предзаполняются сохранённым каналом (`connections.json`, репорт 2026-12-24 «ник пропадает» — и Disconnect без ника невозможен: ключ берётся из поля) | перенесено из сайдбара (план platform-connect-modal); состояние связей — глобальный `AppState.links` |
+| `connect_button` | Offline/Connecting/Online/Disconnecting: «Подключить» (пустой канал → Warning; канал запоминается в `connections::save_channel`), во время Connecting — красная «Отключить» (запрос 2026-12-18), «Отключение…» | hub.disconnect работает и в offline-фазе хаба; состояние — напрямую в `StateGlobal`, kick-профиль — по `WeakEntity<BaseRender>` |
 | `transport_factory` | Twitch → irc; YouTube → innertube (общий HTTP-клиент, ошибка сборки — fallback на `new()`); Kick → Centrifugo; VkLive → Centrifugo | каждый reconnect не собирает новый TLS-клиент |
 | `open_connect_window` | отдельное окно 420×500, центрируется по главному (`centered_window_options`); каждое открытие — свой `ConnectView` | «инициализация по центру, но перетаскивать могли» (2026-12-23); контент со скроллом `connect-scroll` |
+
+## `src/ui/connections.rs` — сохранённые каналы платформ
+
+| Элемент | Что делает | Почему так |
+|---------|-----------|------------|
+| `SavedConnections` | последний подключённый канал каждой платформы (`connections.json`: `twitch`/`youtube`/`kick`/`vk_live`) | паттерн `preferences.rs`: отдельный файл конфиг-каталога, толерантная загрузка (нет файла — тихо пусто, битый JSON — warn + пусто) |
+| `load()` | чтение при открытии окна подключения (один раз на `ConnectView`) | репорт 2026-12-24: ник пропадал при повторном открытии окна; автоподключения при старте нет — решено с пользователем |
+| `save_channel(platform, channel)` | запоминание канала при Connect (read-modify-write: каналы остальных платформ не затираются); пустой канал не пишется | поле предзаполняется при следующем открытии окна и после перезапуска приложения |
 
 ## `src/ui/views/chat_panel.rs`, `src/ui/views/user_card.rs`
 
 | Элемент | Что делает | Почему так |
 |---------|-----------|------------|
-| `messages_list(state, tab, colors)` | фильтр + строки; `.id("messages")` до `overflow_y_scroll` | скролл gpui привязан к id |
-| `message_row` | иконка платформы, бейджи: картинка платформы 18px с тултипом (Task 18), иначе иконка роли Lucide 16px (корона/щит/гем/звезда, тултип с названием роли — запрос 2026-12-21; месяцы саба из badge-info — фикс 2026-12-22), плашка суперчата с цветом уровня (Task 20), автор (кликабельный → карточка), время, сегменты смайлов; нативные Unicode-эмодзи (YouTube) — глифом шрифта с тултипом «символ · эмодзи» (A 2026-12-22); акцентные System — цветом платформы (Task 19) | чистый рендер; бейджи/суперчат-файлы — лениво через `ImageCache` |
+| `messages_list(state, tab, colors)` | фильтр + строки; `.id("messages")` до `overflow_y_scroll`; индексы строк — по `view_models::visible_indices` (единый фильтр с синхронизацией скроллера — рассинхрон = паника индексов, репорт 2026-12-24) | скролл gpui привязан к id |
+| `reply_quote` / клик по цитате | строка «↩ @автор: текст» над реплаем (VK + Twitch); клик (есть `parent_id`) — `scroll_to_item` к родителю + подсветка всей строки акцентом активной темы с полосой слева на 2 с (`BaseRender.reply_flash`, поколение снимает старый таймер; запрос 2026-12-24 «чтобы было заметнее, от темы»); родителя нет в истории — тихо | заметность как у хайлайтов |
+| `message_row` | иконка платформы, бейджи: картинка платформы 18px с тултипом (Task 18), иначе иконка роли Lucide 16px (корона/щит/гем/звезда, тултип с названием роли — запрос 2026-12-21; месяцы саба из badge-info — фикс 2026-12-22; **VK-значки/роли — картинки из события**, запрос 2026-12-24), плашка суперчата с цветом уровня (Task 20), автор (кликабельный → карточка), время, сегменты смайлов; **цитата ответа** (запрос 2026-12-24): приглушённая строка «↩ @автор: текст» над текстом реплая VK, удалённый родитель — «Сообщение удалено»; нативные Unicode-эмодзи (YouTube) — глифом шрифта с тултипом «символ · эмодзи» (A 2026-12-22); акцентные System — цветом платформы (Task 19) | чистый рендер; бейджи/суперчат-файлы — лениво через `ImageCache` |
 | `message_body` | текст разбивается на слова-чанки (перенос строк, запрос 2026-12-21): gpui не переносит текст внутри флекс-элемента (min-content = вся строка), поэтому `flex_wrap` раскладывает слова по ширине блока, зазор — `space_width` (реальная ширина пробела шрифта) | без этого длинные сообщения выезжали за границы блока |
 | `role_icon_element` / `role_icon_specs` | иконка роли без картинки платформы: Broadcaster→crown, Moderator→shield-check, Vip→gem, Subscriber→star-fill (версия = месяцы), знакомые наборы — sub-gifter→gift, premium→gem, founder→medal, hype-train→flame (локальные названия вместо сырых ключей), прочие→award; ховер — тултип `chat.role.*`; фолбэк неудачной картинки бейджа — той же иконкой | покрывает Kick/YouTube/VK и Twitch без резолва картинок Helix; настоящие картинки канала — только с Helix-токеном (badges.twitch.tv закрыт, GQL-каталога нет) |
 | `chip_text_color` / `readable_nick_color` | читаемость цветов (запрос 2026-12-21): текст плашек — по относительной яркости фона WCAG (порог 0.20: на янтаре/жёлтом/синем — тёмный, на красном/фиолетовом — белый); ник зрителя с контрастом <3:1 к фону темы подмешивается к белому/чёрному (60%), сохраняя оттенок | белый на жёлтом суперчата был ~2:1; цвета ников зрители выбирают под тёмный Twitch — на светлой теме теряются |
@@ -226,12 +240,13 @@ src/
 | `platforms.rs` | `pub use Platform` + `ALL/index/color/placeholder/label` + `LinkState` | UI-методы доменного типа без дублей |
 | `view_models.rs::Tab` | `All / Channel(Platform)` + `matches/label` (`tabs.all` — локализовано) + `is_mention_token` | фильтр при построении дерева; предикат упоминаний — чистая функция |
 | `view_models.rs::message_belongs_to_viewer` | сообщение принадлежит зрителю: по user id, иначе по логину | чистая функция под тестами |
+| `view_models.rs::chat_row_visible` | видимость строки в чате (запрос 2026-12-24 «не показывать бота»): при `hide_bots` (chat.json) строки авторов с «bot» в логине/имени прячутся; система/эхо остаются | чистая функция поверх `is_bot_author` |
 | `view_models.rs::channel_tabs` / `status_dot` / `DotTone` | видимые вкладки («Все» + не-Offline платформы); точка статуса: Connecting→yellow, Online→green, Disconnecting→red, Offline→None | маппинг в цвета темы — в рендере; чистые функции под тестами (2026-12-23) |
 | `view_models.rs::dedupe_history` / `HistoryEntry` / `is_bot_author` | история карточки зрителя: одинаковый текст одного автора (после trim) → запись ×N (свежий экземпляр); бот — регистронезависимый «bot» в логине/имени | боты постят одну строку десятки раз (запрос 2026-12-23); основной чат не трогается — дубли там реальные события |
 | `preferences.rs::ChatPrefs/ChatTextSize` | настройки чата (`chat.json`): размер текста (Small/Normal/Large); битый JSON → дефолты + WARN | файл может отсутствовать/битым быть — запуск не роняем |
 | `preferences.rs::ChatPrefsGlobal` | GPUI-глобал настроек (Entity) | отдельный глобал, не поле AppState: ARCHITECTURE запрещает тиражировать state→ui |
 | `preferences.rs::update_global/chat_render_prefs` | мутация + сохранение + refresh окон; снимок (ники упоминаний, размер) для render | мутации только `entity.update`; render — чистая функция от снапшотов |
-| `settings.rs::SettingsView` | темы, **размер текста чата**, диагностика, контакты и донаты (Issues/Telegram/Boosty/DonatePay/MemAlerts; секция «Twitch API» скрыта — решение 2026-12-19, ждёт OAuth на платформах) | токен читается только из `twitch.json` при старте; окно 500×680 по центру главного, скролл всей страницы |
+| `settings.rs::SettingsView` | темы, **размер текста чата**, диагностика (экспорт логов + **переключатель логирования** — reload фильтра на лету, `logging.json`), контакты и донаты (Issues/Telegram/Boosty/DonatePay/MemAlerts; секция «Twitch API» скрыта — решение 2026-12-19, ждёт OAuth на платформах) | токен читается только из `twitch.json` при старте; окно 500×680 по центру главного, скролл всей страницы |
 | `theme.rs` | `available_themes`/`apply_theme` из `ThemeRegistry` | каталог `themes/` — 21 набор, правки на лету |
 
 ## Куда расти (без ломки описанного)

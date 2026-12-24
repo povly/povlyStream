@@ -338,6 +338,34 @@ impl Render for SettingsView {
 				},
 			);
 
+		// Переключатель логирования (запрос 2026-12-24: «логи — только при
+		// разборе багов»): уровень меняется на лету (reload-фильтр), без
+		// перезапуска; `RUST_LOG` перекрывает свитч — тогда уведомление.
+		let view_refresh = view.clone();
+		let logging_switch = Switch::new("logging-enabled")
+			.checked(crate::infrastructure::logging::is_enabled())
+			.on_click(move |checked, window, cx| {
+				let live = crate::infrastructure::logging::set_enabled(*checked);
+				let (kind, message) = if live {
+					(
+						NotificationType::Info,
+						t!(
+							"settings.logging.changed",
+							state = if *checked {
+								t!("settings.logging.state_on")
+							} else {
+								t!("settings.logging.state_off")
+							}
+						),
+					)
+				} else {
+					(NotificationType::Warning, t!("settings.logging.rust_log_override"))
+				};
+				window.push_notification((kind, message), cx);
+				// Switch управляемый: перерисовать с новым состоянием.
+				view_refresh.update(cx, |_, cx| cx.notify());
+			});
+
 		// Контакты и поддержка (Task 26): GitHub issues — репозиторий
 		// релизов из единого RELEASES_REPO (updater.rs); Telegram — связь
 		// с автором; Boosty — донаты на поддержку проекта.
@@ -415,12 +443,41 @@ impl Render for SettingsView {
 					}),
 			);
 		}
+		// Скрывать ботов (запрос 2026-12-24): строки авторов с «bot» в
+		// логине/имени прячутся целиком (chat.json, применяется сразу).
+		let hide_bots = cx
+			.global::<crate::ui::preferences::ChatPrefsGlobal>()
+			.prefs
+			.read(cx)
+			.hide_bots;
+		let hide_bots_switch = Switch::new("chat-hide-bots")
+			.checked(hide_bots)
+			.on_click(move |checked, _, cx| {
+				tracing::info!("[ui.settings] скрывать ботов: {checked}");
+				crate::ui::preferences::update_global(cx, |prefs| {
+					prefs.hide_bots = *checked;
+				});
+			});
+
 		let chat_section = div()
 			.flex()
 			.flex_col()
 			.gap_1()
 			.child(div().text_color(muted).child(t!("settings.chat.text_size")))
-			.child(chat_size_row);
+			.child(chat_size_row)
+			.child(
+				div()
+					.flex()
+					.flex_row()
+					.items_center()
+					.gap_2()
+					.child(hide_bots_switch)
+					.child(
+						div()
+							.text_color(muted)
+							.child(t!("settings.chat.hide_bots_hint")),
+					),
+			);
 
 		// Обновления (infrastructure/updater.rs): проверка по кнопке и
 		// установка с учётом способа установки — portable: самообновление,
@@ -935,6 +992,19 @@ impl Render for SettingsView {
 									.gap_2()
 									.child(copy_logs_button)
 									.child(save_logs_button),
+							)
+							.child(
+								div()
+									.flex()
+									.flex_row()
+									.items_center()
+									.gap_2()
+									.child(logging_switch)
+									.child(
+										div()
+											.text_color(muted)
+											.child(t!("settings.logging.hint")),
+									),
 							)
 							.child(
 								div()

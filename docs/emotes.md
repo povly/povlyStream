@@ -43,7 +43,7 @@ ui/views/chat_panel.rs   отрисовка готовых сегментов: �
 | `src/emotes/cache.rs` | `EmoteCache`: память + диск (`dirs::cache_dir()`), TTL 24ч |
 | `src/emotes/tokenize.rs` | `EmoteDictionary` + `segment_with_native()` — текст → сегменты |
 | `src/infrastructure/http_client.rs` | Мост gpui `HttpClient` → reqwest (§7) |
-| `src/chat/models.rs` | `NativeEmote { id, start, end }` — позиционная аннотация |
+| `src/chat/models.rs` | `NativeEmote { id, start, end, urls }` — позиционная аннотация (urls: масштабы 1x–3x, VK small/medium/large) |
 | `src/twitch/transport.rs` | Тег `emotes` → `Vec<NativeEmote>` (со сдвигом на trim) |
 | `vendor/…` | Патчи gpui: фоновая анимация GIF (§8) |
 
@@ -81,7 +81,12 @@ Rich-модели как в `chat/models.rs`: приватные поля, ва�
 - **`EmoteScope`** — ключ кеша; `file_stem()` = `global` / `channel-<id>`
   (идентификатор дезинфицируется — валидный путь на любой ОС).
 - **`NativeEmote`** (в `chat/models.rs`) — позиционная аннотация родного
-  смайла: `id` + диапазон символов `[start, end)` в тексте сообщения.
+  смайла: `id` (ключ кеша; у VK — uuid смайла) + диапазон символов
+  `[start, end)` в тексте сообщения + `urls` — прямые ссылки по масштабам
+  `1x..=3x` (YouTube emoji-runs, Kick; VK — small/medium/large = 28/56/112 px,
+  официальные требования VK Play Live; смена 2026-12-24: раньше VK-смайлы
+  рендерились из small — мыло на HiDPI, репорт «некачественно для вклайв»).
+  Без URL (Twitch) — шаблон CDN `1x–3x` по id.
 
 ## 5. Провайдеры
 
@@ -96,6 +101,9 @@ Rich-модели как в `chat/models.rs`: приватные поля, ва�
 
 Общие правила: битые записи (пустой код/id) — WARN и пропуск (один кривой
 смайл не роняет набор); HTTP/JSON ошибки — ERROR и `EmoteError::Provider`.
+Исключение — **404 канального набора**: у канала просто нет смайлов у
+провайдера (репорт 2026-12-24: канал без BTTV/FFZ спамил ERROR на каждое
+сообщение) — INFO и пустой набор (кеш, без повторных запросов). Порядок
 FFZ использует **реальные пути** из ответа (гарантированно существующие файлы),
 шаблон CDN — только fallback. Дедупликация кодов: при одинаковых кодах у
 провайдеров остаётся первый по порядку наборов.

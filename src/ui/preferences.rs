@@ -66,6 +66,10 @@ pub struct ChatPrefs {
 	/// Размер текста сообщений.
 	#[serde(default)]
 	pub text_size: ChatTextSize,
+	/// Скрывать ботов (запрос 2026-12-24): строки авторов с «bot» в
+	/// логине/имени (nightbot, streamelements, …) не показываются в чате.
+	#[serde(default)]
+	pub hide_bots: bool,
 }
 
 fn preference_path() -> Option<std::path::PathBuf> {
@@ -147,6 +151,8 @@ pub struct ChatRenderPrefs {
 	pub mention_nicks: Vec<String>,
 	/// Размер текста тела сообщения в px.
 	pub text_px: f32,
+	/// Скрывать ботов (запрос 2026-12-24): строки с «bot» в логине/имени.
+	pub hide_bots: bool,
 }
 
 impl Default for ChatRenderPrefs {
@@ -154,6 +160,7 @@ impl Default for ChatRenderPrefs {
 		Self {
 			mention_nicks: Vec::new(),
 			text_px: ChatTextSize::default().px(),
+			hide_bots: false,
 		}
 	}
 }
@@ -168,6 +175,7 @@ pub fn chat_render_prefs(cx: &App) -> ChatRenderPrefs {
 		.map(|global| ChatRenderPrefs {
 			mention_nicks: Vec::new(),
 			text_px: global.prefs.read(cx).text_size.px(),
+			hide_bots: global.prefs.read(cx).hide_bots,
 		})
 		.unwrap_or_default();
 	if let Some(state) = cx.try_global::<StateGlobal>() {
@@ -220,6 +228,7 @@ mod tests {
 		let path = temp_prefs_path("roundtrip");
 		let prefs = ChatPrefs {
 			text_size: ChatTextSize::Large,
+			hide_bots: false,
 		};
 		write_to(&path, &prefs);
 		let loaded = read_from(&path);

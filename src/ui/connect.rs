@@ -28,6 +28,7 @@ use rust_i18n::t;
 use crate::app::{HubGlobal, TokioGlobal};
 use crate::chat::hub::{ConnectionKey, HubError, TransportFactory};
 use crate::state::StateGlobal;
+use crate::ui::connections::SavedConnections;
 use crate::ui::main::BaseRender;
 use crate::ui::platforms::{LinkState, Platform};
 use crate::ui::views::chat_panel::PanelColors;
@@ -39,15 +40,21 @@ pub struct ConnectView {
 	root: WeakEntity<BaseRender>,
 	/// Поля «канал» каждой платформы (ленивые: `InputState` требует window).
 	pub(crate) channel_inputs: [Option<Entity<InputState>>; Platform::ALL.len()],
+	/// Сохранённые каналы (`connections.json`, репорт 2026-12-24: ник
+	/// пропадал при повторном открытии окна) — предзаполнение инпутов
+	/// при создании. Читается один раз на окно.
+	saved: SavedConnections,
 }
 
 impl ConnectView {
 	/// Создание без сети и без window: инпуты — лениво в render.
 	pub fn new(root: WeakEntity<BaseRender>) -> Self {
+		let saved = crate::ui::connections::load();
 		tracing::debug!("[ui.connect] view окна подключения создан");
 		Self {
 			root,
 			channel_inputs: Default::default(),
+			saved,
 		}
 	}
 }
@@ -57,9 +64,15 @@ impl Render for ConnectView {
 		// 1. Ленивые инпуты: InputState требует window, который есть только здесь.
 		for (idx, platform) in Platform::ALL.iter().enumerate() {
 			if self.channel_inputs[idx].is_none() {
-				self.channel_inputs[idx] = Some(
-					cx.new(|cx| InputState::new(window, cx).placeholder(platform.placeholder())),
-				);
+				let input = cx.new(|cx| {
+					InputState::new(window, cx).placeholder(platform.placeholder())
+				});
+				// Репорт 2026-12-24: ник пропадал при повторном открытии окна —
+				// предзаполняем сохранённым каналом (connections.json).
+				if let Some(channel) = self.saved.channel(*platform) {
+					input.update(cx, |state, cx| state.set_value(channel, window, cx));
+				}
+				self.channel_inputs[idx] = Some(input);
 			}
 		}
 
@@ -369,6 +382,10 @@ fn connect_button(
 					);
 					return;
 				}
+				// Репорт 2026-12-24: канал запоминается при подключении —
+				// подставляется при следующем открытии окна и перезапуске
+				// (connections.json). Disconnect значение не трогает.
+				crate::ui::connections::save_channel(platform, &channel);
 				let key = ConnectionKey::new(platform, channel.clone());
 				let factory = transport_factory(platform, &channel);
 

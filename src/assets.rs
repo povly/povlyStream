@@ -80,6 +80,8 @@ mod tests {
 			"icons/plug-zap.svg",
 			// Метка бота в истории карточки зрителя (Task 13).
 			"icons/bot.svg",
+			// Строка цитаты ответа VK (реплай, запрос 2026-12-24).
+			"icons/corner-up-left.svg",
 		] {
 			let resolved = AppAssets.load(path).expect("load не должен ошибаться");
 			assert!(

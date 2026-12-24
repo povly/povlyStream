@@ -8,7 +8,7 @@ use gpui_kit::{Entity, Global};
 use rust_i18n::t;
 
 use crate::chat::models::{
-	Badge, BadgeSet, ChatEvent, MessageHighlight, NativeEmote, resolve_badge_image,
+	Badge, BadgeSet, ChatEvent, MessageHighlight, NativeEmote, ReplyContext, resolve_badge_image,
 };
 use crate::emotes::tokenize::{EmoteDictionary, MessageSegment, segment_with_native};
 use crate::twitch::eventsub::SuspiciousStatus;
@@ -72,6 +72,9 @@ pub struct ChatMessageView {
 	/// Заметные события строки (запрос 2026-12-21): подсветка + плашки
 	/// справа наверху («Первое сообщение», «Возвращается», чир).
 	pub highlights: Vec<MessageHighlight>,
+	/// Цитата ответа (запрос 2026-12-24: реплай VK — строка над текстом,
+	/// как в веб-чате VK); `None` — обычное сообщение.
+	pub reply: Option<ReplyContext>,
 }
 
 impl ChatMessageView {
@@ -249,6 +252,7 @@ impl AppState {
 		badges: Vec<Badge>,
 		highlights: Vec<MessageHighlight>,
 		message_id: Option<String>,
+		reply: Option<ReplyContext>,
 	) -> Arc<ChatMessageView> {
 		let segments = segment_with_native(&self.emote_dictionary, &text, &native_emotes);
 		// id из отдельного счётчика: после prune длина вектора уникальности
@@ -273,6 +277,7 @@ impl AppState {
 			superchat: None,
 			highlights,
 			message_id,
+			reply,
 		})
 	}
 
@@ -323,6 +328,7 @@ impl AppState {
 			badges: Vec::new(),
 			superchat: Some(SuperChatChip { amount, color }),
 			highlights: Vec::new(),
+			reply: None,
 		};
 		self.push_message(view)
 	}
@@ -592,6 +598,7 @@ impl AppState {
 					// Task 17: платформенный id — ключ реального удаления
 					// (Twitch CLEARMSG, Kick MessageDeleted) — сразу в вьюху.
 					m.id().map(str::to_owned),
+					m.reply().cloned(),
 				));
 			}
 			ChatEvent::System {
@@ -618,6 +625,7 @@ impl AppState {
 					Vec::new(),
 					Vec::new(),
 					Vec::new(),
+					None,
 					None,
 				));
 			}
@@ -667,6 +675,7 @@ impl AppState {
 					Vec::new(),
 					Vec::new(),
 					Vec::new(),
+					None,
 					None,
 				));
 			}

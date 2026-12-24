@@ -49,6 +49,8 @@ chat:
     jump_to_latest: "Jump to latest"
   author:
     system: "⚙ system"
+  reply:
+    deleted: "Message deleted"
   role:
     broadcaster: "Broadcaster (channel owner)"
     moderator: "Moderator"
@@ -177,6 +179,7 @@ settings:
       small: "Small"
       normal: "Normal"
       large: "Large"
+    hide_bots_hint: "Hide bots in chat (nightbot, streamelements etc. — «bot» in nick)"
   overlay:
     status_listening: "✅ Running: http://127.0.0.1:%{port}"
     status_disabled: "⬤ Server off"
@@ -203,6 +206,12 @@ settings:
     save_button: "Save logs to file"
     save_done: "Logs saved: %{path}"
     save_failed: "Failed to save logs: %{err}"
+  logging:
+    hint: "Logging (enable for bug reports). Applies instantly, no restart; stored in logging.json"
+    changed: "Logging: %{state}"
+    state_on: "on"
+    state_off: "off"
+    rust_log_override: "RUST_LOG is set — it overrides this switch"
   contacts:
     issues: "GitHub Issues — report a problem"
     telegram: "Telegram — contact the author"

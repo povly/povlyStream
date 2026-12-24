@@ -1911,7 +1911,7 @@ mod tests {
 		assert_eq!(native.len(), 1);
 		assert_eq!((native[0].start, native[0].end), (0, 9));
 		assert_eq!(
-			native[0].url.as_deref(),
+			native[0].url_at(1),
 			Some("https://files.kick.com/emotes/emote-abc/fullsize")
 		);
 	}
