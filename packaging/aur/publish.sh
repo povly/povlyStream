@@ -134,7 +134,10 @@ update_variant() {
 		chown -R "$(id -u):$(id -g)" /work >/dev/null 2>&1 || true
 	# .SRCINFO лежит в клоне: grep — с явным путём (cwd после субшелла — репо-корень,
 	# там .SRCINFO нет: «No such file or directory» → ложный skip, репорт 2026-12-23).
-	if ! grep -q "^pkgver = $VERSION$" "$clone/.SRCINFO"; then
+	# .SRCINFO: поля пакета идут с таб-отступом — якорь ^ никогда не
+	# совпадал (фидбек 2026-12-24: все варианты skip, пакеты не
+	# обновлялись с ручной подачи). Без якорей: строка pkgver = X уникальна.
+	if ! grep -q "pkgver = $VERSION" "$clone/.SRCINFO"; then
 		notice "AUR $pkg: .SRCINFO без pkgver = $VERSION — skip"
 		return 0
 	fi
