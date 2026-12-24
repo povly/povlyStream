@@ -87,7 +87,7 @@ jobs:
             rustflags: -C target-cpu=apple-m1
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -299,7 +299,7 @@ jobs:
           # корень, чтобы попало в артефакт релиза.
           Copy-Item "windows/$staging-setup.exe" -Destination .
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist-${{ matrix.target }}
           path: |
@@ -321,9 +321,9 @@ jobs:
     steps:
       # checkout ДО download-artifact: checkout делает git clean и
       # затёр бы скачанный каталог dist (ловушка №1 GitHub Actions).
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: dist-*
           merge-multiple: true
