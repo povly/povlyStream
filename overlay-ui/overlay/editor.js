@@ -42,6 +42,7 @@
 			sec: 'сек',
 			emoteScale: 'Масштаб смайлов',
 			platIcons: 'Иконки платформ',
+			demo: 'Демо-сообщения (пока чат не подключён)',
 			appearance: 'Появление',
 			'anim.fade': 'Плавно (fade)',
 			'anim.none': 'Без анимации',
@@ -81,6 +82,7 @@
 			sec: 'sec',
 			emoteScale: 'Emote scale',
 			platIcons: 'Platform icons',
+			demo: 'Demo messages (until real chat)',
 			appearance: 'Appearance',
 			'anim.fade': 'Smooth (fade)',
 			'anim.none': 'No animation',
@@ -137,6 +139,7 @@
 			style[key] = kind === 'num' ? Number(el.value) || 0 : el.value;
 		}
 		style.show_platform_badges = $('show_platform_badges').checked;
+		style.demo = $('demo_messages').checked;
 		style.animation = $('animation').value;
 		style.hide_after_sec = $('hide_enabled').checked
 			? (Number($('hide_after_sec').value) || null)
@@ -164,6 +167,7 @@
 		}
 		$('emote_scale').value = String(Number(style.emote_scale) || 2);
 		$('show_platform_badges').checked = !!style.show_platform_badges;
+		$('demo_messages').checked = style.demo !== false;
 		$('animation').value = style.animation || 'Fade';
 		const hide = style.hide_after_sec != null;
 		$('hide_enabled').checked = hide;

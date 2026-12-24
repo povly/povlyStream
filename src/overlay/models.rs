@@ -212,6 +212,11 @@ pub struct OverlayStyle {
 	/// Бейджи платформ слева от ника (иконка Twitch/YouTube/Kick/VK).
 	#[serde(default = "default_true")]
 	pub show_platform_badges: bool,
+	/// Демо-сообщения, пока реальных нет (фидбек 2026-12-24: «в OBS
+	/// пусто, можно демо галочку?»). Первое настоящее сообщение
+	/// вытесняет демо-набор на странице.
+	#[serde(default = "default_true")]
+	pub demo: bool,
 	/// Анимация появления новых сообщений.
 	#[serde(default)]
 	pub animation: MessageAnimation,
@@ -280,6 +285,7 @@ impl Default for OverlayStyle {
 			hide_after_sec: default_hide_after(),
 			emote_scale: default_emote_scale(),
 			show_platform_badges: default_true(),
+			demo: default_true(),
 			animation: MessageAnimation::default(),
 			chat_bg: String::new(),
 			app_theme: String::new(),
@@ -729,6 +735,7 @@ mod tests {
 				hide_after_sec: None,
 				emote_scale: 4,
 				show_platform_badges: false,
+				demo: false,
 				animation: MessageAnimation::None,
 				chat_bg: String::new(),
 				app_theme: String::new(),

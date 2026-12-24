@@ -26,6 +26,7 @@
 		hide_after_sec: null,
 		emote_scale: 2,
 		show_platform_badges: true,
+		demo: true,
 		animation: 'Fade',
 		chat_bg: '',
 	};
@@ -119,6 +120,9 @@
 		root.setProperty('--ov-accent', style.accent_mode === 'Monochrome'
 			? (style.theme === 'Light' ? '#666' : '#aaa')
 			: PLATFORM_COLORS.twitch);
+		// Смайлы: масштаб из стиля задаёт размер (2x = 28px) и качество URL.
+		const emoteScale = Math.max(1, Math.min(4, Number(style.emote_scale) || 2));
+		root.setProperty('--ov-emote-size', (emoteScale * 14) + 'px');
 		chatEl.classList.toggle('mono', style.accent_mode === 'Monochrome');
 		chatEl.classList.toggle('anim-fade', style.animation === 'Fade');
 		chatEl.classList.toggle('dir-bottom-up', style.direction !== 'TopDown');
@@ -132,6 +136,7 @@
 		// Перерисовка существующих строк: флаги вида (бейджи/иконки)
 		// применяются и к уже показанным сообщениям.
 		if (rendered.length) renderAll();
+		syncDemo();
 	}
 
 	// Пластина: тёмная/светлая с непрозрачностью из стиля (rgb без альфы
@@ -364,14 +369,23 @@
 			case 'init':
 				chatEl.replaceChildren();
 				rendered.length = 0;
+				demoActive = false;
 				applyStyle(push.style || {}, push.palette || null);
 				for (const m of push.history || []) renderMessage(m);
+				syncDemo();
 				break;
 			case 'message':
+				if (demoActive) {
+					for (const el of [...chatEl.children]) {
+						if (el.dataset.demo === '1') el.remove();
+					}
+					demoActive = false;
+				}
 				renderMessage(push.message || {});
 				break;
 			case 'style':
 				applyStyle(push.style || {}, push.palette || null);
+				syncDemo();
 				break;
 			case 'status':
 				// v1: статусы не рисуем; кадр игнорируем (карта активных
@@ -462,6 +476,53 @@
 			badges: [{ kind: 'broadcaster', url: PREVIEW_BADGES.broadcaster, title: 'Стример (владелец канала)' }],
 			highlights: [{ kind: 'cheer', bits: 500 }],
 		}));
+	}
+
+
+	// ─── Демо-набор, пока реальных сообщений нет (фидбек 2026-12-24:
+	// «в OBS пусто — демо галочку»). Первое реальное сообщение
+	// вытесняет демо-строки; галочка в редакторе управляет флагом. ───
+	let demoActive = false;
+	function hasReal() {
+		return rendered.some((p) => !p.demo);
+	}
+	function demoPayloads() {
+		const emote = (i) => ({
+			type: 'emote',
+			code: ['Kappa', 'LUL'][i],
+			url: fakeEmote(['K', 'L'][i], 200 + i * 80),
+		});
+		return [
+			{ platform: 'twitch', channel: 'demo', author: 'ДемоЗритель', color: PLATFORM_COLORS.twitch,
+				time: '12:00', system: false, accent: false, message_id: 'demo-1', badges: [],
+				superchat: null, highlights: [], demo: true,
+				segments: [{ type: 'text', text: 'Привет! Это демо — подключи чат и оно оживёт ' }, emote(0)] },
+			{ platform: 'kick', channel: 'demo', author: 'ДемоМодератор', color: PLATFORM_COLORS.kick,
+				time: '12:01', system: false, accent: false, message_id: 'demo-2',
+				badges: [{ kind: 'moderator', url: '/badge/moderator', title: 'Модератор' }],
+				superchat: null, highlights: [], demo: true,
+				segments: [{ type: 'text', text: 'Тут будут настоящие сообщения зрителей' }, emote(1)] },
+			{ platform: 'youtube', channel: 'demo', author: '', color: null,
+				time: '12:02', system: true, accent: false, message_id: null, badges: [],
+				superchat: null, highlights: [], demo: true,
+				segments: [{ type: 'text', text: '⚙ Демо-режим: настрой стиль в редакторе' }] },
+		];
+	}
+	function syncDemo() {
+		if (previewMode) return; // в превью редактора — свой тестовый набор
+		const demoOn = style.demo !== false;
+		if (!demoOn || hasReal()) {
+			if (demoActive) {
+				for (const el of [...chatEl.children]) {
+					if (el.dataset.demo === '1') el.remove();
+				}
+				demoActive = false;
+			}
+			return;
+		}
+		if (demoActive) return;
+		demoActive = true;
+		for (const p of demoPayloads()) renderMessage(p);
 	}
 
 	// Стиль от родителя-редактора (same-origin iframe): применяется
