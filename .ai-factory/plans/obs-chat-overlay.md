@@ -80,14 +80,14 @@ Meaning preservation: PASS — все требования перенесены 
 
 ### Фаза 2: Сервер и мост данных
 
-- [ ] Task 4: Публичный аксессор ассетов + каркас страницы оверлея (depends on 3)
+- [x] Task 4: Публичный аксессор ассетов + каркас страницы оверлея (depends on 3)
   - `src/assets.rs`: `Embedded` сейчас приватный → добавить `pub fn read(path: &str) -> Option<Cow<'static, [u8]>>` (+ mime по расширению — в сервере); расширить существующий тест резолва путями `overlay/index.html`, `overlay/presets/dark-classic.json`
   - Каркас `assets/overlay/`: `index.html`, `editor.html`, `overlay.css`, `overlay.js`, `editor.css`, `editor.js` — минимальные заглушки (заполнение в Фазах 3–4), `assets/overlay/presets/*.json` из Task 3
   - LOGGING REQUIREMENTS: n/a (статические ресурсы); тест резолва путей обязателен
   - Files: src/assets.rs, assets/overlay/*
   - Evidence: разведка src/assets.rs (rust-embed, `Embedded::get` возвращает `&'static [u8]`)
 
-- [ ] Task 5: Шина событий `OverlayEvent` + публикация из UI-pump (depends on 1, 2)
+- [x] Task 5: Шина событий `OverlayEvent` + публикация из UI-pump (depends on 1, 2)
   - Решение зафиксировано: нормализация остаётся в `AppState::apply` (один раз); сервер НЕ повторяет токенизацию; хаб и mpsc-канал хаба не трогаются. Альтернатива «mpsc → broadcast raw ChatEvent» отклонена (дубль нормализации + правки hub.rs)
   - `src/overlay/models.rs`: `enum OverlayEvent { Message(Arc<ChatMessageView>), Status { platform: Platform, channel: String, online: bool } }` (Clone, Send)
   - `src/state/mod.rs`: `AppState::apply` возвращает созданные `Vec<Arc<ChatMessageView>>` (маленький рефактор сигнатуры; точки вызова обновить)
@@ -98,7 +98,7 @@ Meaning preservation: PASS — все требования перенесены 
   - Files: src/overlay/models.rs, src/state/mod.rs, src/ui/main.rs, src/app/mod.rs
   - Evidence: разведка src/state (snapshot/apply/ChatMessageView, segments с URL), src/chat/hub (один mpsc, один потребитель); .ai-factory/ARCHITECTURE.md («state потребляет ChatEvent»)
 
-- [ ] Task 6: HTTP+WS-сервер axum в `src/overlay/server.rs` (depends on 4, 5)
+- [x] Task 6: HTTP+WS-сервер axum в `src/overlay/server.rs` (depends on 4, 5)
   - `Cargo.toml`: `axum` (с ws-feature; hyper/tower уже транзитивно через reqwest)
   - Роуты: `GET /overlay` → index.html; `GET /editor` → editor.html; `GET /assets/overlay/*` → встроенные байты (mime по расширению); `GET /ws` → WS-upgrade; `GET /api/prefs` → OverlayPrefs JSON; `POST /api/prefs` → валидация → `prefs::save` → WS-push Style всем клиентам; `GET /api/presets` → список; `POST /api/presets` → save_user_preset; `GET /api/health`
   - Состояние `Arc<ServerState>`: подписка на broadcast<OverlayEvent>, кольцевой буфер истории `VecDeque<Arc<ChatMessageView>>` (cap 100), карта статусов `HashMap<(Platform, String), bool>`, список WS-клиентов (per-client mpsc)
@@ -113,7 +113,9 @@ Meaning preservation: PASS — все требования перенесены 
 
 ### Фаза 3: Страница оверлея
 
-- [ ] Task 7: Рендер чата на странице `/overlay` (depends on 6)
+- [x] Task 7: Рендер чата на странице `/overlay` (depends on 6)
+  <!-- итерации фидбека 2026-12-24: коммиты cf0cec5..последний (см. git log),
+       включая плоские строки «как в приложении», кеш-превью и Vite dev-тулинг -->
   - `overlay.js`: WS connect `ws://127.0.0.1:<порт>/ws`; авто-reconnect с backoff (1с → 30с) — переживает перезапуск Browser Source OBS; обработка init/message/status/style
   - Шрифты: web-safe стеки + ленивое подключение Google Fonts (`<link>` c `display=swap`, веса 400/700) для Roboto/OpenSans/Inter — только когда такой шрифт выбран; SystemUi/Arial без CDN (дополнение пользователя 2026-12-24 «если в системе нет — от гугла»)
   - Рендер: author с цветом из payload (fallback — платформенный акцент), бейджи платформ (SVG из `assets/icons/` через `/assets/...`), сегменты Text/Emote (`<img>`, масштаб по `emote_scale`, GIF работают), системные сообщения приглушённо, superchat/highlight акцентирование, время
@@ -135,7 +137,7 @@ Meaning preservation: PASS — все требования перенесены 
   - Files: assets/overlay/editor.html, assets/overlay/editor.js, assets/overlay/editor.css
   - Evidence: Original Request (2)(4); выбор пользователя «HTML-редактор, WYSIWYG»
 
-- [ ] Task 9: Интеграционный тест цикла «правка → сохранение → live-применение» (depends on 8)
+- [x] Task 9: Интеграционный тест цикла «правка → сохранение → live-применение» (depends on 8)
   - `#[tokio::test]`: сервер на 127.0.0.1:0 с temp-dir prefs; POST /api/prefs с изменённым стилем → файл содержит новые значения; подключённый WS-клиент получает push `{ type: "style" }` с новыми значениями; POST /api/presets → пресет появился в GET /api/presets и на диске в каталоге пользователя
   - LOGGING REQUIREMENTS: тестовый прогон через tracing (уровень по умолчанию), ассерты на JSON-содержимое
   - Files: src/overlay/server.rs (секция tests)
@@ -143,7 +145,7 @@ Meaning preservation: PASS — все требования перенесены 
 
 ### Фаза 5: Настройки в приложении
 
-- [ ] Task 10: Секция «OBS-оверлей» в настройках + управление сервером (depends on 6)
+- [x] Task 10: Секция «OBS-оверлей» в настройках + управление сервером (depends on 6)
   - `src/ui/settings.rs`: `overlay_section` по образцу `chat_section`: статус-строка (Listening: «Работает: http://127.0.0.1:{port}» / «Выключен» / «Ошибка: {причина}» — из OverlayGlobal), `Input` порт (кнопка «Применить» → валидация → prefs.save + restart сервера), `Switch` «Запускать сервер оверлея» (server_enabled → старт/стоп), `Button` «Открыть редактор» (`infrastructure::opener::open_in_browser("http://127.0.0.1:{port}/editor")`), `Button` «Скопировать URL оверлея» (gpui clipboard + `push_notification(Success)`)
   - `src/overlay/server.rs`: API restart (shutdown + respawn с новым портом) для смены порта без перезапуска приложения
   - `src/app/mod.rs`: условный старт при загрузке prefs (server_enabled)
@@ -169,10 +171,22 @@ Meaning preservation: PASS — все требования перенесены 
   - Evidence: чеклист синхронизации из AGENTS.md («Синхронизация дублирующейся информации») и разведки доков
 
 ## Commit Plan
-- **Commit 1** (после задач 1–3): "feat(overlay): модели стилей, overlay.json и пресеты тем"
-- **Commit 2** (после задач 4–5): "feat(overlay): ассеты страницы и шина событий из UI-pump"
+- **Commit 1** (после задач 1–4; объединено с первой половиной группы 2 по решению пользователя 2026-12-24): "feat(overlay): фундамент оверлея — модели стиля, overlay.json и пресеты тем"
+  <!-- aif:commit-receipt:start id="classic-1" -->
+  {"task_id":"classic-1","state":"verified","pre_head":"89feb757dbd5d353c7e8d4c92f7ee90019aacfc1","commit":"cf0cec5d9417d030f4be2d0d0f1f75c6d492be64","manifest_paths":[".ai-factory/plans/obs-chat-overlay.md","assets/overlay/* (11)","src/assets.rs","src/main.rs","src/overlay/* (4)"],"note":"17 files, +1320; merge-base --is-ancestor ok"}
+  <!-- aif:commit-receipt:end id="classic-1" -->
+- **Commit 2** (после задачи 5): "feat(overlay): шина событий из UI-pump"
+  <!-- aif:commit-receipt:start id="classic-2" -->
+  {"task_id":"classic-2","state":"verified","pre_head":"af58924961974e6f4a4284b0eab323ba3c9f367f","manifest_paths":["src/overlay/models.rs","src/state/mod.rs","src/ui/main.rs","src/app/mod.rs"]}
+  <!-- aif:commit-receipt:end id="classic-2" -->
 - **Commit 3** (после задачи 6): "feat(overlay): локальный HTTP+WS-сервер для OBS"
+  <!-- aif:commit-receipt:start id="classic-3" -->
+  {"task_id":"classic-3","state":"verified","pre_head":"d6038175825ab0ba07187b1957cbd9a6ed81e8b4","manifest_paths":["Cargo.toml","Cargo.lock","src/overlay/* (5)","src/app/mod.rs","assets/overlay/index.html","assets/overlay/editor.html"]}
+  <!-- aif:commit-receipt:end id="classic-3" -->
 - **Commit 4** (после задачи 7): "feat(overlay): страница оверлея с live-обновлениями и reconnect"
+  <!-- aif:commit-receipt:start id="classic-4" -->
+  {"task_id":"classic-4","state":"verified","pre_head":"735c4d4","manifest_paths":["assets/overlay/overlay.css","assets/overlay/overlay.js","vite.config.js","package.json","bun.lock",".gitignore"]}
+  <!-- aif:commit-receipt:end id="classic-4" -->
 - **Commit 5** (после задач 8–9): "feat(overlay): редактор стилей с пресетами и живым превью"
 - **Commit 6** (после задачи 10): "feat(ui): секция OBS-оверлея в настройках"
 - **Commit 7** (после задачи 11): "docs: документация OBS-оверлея и синхронизация контекста"

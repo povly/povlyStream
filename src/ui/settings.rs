@@ -13,13 +13,19 @@
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{
-	Theme, ThemeMode, TitleBar, WindowExt, button::Button, label::Label,
-	notification::NotificationType, switch::Switch,
+	Theme, ThemeMode, TitleBar, WindowExt,
+	button::Button,
+	input::{Input, InputState},
+	label::Label,
+	notification::NotificationType,
+	switch::Switch,
 };
 use gpui_kit::*;
 use rust_i18n::t;
 
+use crate::app::TokioGlobal;
 use crate::infrastructure::updater;
+use crate::overlay::server::{OverlayGlobal, ServerStatus};
 use crate::ui::theme;
 
 /// View окна настроек.
@@ -31,6 +37,9 @@ pub struct SettingsView {
 	latest_version: Option<String>,
 	/// Идёт сетевая операция обновления — кнопки блокируются.
 	update_busy: bool,
+	/// Инпут порта оверлея — лениво в render (InputState требует
+	/// window; паттерн инпута чата в main.rs).
+	overlay_port_input: Option<gpui_kit::Entity<InputState>>,
 }
 
 impl SettingsView {
@@ -40,6 +49,7 @@ impl SettingsView {
 			dark: true,
 			latest_version: None,
 			update_busy: false,
+			overlay_port_input: None,
 		}
 	}
 }
@@ -51,7 +61,7 @@ impl Default for SettingsView {
 }
 
 impl Render for SettingsView {
-	fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let theme_colors = &cx.theme().colors;
 		let (background, foreground, muted, link, link_hover) = (
 			theme_colors.background,
@@ -62,6 +72,191 @@ impl Render for SettingsView {
 		);
 
 		let view = cx.entity();
+
+		// OBS-оверлей (Plan Task 10): статус сервера, порт, тумблер и
+		// кнопки редактора/URL. Глобал зарегистрирован всегда (app::run).
+		// Чтение глобала — в scoped-блоке: дальше нужен &mut cx (создание
+		// InputState и клонирование entity).
+		let (overlay_status, overlay_prefs, overlay_prefs_entity) = {
+			let global = cx.try_global::<OverlayGlobal>();
+			match global {
+				Some(global) => (
+					Some(global.status.lock().unwrap().clone()),
+					Some(global.prefs.read(cx).clone()),
+					Some(global.prefs.clone()),
+				),
+				None => (None, None, None),
+			}
+		};
+		let (overlay_enabled, overlay_port) = overlay_prefs
+			.as_ref()
+			.map(|p| (p.server_enabled, p.port))
+			.unwrap_or((false, crate::overlay::models::DEFAULT_PORT));
+		let overlay_status_text = match overlay_status {
+			Some(ServerStatus::Listening { port }) => {
+				t!("settings.overlay.status_listening", port = port).to_string()
+			}
+			Some(ServerStatus::Failed(err)) => {
+				t!("settings.overlay.status_failed", error = err).to_string()
+			}
+			_ => t!("settings.overlay.status_disabled").to_string(),
+		};
+
+		// Инпут порта: создаётся лениво (InputState требует window —
+		// паттерн инпута чата в main.rs), значение — текущий порт.
+		let overlay_port_input = match self.overlay_port_input.clone() {
+			Some(entity) => entity,
+			None => {
+				let entity = cx.new(|cx| InputState::new(window, cx));
+				entity.update(cx, |state, cx| {
+					state.set_value(&overlay_port.to_string(), window, cx)
+				});
+				self.overlay_port_input = Some(entity.clone());
+				entity
+			}
+		};
+
+		// Замыкания не захватывают внешний window (кнопки требуют 'static):
+		// у каждого — свой параметр window, глобал — через клон entity.
+		let overlay_switch = Switch::new("overlay-enabled")
+			.checked(overlay_enabled)
+			.on_click({
+				let prefs_entity = overlay_prefs_entity.clone();
+				move |checked, window, cx| {
+					let Some(prefs_entity) = prefs_entity.clone() else {
+						return;
+					};
+					let mut new_prefs = prefs_entity.read(cx).clone();
+					new_prefs.server_enabled = *checked;
+					prefs_entity.update(cx, |p, _| *p = new_prefs.clone());
+					crate::overlay::server::apply_from_global(cx);
+					window.push_notification(
+						(
+							NotificationType::Success,
+							t!("settings.overlay.port_applied"),
+						),
+						cx,
+					);
+					for handle in cx.windows() {
+						let _ = handle.update(cx, |_, window, _| window.refresh());
+					}
+				}
+			});
+
+		let port_apply_button = Button::new("overlay-port-apply")
+			.label(t!("settings.overlay.apply"))
+			.on_click({
+				let prefs_entity = overlay_prefs_entity.clone();
+				let port_input = overlay_port_input.clone();
+				move |_, window, cx| {
+					let Some(prefs_entity) = prefs_entity.clone() else {
+						return;
+					};
+					let raw = port_input.read(cx).value().trim().to_string();
+					let Ok(new_port) = raw.parse::<u16>() else {
+						window.push_notification(
+							(NotificationType::Error, t!("settings.overlay.port_invalid")),
+							cx,
+						);
+						return;
+					};
+					if !(1024..=65535).contains(&new_port) {
+						window.push_notification(
+							(NotificationType::Error, t!("settings.overlay.port_invalid")),
+							cx,
+						);
+						return;
+					}
+					let mut new_prefs = prefs_entity.read(cx).clone();
+					if new_prefs.port == new_port {
+						return;
+					}
+					new_prefs.port = new_port;
+					prefs_entity.update(cx, |p, _| *p = new_prefs.clone());
+					crate::overlay::server::apply_from_global(cx);
+					window.push_notification(
+						(
+							NotificationType::Success,
+							t!("settings.overlay.port_applied"),
+						),
+						cx,
+					);
+					for handle in cx.windows() {
+						let _ = handle.update(cx, |_, window, _| window.refresh());
+					}
+				}
+			});
+
+		let overlay_editor_button = Button::new("overlay-open-editor")
+			.label(t!("settings.overlay.open_editor"))
+			.on_click(move |_, _window, cx| {
+				let port = cx
+					.try_global::<OverlayGlobal>()
+					.map(|g| g.prefs.read(cx).port)
+					.unwrap_or(crate::overlay::models::DEFAULT_PORT);
+				crate::infrastructure::opener::open_in_browser(&format!(
+					"http://127.0.0.1:{port}/editor"
+				));
+			});
+
+		let overlay_copy_button = Button::new("overlay-copy-url")
+			.label(t!("settings.overlay.copy_url"))
+			.on_click(move |_, window, cx| {
+				let port = cx
+					.try_global::<OverlayGlobal>()
+					.map(|g| g.prefs.read(cx).port)
+					.unwrap_or(crate::overlay::models::DEFAULT_PORT);
+				cx.write_to_clipboard(ClipboardItem::new_string(format!(
+					"http://127.0.0.1:{port}/overlay"
+				)));
+				window.push_notification(
+					(NotificationType::Success, t!("settings.overlay.copied")),
+					cx,
+				);
+			});
+
+		let overlay_section = div()
+			.flex()
+			.flex_col()
+			.gap_2()
+			.child(Label::new(overlay_status_text))
+			.child(
+				div()
+					.flex()
+					.flex_row()
+					.items_center()
+					.gap_2()
+					.child(Label::new(t!("settings.overlay.port")))
+					.child(
+						div()
+							.flex_1()
+							.min_w_0()
+							.child(Input::new(&overlay_port_input)),
+					)
+					.child(port_apply_button),
+			)
+			.child(
+				div()
+					.flex()
+					.flex_row()
+					.items_center()
+					.gap_2()
+					.child(Label::new(t!("settings.overlay.enabled")))
+					.child(overlay_switch),
+			)
+			.child(
+				div()
+					.flex()
+					.flex_row()
+					.gap_2()
+					.child(overlay_editor_button)
+					.child(overlay_copy_button),
+			)
+			.child(
+				div()
+					.text_color(muted)
+					.child(t!("settings.overlay.editor_hint")),
+			);
 
 		// Быстрый тумблер светлой/тёмной темы поверх точного выбора.
 		let view_switch = view.clone();
@@ -700,6 +895,12 @@ impl Render for SettingsView {
 							.child(grid)
 							.child(div().text_color(muted).child(t!("settings.section.chat")))
 							.child(chat_section)
+							.child(
+								div()
+									.text_color(muted)
+									.child(t!("settings.section.overlay")),
+							)
+							.child(overlay_section)
 							.child(div().text_color(muted).child(t!(
 								"settings.section.updates",
 								version = env!("CARGO_PKG_VERSION")

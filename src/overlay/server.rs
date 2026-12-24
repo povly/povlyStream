@@ -50,16 +50,65 @@ pub enum ServerStatus {
 	Failed(String),
 }
 
-/// GPUI-глобал сервера оверлея: статус для секции настроек и канал
-/// graceful-shutdown/restart (Plan Tasks 6, 10). Регистрируется в
-/// Composition Root всегда — настройки читают статус даже при
-/// `server_enabled: false`.
+/// Пути окружения сервера: конфиг, пресеты, кеш картинок, темы.
+/// Собираются в Composition Root, живут в [`OverlayGlobal`] —
+/// настройки переиспользуют их при перезапуске сервера (Plan Task 10).
+#[derive(Clone, Debug)]
+pub struct OverlayPaths {
+	pub prefs_path: PathBuf,
+	pub presets_dir: PathBuf,
+	pub cache_images_dir: Option<PathBuf>,
+	pub themes_dirs: Vec<PathBuf>,
+}
+
+/// GPUI-глобал сервера оверлея: статус для секции настроек, канал
+/// graceful-shutdown/restart, шина событий, entity конфига и пути
+/// окружения (Plan Task 10: секция настроек управляет сервером).
+/// Регистрируется в Composition Root всегда — настройки читают статус
+/// даже при `server_enabled: false`.
 pub struct OverlayGlobal {
 	pub status: Arc<Mutex<ServerStatus>>,
 	pub shutdown: Arc<Mutex<Option<watch::Sender<()>>>>,
+	pub bus: broadcast::Sender<OverlayEvent>,
+	pub prefs: gpui_kit::Entity<OverlayPrefs>,
+	pub paths: OverlayPaths,
 }
 
 impl gpui_kit::Global for OverlayGlobal {}
+
+/// Применить конфиг из глобала: сохранить overlay.json, остановить
+/// старый сервер (watch-сигнал), запустить новый при включённом
+/// тумблере. Из Composition Root при старте и из настроек при смене
+/// порта/тумблера (Plan Task 10).
+pub fn apply_from_global(cx: &mut gpui_kit::App) {
+	let global = cx.global::<OverlayGlobal>();
+	let prefs = global.prefs.read(cx).clone();
+	prefs::save(&prefs);
+	if let Ok(mut guard) = global.shutdown.lock()
+		&& let Some(tx) = guard.take()
+	{
+		let _ = tx.send(());
+	}
+	if !prefs.server_enabled {
+		*global.status.lock().unwrap() = ServerStatus::Disabled;
+		tracing::info!("[overlay.server] сервер выключен (настройки)");
+		return;
+	}
+	let (tx, rx) = tokio::sync::watch::channel(());
+	*global.shutdown.lock().unwrap() = Some(tx);
+	let runtime = cx.global::<crate::app::TokioGlobal>().0.handle().clone();
+	spawn(
+		runtime,
+		prefs,
+		global.paths.prefs_path.clone(),
+		global.paths.presets_dir.clone(),
+		global.paths.cache_images_dir.clone(),
+		global.paths.themes_dirs.clone(),
+		global.bus.clone(),
+		Arc::clone(&global.status),
+		rx,
+	);
+}
 
 /// Общее состояние сервера: конфиг (стиль для init/payload), пути
 /// (инъекция для тестов), история и статусы, каналы клиентам.
@@ -737,7 +786,7 @@ pub fn spawn(
 
 #[cfg(test)]
 mod tests {
-	use super::{OverlayGlobal, ServerState, ServerStatus, router};
+	use super::{ServerState, ServerStatus, router};
 	use crate::chat::models::Platform;
 	use crate::overlay::models::{OverlayEvent, OverlayPrefs, OverlayPreset};
 	use crate::state::ChatMessageView;
@@ -1107,9 +1156,7 @@ mod tests {
 		// Статусы уходят в настройки (Task 10) — Debug обязателен.
 		let failed = ServerStatus::Failed("порт занят".to_owned());
 		assert!(format!("{failed:?}").contains("порт занят"));
-		let _global = OverlayGlobal {
-			status: Arc::new(Mutex::new(ServerStatus::Disabled)),
-			shutdown: Arc::new(Mutex::new(None)),
-		};
+		// OverlayGlobal с Entity проверяется в gpui-контексте приложения;
+		// здесь — только статус-перечисление.
 	}
 }

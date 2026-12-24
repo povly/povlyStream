@@ -281,41 +281,36 @@ pub fn run() {
 			// статус и при server_enabled: false.
 			let overlay_prefs = crate::overlay::prefs::load();
 			crate::overlay::presets::bootstrap_default_dir();
-			let (overlay_shutdown_tx, overlay_shutdown_rx) = tokio::sync::watch::channel(());
+			let overlay_prefs_entity = cx.new(|_| overlay_prefs.clone());
 			let overlay_status = Arc::new(std::sync::Mutex::new(
 				crate::overlay::server::ServerStatus::Disabled,
 			));
+			let overlay_themes_dirs: Vec<std::path::PathBuf> = [
+				dirs::config_dir().map(|d| d.join("povly-stream").join("themes")),
+				std::env::current_dir().ok().map(|d| d.join("themes")),
+				std::env::current_exe()
+					.ok()
+					.and_then(|e| e.parent().map(|p| p.join("themes"))),
+				Some(std::path::PathBuf::from("/usr/share/povly-stream/themes")),
+			]
+			.into_iter()
+			.flatten()
+			.collect();
 			cx.set_global(crate::overlay::server::OverlayGlobal {
 				status: Arc::clone(&overlay_status),
-				shutdown: Arc::new(std::sync::Mutex::new(Some(overlay_shutdown_tx))),
+				shutdown: Arc::new(std::sync::Mutex::new(None)),
+				bus: overlay_tx.clone(),
+				prefs: overlay_prefs_entity,
+				paths: crate::overlay::server::OverlayPaths {
+					prefs_path: crate::overlay::prefs::preference_path().unwrap_or_default(),
+					presets_dir: crate::overlay::presets::user_presets_dir().unwrap_or_default(),
+					cache_images_dir: crate::emotes::images::root_dir(),
+					themes_dirs: overlay_themes_dirs.clone(),
+				},
 			});
-			if overlay_prefs.server_enabled {
-				let overlay_tokio = cx.global::<TokioGlobal>().0.handle().clone();
-				let overlay_themes_dirs = [
-					dirs::config_dir().map(|d| d.join("povly-stream").join("themes")),
-					std::env::current_dir().ok().map(|d| d.join("themes")),
-					std::env::current_exe()
-						.ok()
-						.and_then(|e| e.parent().map(|p| p.join("themes"))),
-					Some(std::path::PathBuf::from("/usr/share/povly-stream/themes")),
-				]
-				.into_iter()
-				.flatten()
-				.collect::<Vec<std::path::PathBuf>>();
-				crate::overlay::server::spawn(
-					overlay_tokio,
-					overlay_prefs,
-					crate::overlay::prefs::preference_path().unwrap_or_default(),
-					crate::overlay::presets::user_presets_dir().unwrap_or_default(),
-					crate::emotes::images::root_dir(),
-					overlay_themes_dirs,
-					overlay_tx.clone(),
-					overlay_status,
-					overlay_shutdown_rx,
-				);
-			} else {
-				tracing::debug!("[overlay.server] сервер выключен (overlay.json)");
-			}
+			// Запуск/остановка — apply_from_global(): тот же путь, что и
+			// из настроек при смене порта/тумблера (Plan Task 10).
+			crate::overlay::server::apply_from_global(cx);
 
 			// Graceful shutdown оверлея (Plan Task 6): сигнал watch-каналу
 			// — axum завершает соединения штатно (pump и serve в tokio).
