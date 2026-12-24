@@ -195,6 +195,7 @@ pub(crate) fn router(state: Arc<ServerState>) -> Router {
 	Router::new()
 		.route("/overlay", get(overlay_page))
 		.route("/editor", get(editor_page))
+		.route("/favicon.ico", get(favicon))
 		.route("/assets/overlay/{*rest}", get(asset))
 		.route("/assets/icons/{*rest}", get(icon))
 		.route("/cache-images/{*rest}", get(cache_image))
@@ -217,6 +218,12 @@ async fn overlay_page() -> Response {
 
 async fn editor_page() -> Response {
 	serve_key("overlay/editor.html")
+}
+
+/// Иконка приложения во вкладке браузера (страницы оверлея/редактора
+/// открываются как отдельные вкладки — без favicon шумный 404).
+async fn favicon() -> Response {
+	serve_key("icon/povly-stream.ico")
 }
 
 async fn asset(Path(rest): Path<String>) -> Response {
