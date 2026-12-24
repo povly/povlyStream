@@ -174,7 +174,7 @@ html, body {
 	flex-shrink: 0;
 	background: var(--hl);
 }
-.msg.highlighted .content { padding: 3px 10px 10px; }
+.msg.highlighted .content { padding: 3px 10px 5px; } /* снизу меньше (фидбек 2026-12-24) */
 
 /* Плашки хайлайтов — колонка справа (flex-сосед контента). */
 .msg .hl-col {
