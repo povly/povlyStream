@@ -321,7 +321,10 @@ jobs:
     steps:
       # checkout ДО download-artifact: checkout делает git clean и
       # затёр бы скачанный каталог dist (ловушка №1 GitHub Actions).
+      # fetch-depth 0 — нужны все теги для ссылки сравнения в теле релиза.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - uses: actions/download-artifact@v8
         with:
@@ -347,14 +350,23 @@ jobs:
           python3 packaging/website/make_latest.py "$repo" "$tag" "$base" "$published" > dist/latest.json
           python3 -c "import json,sys; json.load(open('dist/latest.json'))" && echo "latest.json валиден"
 
-      # Тело релиза: статичный шаблон (как выбрать сборку) + описание
-      # релиза из docs/release-notes/<тег>.md, если файл заведён.
+      # Тело релиза: docs/release-notes/<тег>.md («что сделали») +
+      # автоматическая ссылка сравнения «предыдущий тег → текущий».
       - name: Build release body
+        env:
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
         run: |
-          cp packaging/RELEASE_TEMPLATE.md dist/body.md
-          notes="docs/release-notes/${{ github.ref_name }}.md"
+          body="dist/body.md"
+          notes="docs/release-notes/${TAG}.md"
           if [ -f "$notes" ]; then
-            { echo; echo "---"; echo; cat "$notes"; } >> dist/body.md
+            cp "$notes" "$body"
+          else
+            echo "_Описание релиза не добавлено ($notes)._" > "$body"
+          fi
+          prev="$(git tag --sort=-creatordate | grep -E '^v[0-9]+(\.[0-9]+){1,3}$' | grep -vx "$TAG" | head -1 || true)"
+          if [ -n "$prev" ]; then
+            { echo; echo "**Full Changelog**: https://github.com/$REPO/compare/$prev...$TAG"; } >> "$body"
           fi
 
       - name: Publish release
