@@ -296,6 +296,7 @@ pub fn run() {
 					overlay_prefs,
 					crate::overlay::prefs::preference_path().unwrap_or_default(),
 					crate::overlay::presets::user_presets_dir().unwrap_or_default(),
+					crate::emotes::images::root_dir(),
 					overlay_tx.clone(),
 					overlay_status,
 					overlay_shutdown_rx,

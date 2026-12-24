@@ -71,6 +71,10 @@ pub(crate) struct ServerState {
 	/// Каталог пресетов пользователя (может не существовать — тогда
 	/// только встроенные).
 	presets_dir: PathBuf,
+	/// Каталог кеша картинок смайлов (`emotes::images::root_dir`):
+	/// `/cache-images/*` отдаёт файлы оттуда, `/api/preview-emotes`
+	/// перечисляет их для превью. `None` — оба маршрута пустые.
+	cache_images_dir: Option<PathBuf>,
 	/// Кольцевой буфер последних сообщений для снапшота.
 	history: Mutex<VecDeque<Arc<ChatMessageView>>>,
 	/// Карта активных связей `(платформа, канал) → online`.
@@ -88,6 +92,7 @@ impl ServerState {
 		prefs: OverlayPrefs,
 		prefs_path: PathBuf,
 		presets_dir: PathBuf,
+		cache_images_dir: Option<PathBuf>,
 		event_tx: broadcast::Sender<OverlayEvent>,
 	) -> Arc<Self> {
 		let keepalive = event_tx.subscribe();
@@ -96,6 +101,7 @@ impl ServerState {
 			prefs: Mutex::new(prefs),
 			prefs_path,
 			presets_dir,
+			cache_images_dir,
 			history: Mutex::new(VecDeque::new()),
 			statuses: Mutex::new(HashMap::new()),
 			event_tx,
@@ -164,6 +170,8 @@ pub(crate) fn router(state: Arc<ServerState>) -> Router {
 		.route("/editor", get(editor_page))
 		.route("/assets/overlay/{*rest}", get(asset))
 		.route("/assets/icons/{*rest}", get(icon))
+		.route("/cache-images/{*rest}", get(cache_image))
+		.route("/api/preview-emotes", get(preview_emotes))
 		.route("/ws", get(ws_handler))
 		.route("/api/prefs", get(get_prefs).post(post_prefs))
 		.route("/api/presets", get(get_presets).post(post_presets))
@@ -372,6 +380,64 @@ async fn health() -> Json<serde_json::Value> {
 	Json(json!({ "ok": true }))
 }
 
+// ─── Кеш картинок: реальные смайлы в превью (запрос 2026-12-24) ───
+
+/// Список картинок кеша для превью: детерминированный (сортировка по
+/// провайдеру/имени), лимит 24 — странице достаточно. Пустой кеш /
+/// недоступный каталог — пустой список, страница рисует заглушки.
+async fn preview_emotes(State(state): State<Arc<ServerState>>) -> Json<serde_json::Value> {
+	let Some(dir) = &state.cache_images_dir else {
+		return Json(json!({ "emotes": [] }));
+	};
+	let mut urls: Vec<String> = Vec::new();
+	if let Ok(entries) = std::fs::read_dir(dir) {
+		let mut providers: Vec<_> = entries.flatten().filter(|e| e.path().is_dir()).collect();
+		providers.sort_by_key(|e| e.file_name());
+		for provider in providers {
+			if let Ok(files) = std::fs::read_dir(provider.path()) {
+				let mut files: Vec<_> = files.flatten().collect();
+				files.sort_by_key(|e| e.file_name());
+				for file in files {
+					let path = file.path();
+					let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+					if !matches!(ext, "png" | "gif" | "webp" | "jpg") {
+						continue;
+					}
+					if let Ok(rel) = path.strip_prefix(dir) {
+						urls.push(format!(
+							"/cache-images/{}",
+							rel.to_string_lossy().replace('\\', "/")
+						));
+					}
+				}
+			}
+			if urls.len() >= 24 {
+				break;
+			}
+		}
+	}
+	urls.truncate(24);
+	Json(json!({ "emotes": urls }))
+}
+
+/// Картинка из кеша: пути формирует список выше, но от подделки URL
+/// защита обязательна — `..` и пустые сегменты отклоняются явно.
+async fn cache_image(State(state): State<Arc<ServerState>>, Path(rest): Path<String>) -> Response {
+	let Some(dir) = &state.cache_images_dir else {
+		return StatusCode::NOT_FOUND.into_response();
+	};
+	if rest
+		.split(['/', '\\'])
+		.any(|part| part == ".." || part.is_empty())
+	{
+		return StatusCode::BAD_REQUEST.into_response();
+	}
+	match std::fs::read(dir.join(&rest)) {
+		Ok(bytes) => ([(header::CONTENT_TYPE, mime_for(&rest))], bytes).into_response(),
+		Err(_) => StatusCode::NOT_FOUND.into_response(),
+	}
+}
+
 // ─── Боевой спавн (Composition Root) ───
 
 /// Поднять сервер в tokio-рантайме приложения. Не паникует: занятый
@@ -383,6 +449,7 @@ pub fn spawn(
 	prefs: OverlayPrefs,
 	prefs_path: PathBuf,
 	presets_dir: PathBuf,
+	cache_images_dir: Option<PathBuf>,
 	event_tx: broadcast::Sender<OverlayEvent>,
 	status: Arc<Mutex<ServerStatus>>,
 	mut shutdown_rx: watch::Receiver<()>,
@@ -394,7 +461,13 @@ pub fn spawn(
 				Ok(listener) => {
 					*status.lock().unwrap() = ServerStatus::Listening { port: prefs.port };
 					tracing::info!("[overlay.server] слушаю http://127.0.0.1:{}", prefs.port);
-					let state = ServerState::new(prefs, prefs_path, presets_dir, event_tx);
+					let state = ServerState::new(
+						prefs,
+						prefs_path,
+						presets_dir,
+						cache_images_dir,
+						event_tx,
+					);
 					tokio::spawn(Arc::clone(&state).run_pump(shutdown_rx.clone()));
 					let server =
 						axum::serve(listener, router(state)).with_graceful_shutdown(async move {
@@ -488,6 +561,7 @@ mod tests {
 			OverlayPrefs::default(),
 			prefs_path.clone(),
 			presets_dir,
+			None,
 			event_tx.clone(),
 		);
 		let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
@@ -678,6 +752,81 @@ mod tests {
 			.expect("список 2");
 		assert_eq!(after.len(), before.len() + 1, "пользовательский добавлен");
 		assert!(after.iter().any(|p| p.name == "Мой неон"));
+	}
+
+	#[tokio::test]
+	async fn cache_images_served_and_listed() {
+		// Кеш картинок: превью-список + отдача файла + отказ на обход
+		// путей (запрос 2026-12-24 «почитай что есть в кеше»). Кеш пуст
+		// у других тестов (None) — их маршруты отдают пустой список.
+		let dir = std::env::temp_dir().join(format!("povly-overlay-cache-{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&dir);
+		let provider = dir.join("twitch");
+		std::fs::create_dir_all(&provider).expect("каталог провайдера");
+		std::fs::write(provider.join("demo-2x.png"), b"\x89PNG\r\n").expect("файл кеша");
+
+		let (event_tx, _) = broadcast::channel(16);
+		let state = ServerState::new(
+			OverlayPrefs::default(),
+			dir.join("overlay.json"),
+			dir.join("presets"),
+			Some(dir.clone()),
+			event_tx.clone(),
+		);
+		let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+			.await
+			.expect("бинд");
+		let addr = listener.local_addr().expect("адрес");
+		let router = router(Arc::clone(&state));
+		let (_shutdown_tx, mut shutdown_rx) = watch::channel(());
+		tokio::spawn(Arc::clone(&state).run_pump(shutdown_rx.clone()));
+		tokio::spawn(async move {
+			let _ = axum::serve(listener, router)
+				.with_graceful_shutdown(async move {
+					let _ = shutdown_rx.changed().await;
+				})
+				.await;
+		});
+
+		let client = reqwest::Client::new();
+		let list: serde_json::Value = client
+			.get(format!("http://{addr}/api/preview-emotes"))
+			.send()
+			.await
+			.expect("GET preview-emotes")
+			.json()
+			.await
+			.expect("json");
+		let emotes = list["emotes"].as_array().expect("массив");
+		assert_eq!(emotes.len(), 1, "один файл кеша в списке");
+		assert_eq!(emotes[0], "/cache-images/twitch/demo-2x.png");
+
+		let img = client
+			.get(format!("http://{addr}/cache-images/twitch/demo-2x.png"))
+			.send()
+			.await
+			.expect("GET картинка");
+		assert_eq!(img.status(), 200);
+		assert!(
+			img.headers()["content-type"]
+				.to_str()
+				.expect("mime")
+				.starts_with("image/"),
+			"mime картинки"
+		);
+
+		let missing = client
+			.get(format!("http://{addr}/cache-images/twitch/nope.png"))
+			.send()
+			.await
+			.expect("GET отсутствующий");
+		assert_eq!(missing.status(), 404);
+		let traversal = client
+			.get(format!("http://{addr}/cache-images/..%2Foverlay.json"))
+			.send()
+			.await
+			.expect("GET обход путей");
+		assert_ne!(traversal.status(), 200, "обход путей отклоняется");
 	}
 
 	#[test]

@@ -323,6 +323,11 @@
 	}
 
 	// ─── Превью для редактора (?preview=1): без WS, тестовый набор ───
+	// Настоящий бейдж саба Twitch (CDN из фикстуры helix-badges.json) —
+	// превью бейджа перед ником (запрос 2026-12-24).
+	const PREVIEW_BADGE_URL =
+		'https://static-cdn.jtvnw.net/badges/v1/25774ab3-86fc-4d0c-b452-4d04942ad8fd/2';
+
 	function fakeEmote(letter, hue) {
 		const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">'
 			+ '<rect width="64" height="64" rx="12" fill="hsl(' + hue + ',70%,55%)"/>'
@@ -331,7 +336,21 @@
 		return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
 	}
 
-	function previewMessages() {
+	async function previewMessages() {
+		// Реальные смайлы из дискового кеша приложения (запрос 2026-12-24
+		// «почитай что есть в кеша»); кеш пуст или сервер недоступен —
+		// квадратики-заглушки.
+		const emotes = await fetch('/api/preview-emotes')
+			.then((r) => (r.ok ? r.json() : { emotes: [] }))
+			.then((j) => j.emotes || [])
+			.catch(() => []);
+		const emoteSeg = (i) => ({
+			type: 'emote',
+			code: 'emote',
+			url: emotes.length
+				? emotes[i % emotes.length]
+				: fakeEmote(['K', 'A', 'B', 'C'][i % 4], 120 + i * 60),
+		});
 		const base = (platform, author, text, extra) => Object.assign({
 			platform,
 			channel: 'povly',
@@ -346,11 +365,10 @@
 			highlights: [],
 			segments: [{ type: 'text', text }],
 		}, extra || {});
-		const emoteSeg = (letter, hue) => ({ type: 'emote', code: letter, url: fakeEmote(letter, hue) });
 		applyStyle(style);
 		renderMessage(base('twitch', 'ЗрительТвич', 'Привет! Оверлей работает 👋', {
-			segments: [{ type: 'text', text: 'Привет! Оверлей работает ' }, emoteSeg('K', 260)],
-			badges: [{ kind: 'subscriber', url: fakeEmote('★', 45), title: 'Подписчик (12 мес.)' }],
+			segments: [{ type: 'text', text: 'Привет! Оверлей работает ' }, emoteSeg(0), emoteSeg(1)],
+			badges: [{ kind: 'subscriber', url: PREVIEW_BADGE_URL, title: 'Подписчик (12 мес.)' }],
 			highlights: [{ kind: 'first_message', bits: null }],
 		}));
 		renderMessage(base('kick', 'ОченьДлинныйНикКикСтримера', 'Тест длинного ника и переноса: '
@@ -358,7 +376,7 @@
 		renderMessage(base('youtube', 'ЮтубСмотритель', 'Смайлы подряд: ', {
 			segments: [
 				{ type: 'text', text: 'Смайлы подряд: ' },
-				emoteSeg('A', 120), emoteSeg('B', 200), emoteSeg('C', 300),
+				emoteSeg(2), emoteSeg(3), emoteSeg(4),
 			],
 		}));
 		renderMessage(base('vk', 'ВкЛайвГость', 'Монохромный режим проверяется выбором в редакторе', {}));

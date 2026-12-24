@@ -40,6 +40,14 @@ const FAILURE_CACHE_CAP: usize = 1024;
 /// старейшие по mtime файлы удаляются при старте приложения.
 pub const DISK_CACHE_LIMIT: u64 = 512 * 1024 * 1024;
 
+/// Корень кеша картинок: `<cache_dir()>/povly-stream/images` — тот же
+/// путь, что строит `ImageCache::new`. Публичный для сервера оверлея
+/// (Plan Task 7: превью берёт реальные смайлы из кеша, запрос
+/// 2026-12-24). `None` — cache_dir недоступен.
+pub fn root_dir() -> Option<PathBuf> {
+	dirs::cache_dir().map(|dir| dir.join("povly-stream").join("images"))
+}
+
 /// Файл кеша для чистки (Task 9): путь, размер, время модификации.
 #[derive(Debug, Clone)]
 struct DiskFile {

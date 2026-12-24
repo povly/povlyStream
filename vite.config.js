@@ -17,6 +17,7 @@ export default {
 		proxy: {
 			'/ws': { target: 'ws://127.0.0.1:8791', ws: true },
 			'/api': 'http://127.0.0.1:8791',
+			'/cache-images': 'http://127.0.0.1:8791',
 		},
 	},
 };
