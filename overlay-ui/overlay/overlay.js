@@ -205,10 +205,10 @@
 	}
 
 	function renderMessage(payload) {
+		payload._born = payload._born || Date.now();
 		rendered.push(payload);
 		buildRow(payload);
 		prune();
-		scheduleHide(chatEl.lastElementChild);
 	}
 
 	function buildRow(payload) {
@@ -226,6 +226,8 @@
 			+ (payload.superchat ? ' superchat' : '')
 			+ (hl ? ' highlighted' : '');
 		el.dataset.platform = payload.platform;
+		el.dataset.born = payload._born || '';
+		if (payload.demo) el.dataset.demo = '1';
 		if (payload.message_id) el.dataset.messageId = payload.message_id;
 		if (hl) {
 			const [r, g, b] = hexToRgb(hl.color);
@@ -341,10 +343,18 @@
 		setTimeout(() => el.remove(), 800);
 	}
 
-	function scheduleHide(el) {
+	/* Авто-скрытие — центральный «жнец»: по-элементные таймеры терялись
+	   при renderAll (перерисовка пересоздаёт строки без таймеров) —
+	   фидбек 2026-12-24 «не сбрасывается сообщение автоматом». */
+	setInterval(() => {
 		if (style.hide_after_sec == null) return;
-		setTimeout(() => hideNow(el), style.hide_after_sec * 1000);
-	}
+		const now = Date.now();
+		for (const el of [...chatEl.children]) {
+			if (el.dataset.demo === '1') continue; // демо не скрываем
+			const born = Number(el.dataset.born || 0);
+			if (born && now - born > style.hide_after_sec * 1000) hideNow(el);
+		}
+	}, 500);
 
 	// ─── WS-фид с reconnect (перезапуск источника OBS — норма) ───
 	let ws = null;
