@@ -326,8 +326,9 @@
 		localStorage.setItem('overlay-editor-lang', lang);
 		applyI18n();
 		fillFontSelect();
-		loadThemes().then(() => {
+		loadThemes().then(async () => {
 			$('theme').value = appTheme || (prefs.style && prefs.style.theme === 'Light' ? 'Light' : 'Dark');
+			await syncTheme();
 		});
 	});
 
@@ -341,6 +342,11 @@
 			.catch(() => prefs);
 		writeStyle(prefs.style);
 		await loadThemes();
+		// Палитра сохранённой/выбранной темы — до первого applyLive,
+		// иначе превью после перезапуска показывает встроенную схему
+		// (фидбек 2026-12-24 «сбрасывается после перезагрузки»).
+		await syncTheme();
 		await loadPresets();
+		applyLive();
 	})();
 })();
