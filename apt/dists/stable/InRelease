@@ -4,35 +4,35 @@ Hash: SHA512
 Origin: Povly
 Label: povly-stream
 Codename: stable
-Date: Thu, 24 Dec 2026 09:22:08 UTC
+Date: Thu, 24 Dec 2026 14:58:20 UTC
 Architectures: amd64
 Components: main
 Description: povly-stream deb repository (GitHub Pages)
 MD5Sum:
- e5d49609b3d1d86e0d6fadc03cda131f 702 main/binary-amd64/Packages
- 93af9fa5d8812daa7b6da727cde8b40d 532 main/binary-amd64/Packages.gz
+ c3e34569c851e80e2f597a4a56d2e230 702 main/binary-amd64/Packages
+ 8230d462f8740be92e0475b427435756 535 main/binary-amd64/Packages.gz
  763ec36bd390a1364bde05642392aa6c 126 main/binary-amd64/Release
 SHA1:
- 75578b85dd991175033565f6634a69f3187cf59d 702 main/binary-amd64/Packages
- 944014c049b9b02a209c09b43dc33dc702f8e2b0 532 main/binary-amd64/Packages.gz
+ 13f603099a79dd73520887a6a71b16d901c4e067 702 main/binary-amd64/Packages
+ 62a5b74dc62ce6be84a5eac2ed333b6191cc5622 535 main/binary-amd64/Packages.gz
  14d6e2f0aaa7f8015d3632f1f72413cd386935de 126 main/binary-amd64/Release
 SHA256:
- 7d863cbb306bf0895ed55084c89b75ff3b34bc0b9f430663585264de11f92ef9 702 main/binary-amd64/Packages
- 9c0ddf3038fe6c51805d709d87418b653c91411241295216f7078b630c595da2 532 main/binary-amd64/Packages.gz
+ ebcb9dad2075f87da28ffd6ac418b46820c489fbea999a0f854b0b48f2c6c98f 702 main/binary-amd64/Packages
+ 18f9b1e0322262d69bf6afc0b4ffaeb61043fd0fa2f5ca03285a33ad237f6e1b 535 main/binary-amd64/Packages.gz
  0a8f09d8e55541919a605901b105c74d685a0be3866b40b75b9718bea78e6bbb 126 main/binary-amd64/Release
 -----BEGIN PGP SIGNATURE-----
 
-iQIzBAEBCgAdFiEEAi8Tm5EIGnSB+NO+WYH5AY62nVkFAmss5EAACgkQWYH5AY62
-nVkRBg/9GF3vvhKA48MhwHrytCJjpip1gcRiQU1S/Dagy94vaI+BiZM2/iCWcXHk
-Zo2PKQfED+e8cUtFzrCdujMNWn8t4Rx9ZC0CgQWm6qcl/u+aYPNicDm8HTYn9xxD
-eq1oxyhst8uUPY9iT0WeWHN+mEXdNcseBcA8YVfMTxIZLLWimxtxgR2UJhyiPmJ6
-YU9sI7ok6Se6JuUyJZWUZrhRDqd3eEiMbgdjHG5XdrwGPMAMEm+IW9VrTbZXnig+
-m+AR2j1oRzSxw5jZs7JVvZC1pIyOvJpZWf1qsmg4TItOEy+mwEm63DHYZOMOfXuT
-OWl2qLEOSFXQwfEsWyJgdeFH/gGzvw1s+Fp8m8M/MQBe0zj47AXnoy3J1LjeH3g2
-s/eUiw99/nmcnwQbZdWbSKIohmP3CftWCFFg2oXhcxJFzwjAjFADKKTqQnGVM5C0
-3Mkhn902reqVwvZPkhRf00MT5zDf3zQ93rZjF0ToykNjzZYmm7QGbgFM1Aj48MuU
-2sCwSu19XG063ltqZz3BvTdm6ND3mOV9CjaOwTLvStQINu8dZf4MxXR9m6QasVZf
-YhooydnVgQinjrixt5x9uvFySkH/S7L5KD2lJkn25JfB6fa4cX0nsSoK57yno3dE
-jd+3903CcWdpc+pXNI+AhWuOMWmIIA3irSiZIXwMzyyzLl/yVpg=
-=rYXu
+iQIzBAEBCgAdFiEEAi8Tm5EIGnSB+NO+WYH5AY62nVkFAmstMwwACgkQWYH5AY62
+nVkayQ//RG9Ggg5fq3g6ixK4Im5CDGs7peg4QFtsmR6Ov+H+7fNGbO8OuAND+m0T
+ipbGCEmNPveLcepkFmEmBY1a2vY/FOU0sVwtrmw3gOQ5huKmLeF8eUK4aUMbYUjh
+LKvNlqXhwHrD/HHQbRBaAgElHA9+V15+P8MGIDiFOVnLxaMJtRR2wH6jCBdP7Owr
+bZ49L8ISa0Fl7/2nRv+izUs4nf8xhGKjDuBxJJRXGlqVkwuFdOatKJGymlMXZyzJ
+nlebnYMpxQfBxHFTppnEu0SeojorCTzLTaNj4nlutMXWrAzCtOIHSEc+UccZS5lv
+1/r23At1ugGj0aoq4Y0ps5B6BH4uoSa2IAOdr6mD/6V8133PTI00p64THwKE64XK
+lRis61HRtp99xsc13neZ4xg3KX+JKysXWys6TpnkpdsYvS+yTMyNf4vTqC5pHgic
+T7svYugALAJFGme/frQCHxGRIqavf9DBwoECNRnJZBoWnBpoOLJZBl4vN51d0Brx
+JfYvxlyOW5xCQw2fsTJqsiPpBLP5/S1KymhPQrM/zTH978zNGHMc3NrtG7DiFkbV
+ZpXDk797PbUYH+KzUrOY+j7CfpZdkd5ctvkNYgZ7E67sl2OJJz0/gyEqEy8JyfNW
+3qc1Ap5CLc+0MKEvTbWmFIr46lXF2VS0frpcaoaxEdCZRSpJKfw=
+=JyCu
 -----END PGP SIGNATURE-----
