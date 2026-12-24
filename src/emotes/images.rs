@@ -483,7 +483,7 @@ mod tests {
 		append_capped(&mut bytes, &chunk).expect("первая половина");
 		append_capped(&mut bytes, &chunk).expect("ровно лимит");
 		let err = append_capped(&mut bytes, b"x").expect_err("превышение лимита");
-		assert!(err.to_string().contains("слишком большая"), "текст: {err}");
+		assert!(err.to_string().contains("too large"), "текст: {err}");
 	}
 
 	#[test]

@@ -22,19 +22,19 @@ pub(crate) const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) A
 /// Ошибки REST-части Kick.
 #[derive(Debug, Error)]
 pub enum KickError {
-	#[error("канал {0} не найден (404)")]
+	#[error("channel {0} not found (404)")]
 	ChannelNotFound(String),
-	#[error("в ответе канала нет id чатрума")]
+	#[error("channel response has no chatroom id")]
 	NoChatroom,
-	#[error("Kick заблокировал запрос ({0}) — смена контракта/защиты")]
+	#[error("Kick blocked the request ({0}) - contract/protection change")]
 	Blocked(String),
-	#[error("ошибка сети: {0}")]
+	#[error("network error: {0}")]
 	Network(String),
-	#[error("не удалось разобрать ответ канала: {0}")]
+	#[error("failed to parse the channel response: {0}")]
 	Parse(String),
-	#[error("Kick не предложил Centrifugo-соединение — смена контракта")]
+	#[error("Kick did not offer a Centrifugo connection - contract change")]
 	NoCentrifugo,
-	#[error("в ответе realtime нет гостевого токена")]
+	#[error("realtime response has no guest token (JWT)")]
 	NoToken,
 }
 

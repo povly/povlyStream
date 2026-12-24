@@ -95,15 +95,15 @@ where
 /// Ошибки EventSub-модуля.
 #[derive(Debug, thiserror::Error)]
 pub enum EventSubError {
-	#[error("ошибка WebSocket: {0}")]
+	#[error("WebSocket error: {0}")]
 	Ws(String),
-	#[error("подписка {subscription} отклонена (HTTP {status}): {body}")]
+	#[error("subscription {subscription} rejected (HTTP {status}): {body}")]
 	Subscribe {
 		status: u16,
 		subscription: String,
 		body: String,
 	},
-	#[error("не удалось разобрать кадр EventSub: {0}")]
+	#[error("failed to parse the EventSub frame: {0}")]
 	Parse(String),
 }
 

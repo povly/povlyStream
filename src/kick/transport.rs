@@ -321,13 +321,15 @@ pub(crate) fn parse_frames(text: &str) -> Vec<Result<CentriFrame, KickError>> {
 
 fn parse_frame_line(line: &str) -> Result<CentriFrame, KickError> {
 	let value: serde_json::Value = serde_json::from_str(line)
-		.map_err(|err| KickError::Parse(format!("centrifugo-кадр: {err}")))?;
+		.map_err(|err| KickError::Parse(format!("centrifugo frame: {err}")))?;
 	parse_frame_value(value)
 }
 
 fn parse_frame_value(value: serde_json::Value) -> Result<CentriFrame, KickError> {
 	let Some(obj) = value.as_object() else {
-		return Err(KickError::Parse("centrifugo-кадр не объект".to_owned()));
+		return Err(KickError::Parse(
+			"centrifugo frame is not an object".to_owned(),
+		));
 	};
 	// Пустой объект — пинг сервера.
 	if obj.is_empty() {
@@ -344,12 +346,12 @@ fn parse_frame_value(value: serde_json::Value) -> Result<CentriFrame, KickError>
 		let pub_data = push
 			.get("pub")
 			.and_then(|p| p.as_object())
-			.ok_or_else(|| KickError::Parse("push без pub".to_owned()))?;
+			.ok_or_else(|| KickError::Parse("push without pub".to_owned()))?;
 		let payload = pub_data.get("data").cloned().unwrap_or_default();
 		let (event, data) = match payload {
 			serde_json::Value::String(inner) => {
 				let parsed: serde_json::Value = serde_json::from_str(&inner)
-					.map_err(|err| KickError::Parse(format!("pub.data-строка: {err}")))?;
+					.map_err(|err| KickError::Parse(format!("pub.data string: {err}")))?;
 				// Событие — поле внутри вложенного data.
 				let event = parsed
 					.get("event")
@@ -594,7 +596,7 @@ pub(crate) fn map_message(
 		.collect();
 
 	let mut message = ChatMessage::new(Platform::Kick, slug, author, content)
-		.map_err(|err| KickError::Parse(format!("модель: {err}")))?
+		.map_err(|err| KickError::Parse(format!("model: {err}")))?
 		.with_channel_id(chatroom_id.to_string())
 		.with_native_emotes(native);
 	// Task 17: uuid сообщения — ключ MessageDeleted.
@@ -631,8 +633,13 @@ pub(crate) fn map_subscription(
 	let payload: SubscriptionData = serde_json::from_value(data.clone())
 		.map_err(|err| KickError::Parse(format!("SubscriptionEvent: {err}")))?;
 	let text = match payload.months {
-		Some(months) => format!("{}: подписка на {months} мес.", payload.username),
-		None => format!("{}: подписка", payload.username),
+		Some(months) => t!(
+			"chat.event.kick_sub_months",
+			user = payload.username,
+			months = months
+		)
+		.to_string(),
+		None => t!("chat.event.kick_sub", user = payload.username).to_string(),
 	};
 	Ok(ChatEvent::System {
 		platform: Platform::Kick,
@@ -648,8 +655,13 @@ pub(crate) fn map_banned(data: &serde_json::Value, slug: &str) -> Result<ChatEve
 		.map_err(|err| KickError::Parse(format!("UserBannedEvent: {err}")))?;
 	let username = payload.user.map(|user| user.username).unwrap_or_default();
 	let text = match (payload.permanent, payload.duration) {
-		(Some(false), Some(minutes)) => format!("{username}: таймаут {minutes} мин"),
-		_ => format!("{username}: бан"),
+		(Some(false), Some(minutes)) => t!(
+			"chat.event.kick_timeout",
+			user = username,
+			minutes = minutes
+		)
+		.to_string(),
+		_ => t!("chat.event.kick_ban", user = username).to_string(),
 	};
 	Ok(ChatEvent::System {
 		platform: Platform::Kick,
@@ -703,8 +715,8 @@ pub(crate) fn map_gifted_subscriptions(
 	let total = u64_field(data, &["gifted_total", "gift_count", "count"]);
 	let gifter = actor_field(data, &["gifter_username", "username", "sender"]).unwrap_or_default();
 	let text = match total {
-		Some(n) => format!("{gifter}: подарено подписок — {n}"),
-		None => format!("{gifter}: подарены подписки"),
+		Some(n) => t!("chat.event.kick_gifted_subs", gifter = gifter, count = n).to_string(),
+		None => t!("chat.event.kick_gifted_subs_unknown", gifter = gifter).to_string(),
 	};
 	tracing::debug!(slug = %slug, total = ?total, "[kick.transport] подаренные подписки");
 	Ok(ChatEvent::System {
@@ -728,10 +740,26 @@ pub(crate) fn map_kicks_gifted(
 	.unwrap_or_default();
 	let recipient = actor_field(data, &["recipient_username", "recipient", "username"]);
 	let text = match (recipient, amount) {
-		(Some(recipient), Some(n)) => format!("{sender} → {recipient}: {n} Kicks"),
-		(Some(recipient), None) => format!("{sender} → {recipient}: Kicks"),
-		(None, Some(n)) => format!("{sender}: отправлено {n} Kicks"),
-		(None, None) => format!("{sender}: отправлены Kicks"),
+		(Some(recipient), Some(n)) => t!(
+			"chat.event.kick_gifted_kicks",
+			sender = sender,
+			recipient = recipient,
+			count = n
+		)
+		.to_string(),
+		(Some(recipient), None) => t!(
+			"chat.event.kick_gifted_kicks_no_amount",
+			sender = sender,
+			recipient = recipient
+		)
+		.to_string(),
+		(None, Some(n)) => t!(
+			"chat.event.kick_gifted_kicks_no_recipient",
+			sender = sender,
+			count = n
+		)
+		.to_string(),
+		(None, None) => t!("chat.event.kick_gifted_kicks_unknown", sender = sender).to_string(),
 	};
 	tracing::debug!(slug = %slug, amount = ?amount, "[kick.transport] подаренные Kicks");
 	Ok(ChatEvent::System {
@@ -749,8 +777,8 @@ pub(crate) fn map_reward_redeemed(
 ) -> Result<ChatEvent, KickError> {
 	let user = actor_field(data, &["username", "sender_username", "user"]).unwrap_or_default();
 	let reward = str_field(data, &["reward_name", "reward_title", "name", "reward"])
-		.unwrap_or_else(|| "награда".to_owned());
-	let text = format!("{user}: активирована награда «{reward}»");
+		.unwrap_or_else(|| t!("chat.event.kick_reward_unknown").to_string());
+	let text = t!("chat.event.kick_reward", user = user, reward = reward).to_string();
 	tracing::debug!(slug = %slug, "[kick.transport] награда активирована");
 	Ok(ChatEvent::System {
 		platform: Platform::Kick,
@@ -774,11 +802,16 @@ pub(crate) fn map_pinned_created(
 		.and_then(|m| str_field(m, &["content"]))
 		.unwrap_or_default();
 	let text = if content.is_empty() {
-		"📌 Канал закрепил сообщение".to_owned()
+		t!("chat.event.kick_pinned").to_string()
 	} else if author.is_empty() {
-		format!("📌 Закреплено: {content}")
+		t!("chat.event.kick_pinned_content", content = content).to_string()
 	} else {
-		format!("📌 Закреплено — {author}: {content}")
+		t!(
+			"chat.event.kick_pinned_author",
+			author = author,
+			content = content
+		)
+		.to_string()
 	};
 	tracing::debug!(slug = %slug, "[kick.transport] сообщение закреплено");
 	Ok(ChatEvent::System {
@@ -799,7 +832,7 @@ pub(crate) fn map_pinned_deleted(
 	Ok(ChatEvent::System {
 		platform: Platform::Kick,
 		channel: slug.to_owned(),
-		text: "Закреплённое сообщение снято".to_owned(),
+		text: t!("chat.event.kick_unpinned").to_string(),
 		accent: true,
 	})
 }
@@ -1947,7 +1980,7 @@ mod tests {
 	fn subscription_maps_months() {
 		let data = serde_json::json!({"username": "Вася", "months": 3});
 		let event = map_subscription(&data, "xqc").expect("событие");
-		assert!(system_text(&event).contains("подписка на 3 мес"));
+		assert!(system_text(&event).contains("subscribed (3 mo.)"));
 	}
 
 	fn system_parts(event: &ChatEvent) -> (String, bool) {
@@ -2011,7 +2044,7 @@ mod tests {
 		let (text, accent) =
 			system_parts(&map_pinned_deleted(&serde_json::json!({}), "xqc").expect("событие"));
 		assert!(accent);
-		assert!(text.contains("снято"), "текст: {text}");
+		assert!(text.contains("removed"), "текст: {text}");
 	}
 
 	#[test]
@@ -2071,12 +2104,13 @@ mod tests {
 		let timeout =
 			serde_json::json!({"user": {"username": "Вася"}, "permanent": false, "duration": 5});
 		assert!(
-			system_text(&map_banned(&timeout, "xqc").expect("событие")).contains("таймаут 5 мин")
+			system_text(&map_banned(&timeout, "xqc").expect("событие"))
+				.contains("timed out (5 min")
 		);
 
 		let permanent = serde_json::json!({"user": {"username": "Вася"}, "permanent": true});
 		let text = system_text(&map_banned(&permanent, "xqc").expect("событие"));
-		assert!(text.contains("бан") && text.contains("Вася"));
+		assert!(text.contains("banned") && text.contains("Вася"));
 	}
 
 	#[test]

@@ -19,25 +19,25 @@ const MAX_SCALE: u8 = 4;
 /// Ошибки модуля смайлов: валидация моделей, файлы кеша, провайдеры.
 #[derive(Debug, Error)]
 pub enum EmoteError {
-	#[error("пустой код смайла")]
+	#[error("empty emote code")]
 	EmptyCode,
-	#[error("пустой идентификатор смайла")]
+	#[error("empty emote id")]
 	EmptyId,
-	#[error("нет ни одного размера картинки")]
+	#[error("no image size available")]
 	NoSizes,
-	#[error("недопустимый масштаб {0} (допустимо {MIN_SCALE}..={MAX_SCALE})")]
+	#[error("invalid scale {0} (allowed {MIN_SCALE}..={MAX_SCALE})")]
 	InvalidScale(u8),
-	#[error("пустой URL картинки (масштаб {0}x)")]
+	#[error("empty image URL (scale {0}x)")]
 	EmptyUrl(u8),
-	#[error("ошибка файловой системы: {0}")]
+	#[error("filesystem error: {0}")]
 	Io(#[from] std::io::Error),
-	#[error("ошибка сериализации кеша: {0}")]
+	#[error("cache serialization error: {0}")]
 	Serialization(#[from] serde_json::Error),
-	#[error("ошибка провайдера смайлов: {0}")]
+	#[error("emote provider error: {0}")]
 	Provider(String),
-	#[error("ошибка HTTP: {0}")]
+	#[error("HTTP error: {0}")]
 	Http(#[from] reqwest::Error),
-	#[error("картинка слишком большая: {0} байт")]
+	#[error("image too large: {0} bytes")]
 	TooLarge(u64),
 }
 

@@ -15,14 +15,14 @@ pub const MAX_MESSAGE_LEN: usize = 500;
 /// Ошибки валидации доменной модели сообщения.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum MessageError {
-	#[error("пустой текст сообщения")]
+	#[error("empty message text")]
 	Empty,
-	#[error("слишком длинное сообщение: {0} символов (лимит {MAX_MESSAGE_LEN})")]
+	#[error("message too long: {0} chars (limit {MAX_MESSAGE_LEN})")]
 	TooLong(usize),
-	#[error("неизвестная платформа: {0}")]
+	#[error("unknown platform: {0}")]
 	#[allow(dead_code)]
 	UnknownPlatform(String),
-	#[error("битая позиция смайла: {start}..{end}")]
+	#[error("invalid emote position: {start}..{end}")]
 	BadRange { start: usize, end: usize },
 }
 

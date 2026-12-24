@@ -45,7 +45,7 @@ pub async fn bootstrap(
 		YoutubeTarget::Handle(handle) => {
 			if handle.is_empty() {
 				return Err(YoutubeError::BadInput(
-					"пустой хэндл канала — укажите ID видео или @хэндл".to_owned(),
+					"empty channel handle - provide a video ID or @handle".to_owned(),
 				));
 			}
 			format!("https://www.youtube.com/@{handle}/live")

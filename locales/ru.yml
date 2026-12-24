@@ -43,7 +43,7 @@ updater:
   run_pkexec: "запуск pkexec"
 chat:
   empty:
-    no_messages: "Сообщений пока нет — подключите платформу в сайдбаре"
+    no_messages: "Сообщений пока нет — подключите платформу кнопкой в шапке"
     hint: "Новые сообщения появятся здесь автоматически"
   scroll:
     jump_to_latest: "К свежим"
@@ -87,11 +87,27 @@ chat:
     anonymous: "Аноним"
     plan_prime: "Prime"
     plan_tier: "Tier %{tier}"
+    kick_sub: "🌟 %{user} подписался"
+    kick_sub_months: "🌟 %{user} подписался (%{months} мес.)"
+    kick_timeout: "%{user}: таймаут %{minutes} мин"
+    kick_ban: "%{user} забанен"
+    kick_gifted_subs: "🎁 %{gifter} подарил %{count} подписок"
+    kick_gifted_subs_unknown: "🎁 %{gifter} подарил подписки"
+    kick_gifted_kicks: "💸 %{sender} → %{recipient}: %{count} Kicks"
+    kick_gifted_kicks_no_amount: "💸 %{sender} → %{recipient}: Kicks"
+    kick_gifted_kicks_no_recipient: "💸 %{sender} отправил %{count} Kicks"
+    kick_gifted_kicks_unknown: "💸 %{sender} отправил Kicks"
+    kick_reward: "🏆 %{user}: активирована награда «%{reward}»"
+    kick_reward_unknown: "награда"
+    kick_pinned: "📌 Канал закрепил сообщение"
+    kick_pinned_content: "📌 Закреплено: %{content}"
+    kick_pinned_author: "📌 Закреплено — %{author}: %{content}"
+    kick_unpinned: "📌 Закреплённое сообщение снято"
 card:
   title:
     viewer: "Зритель: %{name}"
   profile:
-    no_credentials: "Токен Twitch не настроен (файл povly-stream/twitch.json в каталоге конфига) — показана только локальная история."
+    no_credentials: "Сведения о профиле недоступны в анонимном режиме — показана только история сессии."
     loading: "Загрузка профиля…"
     failed: "Профиль не получен: %{reason}"
     error_not_found: "Twitch не вернул профиль по этому логину"

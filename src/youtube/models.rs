@@ -16,21 +16,21 @@ use crate::chat::models::{Badge, BadgeKind};
 /// Ошибки модуля YouTube (bootstrap + транспорт).
 #[derive(Debug, Error)]
 pub enum YoutubeError {
-	#[error("стрим не активен: live_chat не найден")]
+	#[error("stream is not live: live_chat not found")]
 	LiveChatNotFound,
-	#[error("ytInitialData не найден в HTML")]
+	#[error("ytInitialData not found in HTML")]
 	NoInitialData,
-	#[error("ytcfg не найден в HTML")]
+	#[error("ytcfg not found in HTML")]
 	NoYtcfg,
-	#[error("в ytcfg отсутствует {0}")]
+	#[error("ytcfg is missing {0}")]
 	MissingYtcfgField(&'static str),
-	#[error("некорректный ввод: {0}")]
+	#[error("invalid input: {0}")]
 	BadInput(String),
-	#[error("страница {size} байт превышает лимит {MAX_HTML_BYTES}")]
+	#[error("page of {size} bytes exceeds the {MAX_HTML_BYTES} limit")]
 	TooLarge { size: usize },
-	#[error("ошибка сети: {0}")]
+	#[error("network error: {0}")]
 	Network(String),
-	#[error("не удалось разобрать JSON из HTML: {0}")]
+	#[error("failed to parse JSON from HTML: {0}")]
 	Parse(String),
 }
 

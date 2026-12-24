@@ -60,11 +60,11 @@ impl Backoff {
 /// Ошибки хаба (не путать с `TransportError` транспорта).
 #[derive(Debug, thiserror::Error)]
 pub enum HubError {
-	#[error("связь {0} уже существует")]
+	#[error("connection {0} already exists")]
 	AlreadyConnected(String),
-	#[error("связь {0} не найдена")]
+	#[error("connection {0} not found")]
 	NotConnected(String),
-	#[error("задача связи не отвечает: {0}")]
+	#[error("connection task is not responding: {0}")]
 	Closed(String),
 }
 

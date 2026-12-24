@@ -27,13 +27,13 @@ use crate::chat::models::ChatEvent;
 #[derive(Debug, thiserror::Error)]
 pub enum TransportError {
 	/// MVP — только чтение: отправка появится после фазы авторизации.
-	#[error("отправка не поддерживается до фазы авторизации платформы")]
+	#[error("sending is not supported until the platform authorization phase")]
 	Unsupported,
-	#[error("транспорт не подключён")]
+	#[error("transport is not connected")]
 	NotConnected,
-	#[error("транспорт уже подключён к каналу {0}")]
+	#[error("transport is already connected to channel {0}")]
 	AlreadyConnected(String),
-	#[error("ошибка соединения: {0}")]
+	#[error("connection error: {0}")]
 	Connection(String),
 }
 

@@ -43,7 +43,7 @@ updater:
   run_pkexec: "running pkexec"
 chat:
   empty:
-    no_messages: "No messages yet - connect a platform in the sidebar"
+    no_messages: "No messages yet — connect a platform via the button in the title bar"
     hint: "New messages will appear here automatically"
   scroll:
     jump_to_latest: "Jump to latest"
@@ -87,11 +87,27 @@ chat:
     anonymous: "Anonymous"
     plan_prime: "Prime"
     plan_tier: "Tier %{tier}"
+    kick_sub: "🌟 %{user} subscribed"
+    kick_sub_months: "🌟 %{user} subscribed (%{months} mo.)"
+    kick_timeout: "%{user} was timed out (%{minutes} min)"
+    kick_ban: "%{user} was banned"
+    kick_gifted_subs: "🎁 %{gifter} gifted %{count} subs"
+    kick_gifted_subs_unknown: "🎁 %{gifter} gifted subs"
+    kick_gifted_kicks: "💸 %{sender} → %{recipient}: %{count} Kicks"
+    kick_gifted_kicks_no_amount: "💸 %{sender} → %{recipient}: Kicks"
+    kick_gifted_kicks_no_recipient: "💸 %{sender} sent %{count} Kicks"
+    kick_gifted_kicks_unknown: "💸 %{sender} sent Kicks"
+    kick_reward: "🏆 %{user} redeemed “%{reward}”"
+    kick_reward_unknown: "reward"
+    kick_pinned: "📌 Channel pinned a message"
+    kick_pinned_content: "📌 Pinned: %{content}"
+    kick_pinned_author: "📌 Pinned — %{author}: %{content}"
+    kick_unpinned: "📌 Pinned message removed"
 card:
   title:
     viewer: "Viewer: %{name}"
   profile:
-    no_credentials: "Twitch token is not configured (povly-stream/twitch.json in the config directory) — only local history is shown."
+    no_credentials: "Profile info is unavailable in anonymous mode — only session history is shown."
     loading: "Loading profile…"
     failed: "Could not load profile: %{reason}"
     error_not_found: "Twitch did not return a profile for this login"

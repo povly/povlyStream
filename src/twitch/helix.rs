@@ -39,30 +39,30 @@ const MAX_BATCH: usize = 100;
 /// различает 401/429/прочие статусы без парсинга строк.
 #[derive(Debug, Error)]
 pub enum HelixError {
-	#[error("учётные данные не настроены: не задано поле «{0}»")]
+	#[error("settings are incomplete: field “{0}” is not set")]
 	MissingCredentials(&'static str),
 	/// Только unix: файл с токеном читается группой/прочими.
-	#[error("небезопасные права файла {0}: нужны 0600 (доступ только у владельца)")]
+	#[error("unsafe file permissions on {0}: 0600 (owner-only) required")]
 	InsecurePermissions(PathBuf),
-	#[error("не удалось определить каталог конфигурации (dirs::config_dir)")]
+	#[error("could not determine the config directory (dirs::config_dir)")]
 	NoConfigDir,
-	#[error("пустой запрос: укажите хотя бы один идентификатор")]
+	#[error("empty request: provide at least one identifier")]
 	EmptyQuery,
-	#[error("слишком большой пакет: {got} (лимит Helix {max})")]
+	#[error("batch too large: {got} (Helix limit {max})")]
 	BatchTooLarge { max: usize, got: usize },
-	#[error("требуется авторизация (401): токен недействителен или не хватает scope")]
+	#[error("authorization required (401): token is invalid or lacks scope")]
 	Unauthorized,
 	#[error("rate limit Helix (429){}", retry_note(.retry_after))]
 	RateLimited { retry_after: Option<Duration> },
 	#[error("HTTP {status}: {body}")]
 	Api { status: u16, body: String },
-	#[error("ошибка сети: {0}")]
+	#[error("network error: {0}")]
 	Network(String),
-	#[error("не удалось разобрать ответ Helix: {0}")]
+	#[error("failed to parse the Helix response: {0}")]
 	Parse(String),
-	#[error("ошибка файловой системы: {0}")]
+	#[error("filesystem error: {0}")]
 	Io(#[from] std::io::Error),
-	#[error("ошибка разбора файла учётных данных: {0}")]
+	#[error("failed to parse the settings file: {0}")]
 	Serialization(#[from] serde_json::Error),
 }
 
