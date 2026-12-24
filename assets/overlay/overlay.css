@@ -120,34 +120,6 @@ html, body {
 	white-space: nowrap;
 }
 
-/* Ховер-тултип (как Tooltip в приложении): пилюля над элементом.
-   Через ::after — у <img> псевдоэлементов нет, поэтому оборачиваем
-   в span.tip (overlay.js). Плюс зум: иконка/смайл на ховере
-   увеличивается ×2 (фидбек 2026-12-24). */
-.msg .tip { position: relative; display: inline-flex; }
-.msg .tip img,
-.msg .tip.plat { transition: transform 120ms ease-out; }
-.msg .tip:hover { z-index: 21; }
-.msg .tip:hover img,
-.msg .tip.plat:hover { transform: scale(2); }
-.msg .tip:hover::after {
-	content: attr(data-tip);
-	position: absolute;
-	bottom: calc(100% + 4px);
-	left: 50%;
-	transform: translateX(-50%);
-	background: #1a1a20;
-	color: #f2f2f7;
-	padding: 2px 7px;
-	border-radius: 4px;
-	font-size: 12px;
-	font-weight: 600;
-	white-space: nowrap;
-	text-shadow: none;
-	z-index: 30; /* поверх зума — подпись читается по увеличенной картинке */
-	pointer-events: none;
-}
-
 /* Время — приглушённое, в шапке, не сжимается (как в приложении). */
 .msg .time { color: var(--ov-muted); flex-shrink: 0; }
 

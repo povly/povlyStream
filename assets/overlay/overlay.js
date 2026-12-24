@@ -178,8 +178,7 @@
 			// через CSS-маску со светлой заливкой (в SVG нет fill — <img>
 			// рисовал чёрным, на тёмной пластине не видно).
 			const plat = document.createElement('span');
-			plat.className = 'plat tip';
-			plat.dataset.tip = payload.platform;
+			plat.className = 'plat';
 			const iconUrl = safeUrl('/assets/icons/platform/' + payload.platform + '.svg');
 			plat.style.webkitMaskImage = 'url("' + iconUrl + '")';
 			plat.style.maskImage = 'url("' + iconUrl + '")';
@@ -198,14 +197,11 @@
 		}
 		for (const b of payload.badges || []) {
 			if (!safeUrl(b.url)) continue;
-			const tip = document.createElement('span');
-			tip.className = 'tip';
-			tip.dataset.tip = b.title || b.kind;
 			const img = document.createElement('img');
 			img.src = b.url;
 			img.alt = b.title || b.kind;
-			tip.appendChild(img);
-			meta.appendChild(tip);
+			img.title = b.title || b.kind;
+			meta.appendChild(img);
 		}
 		if (payload.author) {
 			const author = document.createElement('span');
@@ -225,16 +221,12 @@
 		body.className = 'body';
 		for (const seg of payload.segments || []) {
 			if (seg.type === 'emote') {
-				const tip = document.createElement('span');
-				tip.className = 'tip';
-				tip.dataset.tip = seg.code || 'emote';
 				const img = document.createElement('img');
 				img.className = 'emote';
 				img.src = safeUrl(seg.url);
 				img.alt = seg.code || 'emote';
 				img.loading = 'eager'; // в кадре OBS ленивые смайлы «догоняют» рывком
-				tip.appendChild(img);
-				body.appendChild(tip);
+				body.appendChild(img);
 			} else {
 				const span = document.createElement('span');
 				span.textContent = seg.text;
