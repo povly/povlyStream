@@ -62,6 +62,13 @@ pub enum FontPreset {
 	Roboto,
 	OpenSans,
 	Inter,
+	/// Дальше — Google Fonts (страница лениво подключает CDN,
+	/// фидбек 2026-12-24 «больше крутых шрифтов»).
+	Montserrat,
+	JetBrainsMono,
+	Unbounded,
+	Nunito,
+	Oswald,
 }
 
 impl FontPreset {
@@ -74,16 +81,26 @@ impl FontPreset {
 			Self::Roboto => "'Roboto', 'Segoe UI', sans-serif",
 			Self::OpenSans => "'Open Sans', 'Segoe UI', sans-serif",
 			Self::Inter => "'Inter', 'Segoe UI', sans-serif",
+			Self::Montserrat => "'Montserrat', 'Segoe UI', sans-serif",
+			Self::JetBrainsMono => "'JetBrains Mono', 'Fira Code', monospace",
+			Self::Unbounded => "'Unbounded', 'Montserrat', sans-serif",
+			Self::Nunito => "'Nunito', 'Segoe UI', sans-serif",
+			Self::Oswald => "'Oswald', 'Arial Narrow', sans-serif",
 		}
 	}
 
 	/// Все значения по порядку — перебор в редакторе стилей.
-	pub const ALL: [FontPreset; 5] = [
+	pub const ALL: [FontPreset; 10] = [
 		Self::SystemUi,
 		Self::Arial,
 		Self::Roboto,
 		Self::OpenSans,
 		Self::Inter,
+		Self::Montserrat,
+		Self::JetBrainsMono,
+		Self::Unbounded,
+		Self::Nunito,
+		Self::Oswald,
 	];
 }
 
@@ -796,7 +813,11 @@ mod tests {
 	fn font_presets_have_distinct_css_stacks() {
 		// Редактор перебирает ALL — стеки должны быть осмысленными строками.
 		for preset in FontPreset::ALL {
-			assert!(preset.css_stack().contains("sans-serif"), "{preset:?}");
+			let stack = preset.css_stack();
+			assert!(
+				stack.contains("sans-serif") || stack.contains("monospace"),
+				"{preset:?}: стек должен заканчиваться универсальным фолбэком"
+			);
 		}
 	}
 

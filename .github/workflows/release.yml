@@ -23,10 +23,10 @@ permissions:
   contents: write
 
 jobs:
-  # Минификация оверлей-ассетов (esbuild): минифицированные css/js едут
-  # в артефакте, каждая ОС-сборка кладёт их в assets/overlay ПЕРЕД
-  # cargo build — rust-embed вшивает уже сжатые файлы. Имена файлов
-  # не меняются — маршруты сервера оверлея остаются прежними.
+  # Сборка оверлей-ассетов (esbuild): исходники overlay-ui/overlay/
+  # минифицируются в assets/overlay/, артефакт едёт в каждую ОС-сборку
+  # ПЕРЕД cargo build — rust-embed вшивает сжатые файлы. Имена и
+  # маршруты прежние. Пресеты — данные, живут в assets/overlay/presets.
   overlay-assets:
     name: Overlay assets (minify)
     runs-on: ubuntu-latest
