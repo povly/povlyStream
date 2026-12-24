@@ -1,5 +1,12 @@
 {
   "skills": {
+    "rust-testing": {
+      "commit": "88e768f5966094ce7ee163d205ce61c0a566ae31",
+      "computedHash": "4a16853504a8d9ee1af3abb29e4db9b506ddc46f5ef6bafff45193a1a1a1e520",
+      "skillPath": "skills/rust-testing/SKILL.md",
+      "source": "affaan-m/ECC",
+      "sourceType": "github"
+    },
     "tokio-patterns": {
       "commit": "0ab5ae1b22bf5b9f9c1a1c458304cb7b1bb1034a",
       "computedHash": "9f9d49c5e55f3a6180b91c5f53757dcf970c6136b2c695ee8dbac138e5506755",
