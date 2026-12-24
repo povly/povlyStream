@@ -212,7 +212,9 @@ metainfo, ревью) — см. `packaging/flathub/README.md`.
 Суффикс `-bin` обязателен (prebuilt-пакет — правило ArchWiki). Зависимости
 `libx11 libxcb libxkbcommon libxkbcommon-x11 openssl`; файлы — бинарник в
 `/usr/bin`, темы, `.desktop`, иконки hicolor, metainfo. CachyOS-железо:
-AUR ставит baseline; максимум — `install.sh` (сам выберет v4/v3/v2) или
+AUR: `install.sh` на Arch-семействе с `paru`/`yay` сам ставит пакет нужного
+уровня из AUR (`povly-stream-bin` / `-v3-bin` / `-v4-bin`) — CachyOS-стиль;
+отключается `--no-aur`, проверка — `--dry-run`. AUR ставит baseline; максимум — `install.sh` (сам выберет v4/v3/v2) или
 сборка из исходников с `RUSTFLAGS="-C target-cpu=native"` (см.
 `docs/releases.md`).
 

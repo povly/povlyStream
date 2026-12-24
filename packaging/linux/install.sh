@@ -11,6 +11,8 @@
 #   ./install.sh v0.2.0           # конкретная версия
 #   ./install.sh --update         # = установка последней версии
 #   ./install.sh --uninstall      # удалить (настройки/темы не трогаются)
+#   ./install.sh --dry-run        # показать определённое (CPU/ОС/AUR) и выйти
+#   ./install.sh --no-aur         # не использовать AUR-режим (сырой tar.gz)
 #
 # POVLY_RELEASES_REPO («owner/name») — переменная окружения; по
 # умолчанию берётся константа ниже (переопределяется переменной
@@ -65,6 +67,24 @@ detect_level() {
 	esac
 }
 
+# Arch-семейство? (pacman + os-release: arch/cachyos/manjaro/endeavouros)
+aur_family() {
+	have pacman || return 1
+	grep -Eq '^(ID|ID_LIKE)=(arch|cachyos|manjaro|endeavouros)$' /etc/os-release 2>/dev/null
+}
+# AUR-хелпер: paru → yay → пусто
+aur_helper() {
+	if have paru; then echo paru; elif have yay; then echo yay; fi
+}
+# Пакет AUR под уровень CPU (CachyOS-стиль: bin / v3 / v4)
+aur_pkg_for_level() {
+	case "$1" in
+		v3) echo povly-stream-v3-bin ;;
+		v4) echo povly-stream-v4-bin ;;
+		*)   echo povly-stream-bin ;;
+	esac
+}
+
 uninstall() {
 	if [ "$1" = "--system" ]; then
 		sudo rm -f "$BIN_SYS"
@@ -80,12 +100,14 @@ uninstall() {
 	log "удалено (настройки и свои темы в каталоге конфига не тронуты)"
 }
 
-ACTION="install"; SYSTEM=0; VERSION="latest/download"
+ACTION="install"; SYSTEM=0; VERSION="latest/download"; NO_AUR=0; DRY_RUN=0
 for arg in "$@"; do
 	case "$arg" in
 		--system) SYSTEM=1 ;;
 		--update) ACTION=install ;;
 		--uninstall) ACTION=uninstall ;;
+		--no-aur) NO_AUR=1 ;;
+		--dry-run) DRY_RUN=1 ;;
 		*) VERSION="download/v${arg#v}" ;;
 	esac
 done
@@ -104,7 +126,37 @@ if [ "$SYSTEM" = 1 ] && have rpm && rpm -q povly-stream >/dev/null 2>&1; then
 либо сначала удалите пакет"
 fi
 
+# AUR-режим (CachyOS-стиль): Arch-семейство + paru/yay → ставим пакет
+# нужного CPU-уровня из AUR; обновления дальше через pacman -Syu.
+# Отключается --no-aur; явная версия (./install.sh v0.2.0) — сырой tar.gz.
+if [ "$NO_AUR" = 0 ] && [ "$ACTION" = install ] && [ "$VERSION" = "latest/download" ] && aur_family; then
+	HELPER="$(aur_helper)"
+	LEVEL="$(detect_level)"
+	PKG="$(aur_pkg_for_level "$LEVEL")"
+	log "Arch-семейство; уровень CPU: $LEVEL → AUR-пакет: $PKG"
+	if [ -z "$HELPER" ]; then
+		log "AUR-хелпера нет (paru/yay) — ставлю сырой tar.gz"
+	else
+		if [ "$DRY_RUN" = 1 ]; then
+			log "--dry-run: установка не выполнялась"
+			exit 0
+		fi
+		log "ставлю через $HELPER (обновления дальше — pacman -Syu)"
+		exec "$HELPER" -S --needed "$PKG"
+	fi
+fi
+
 if [ "$ACTION" = "uninstall" ]; then
+	# AUR-установка удаляется через хелпер/pacman (не через tar-пути)
+	if aur_family; then
+		for p in povly-stream-v4-bin povly-stream-v3-bin povly-stream-bin; do
+			if pacman -Qq "$p" >/dev/null 2>&1; then
+				h="$(aur_helper)"
+				log "удаление AUR-пакета $p${h:+ через $h}"
+				if [ -n "$h" ]; then exec "$h" -R "$p"; else sudo pacman -R "$p"; fi
+			fi
+		done
+	fi
 	if [ "$SYSTEM" = 1 ]; then uninstall --system; else uninstall --user; fi
 	exit 0
 fi
