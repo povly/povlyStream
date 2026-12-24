@@ -285,6 +285,10 @@ jobs:
           mkdir -p appdir/usr/share/applications
           cp packaging/linux/povly-stream.desktop appdir/usr/share/applications/
           cp "$staging/povly-stream-256.png" appdir/povly-stream.png
+          # Иконка в hicolor — каноническая структура AppDir (docs.appimage.org):
+          # рабочие столы находят её после «установки» AppImage (AppImageLauncher).
+          mkdir -p appdir/usr/share/icons/hicolor/256x256/apps
+          cp "$staging/povly-stream-256.png" appdir/usr/share/icons/hicolor/256x256/apps/povly-stream.png
           # Метадата с каноническим именем = id (правило AppStream): копия под
           # povly-stream.appdata.xml, которую ждёт appimagetool, даёт warning
           # metainfo-filename-cid-mismatch и валидация падает. Проверка
