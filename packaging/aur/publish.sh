@@ -84,7 +84,7 @@ log_debug "GIT_SSH_COMMAND подготовлен (ключ не логируе�
 # варианта — мягкий skip (notice + return), чтобы один недоношенный пакет
 # не ронял обновление остальных.
 update_variant() {
-	local pkg="$1" artifact="$2" sha="$3" desc="$4"
+	local pkg="$1" template="$2" artifact="$3" sha="$4" desc="$5"
 	local url="$AUR_HOST/$pkg.git"
 	local clone="$TMP_DIR/$pkg"
 
@@ -98,6 +98,11 @@ update_variant() {
 		notice "AUR $pkg: нет PKGBUILD — первая подача вручную (packaging/aur/README.md)"
 		return 0
 	fi
+
+	# Шаблон из репо = источник истины: package()/depends/urls правятся
+	# в packaging/aur/ и уезжают в AUR при каждом релизе (фидбек
+	# 2026-12-24: пути архива v3/v4 отличались от базового — сборка падала).
+	cp "$template" "$clone/PKGBUILD"
 
 	log_info "$pkg: обновление PKGBUILD (pkgver=$VERSION)"
 
@@ -157,8 +162,8 @@ update_variant() {
 	notice "AUR $pkg обновлён до $VERSION"
 }
 
-update_variant povly-stream-bin    povly-stream-linux-amd64.tar.gz     "$SHA_BASE" "Multichat for streamers: Twitch, YouTube, Kick and VK Video Live (prebuilt binary)"
-update_variant povly-stream-v3-bin povly-stream-linux-amd64-v3.tar.gz  "$SHA_V3" "Multichat for streamers (x86-64-v3: AVX2, CachyOS-style prebuilt binary)"
-update_variant povly-stream-v4-bin povly-stream-linux-amd64-v4.tar.gz  "$SHA_V4" "Multichat for streamers (x86-64-v4: AVX-512, CachyOS-style prebuilt binary)"
+update_variant povly-stream-bin    packaging/aur/PKGBUILD    povly-stream-linux-amd64.tar.gz     "$SHA_BASE" "Multichat for streamers: Twitch, YouTube, Kick and VK Video Live (prebuilt binary)"
+update_variant povly-stream-v3-bin packaging/aur/PKGBUILD-v3 povly-stream-linux-amd64-v3.tar.gz  "$SHA_V3" "Multichat for streamers (x86-64-v3: AVX2, CachyOS-style prebuilt binary)"
+update_variant povly-stream-v4-bin packaging/aur/PKGBUILD-v4 povly-stream-linux-amd64-v4.tar.gz  "$SHA_V4" "Multichat for streamers (x86-64-v4: AVX-512, CachyOS-style prebuilt binary)"
 
 notice "AUR: все варианты обработаны"
