@@ -1,0 +1,8 @@
+{
+	"name": "Светлая",
+	"style": {
+		"theme": "Light",
+		"message_bg_opacity": 0.85,
+		"accent_mode": "Platform"
+	}
+}

@@ -1,0 +1,11 @@
+{
+	"name": "Неон",
+	"style": {
+		"theme": "Dark",
+		"font_family": "Roboto",
+		"font_size_px": 36,
+		"message_bg_opacity": 0.25,
+		"accent_mode": "Platform",
+		"animation": "Fade"
+	}
+}

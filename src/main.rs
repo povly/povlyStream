@@ -11,6 +11,7 @@ mod chat;
 mod emotes;
 mod infrastructure;
 mod kick;
+mod overlay;
 mod state;
 mod twitch;
 mod ui;

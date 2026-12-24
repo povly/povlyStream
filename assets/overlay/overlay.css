@@ -1,0 +1,5 @@
+/* Стили оверлея — план Task 7. Каркас: прозрачный фон страницы. */
+html, body {
+	margin: 0;
+	background: transparent;
+}

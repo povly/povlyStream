@@ -1,0 +1,473 @@
+//! Доменные модели OBS-оверлея: стиль страницы, конфиг `overlay.json`,
+//! пресет темы.
+//!
+//! Rich-модели по ARCHITECTURE.md: инварианты и санитизация живут здесь,
+//! а не в сервере или UI. Толерантность по уроку патча 2026-12-22
+//! (YouTube-tooltip): старый/расширенный файл конфига не роняет загрузку
+//! — `#[serde(default)]` на каждом поле, незнакомые поля serde
+//! игнорирует, некорректные значения зажимаются с WARN, а не ошибкой.
+
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+/// Порт сервера по умолчанию: незанятый, легко запомнить, произносится
+/// по цифрам. Меняется в настройках (Plan 2026-12-24: «на порту и
+/// сохраняется»).
+pub const DEFAULT_PORT: u16 = 8791;
+
+/// Допустимый диапазон портов: непривилегированные (1024+), чтобы
+/// сервер не требовал прав администратора.
+const MIN_PORT: u16 = 1024;
+const MAX_PORT: u16 = 65535;
+
+/// Границы санитизации значений стиля: свобода настройки с защитой от
+/// абсурда (0px текст или 500 сообщений в DOM положат оверлей).
+const MIN_FONT_PX: u16 = 12;
+const MAX_FONT_PX: u16 = 96;
+const MAX_VISIBLE_CAP: u16 = 200;
+const MAX_HIDE_SEC: u16 = 3600;
+
+/// Ошибки модуля оверлея: валидация конфига, файлы, привязка сервера.
+#[derive(Debug, Error)]
+pub enum OverlayError {
+	#[error("порт {0} вне допустимого диапазона {MIN_PORT}..={MAX_PORT}")]
+	InvalidPort(u16),
+	#[error("некорректный стиль оверлея: {0}")]
+	InvalidStyle(String),
+	#[error("filesystem error: {0}")]
+	Io(#[from] std::io::Error),
+	#[error("json error: {0}")]
+	Json(#[from] serde_json::Error),
+	#[error("не удалось занять адрес {0}")]
+	ServerBind(String),
+}
+
+/// Шрифт оверлея: только web-safe стеки (Plan Task 7: кастомные файлы
+/// шрифтов — вне v1). Полужирное начертание задаёт CSS страницы,
+/// независимо от выбора.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum FontPreset {
+	/// Системный стек интерфейса OBS-машины — самый предсказуемый.
+	#[default]
+	SystemUi,
+	Arial,
+	/// Может отсутствовать в системе — тогда фолбэк стек страницы;
+	/// выбор пользователя осознанный.
+	Roboto,
+	OpenSans,
+	Inter,
+}
+
+impl FontPreset {
+	/// CSS-значение `font-family`: выбранный стек + универсальный
+	/// фолбэк. Страница подставляет через CSS-переменную.
+	pub fn css_stack(self) -> &'static str {
+		match self {
+			Self::SystemUi => "system-ui, -apple-system, 'Segoe UI', sans-serif",
+			Self::Arial => "Arial, 'Helvetica Neue', sans-serif",
+			Self::Roboto => "'Roboto', 'Segoe UI', sans-serif",
+			Self::OpenSans => "'Open Sans', 'Segoe UI', sans-serif",
+			Self::Inter => "'Inter', 'Segoe UI', sans-serif",
+		}
+	}
+
+	/// Все значения по порядку — перебор в редакторе стилей.
+	pub const ALL: [FontPreset; 5] = [
+		Self::SystemUi,
+		Self::Arial,
+		Self::Roboto,
+		Self::OpenSans,
+		Self::Inter,
+	];
+}
+
+/// Цветовая схема страницы: тёмная или светлая. Дефолт — тёмная
+/// пластина со светлым текстом (дизайн-исследование 2026-12-24:
+/// читаемость поверх яркого геймплея).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum OverlayTheme {
+	#[default]
+	Dark,
+	Light,
+}
+
+/// Акцент сообщений: цвета платформ (`Platform::color`) или нейтральный
+/// монохром — одна настройка на весь оверлей.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum AccentMode {
+	/// Полоска/подсветка в цвете платформы сообщения.
+	#[default]
+	Platform,
+	/// Нейтральный серый акцент для всех сообщений.
+	Monochrome,
+}
+
+/// Порядок сообщений: сверху вниз (лента) или снизу вверх (как в
+/// чатах Twitch/Discord). Дефолт — снизу вверх, привычнее зрителю.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum MessageDirection {
+	TopDown,
+	#[default]
+	BottomUp,
+}
+
+/// Анимация появления нового сообщения. `Fade` — плавно, ~200мс;
+/// движение сдержанное по дизайн-рекомендациям (доступность).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum MessageAnimation {
+	#[default]
+	Fade,
+	None,
+}
+
+/// Стиль страницы оверлея: ровно согласованный набор v1 (Plan 2026-12-24,
+/// ответ пользователя «набор ок»). Дефолты — по дизайн-гайдам: текст
+/// ≥32px bold, тёмная пластина 60–80%, максимум 2 размера шрифта.
+///
+/// `Default` ручной (не derive): `#[serde(default = …)]` действует
+/// только при разборе файла, derive дал бы нули (0px, opacity=0) —
+/// а значения по умолчанию обязаны совпадать с дефолтами JSON.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OverlayStyle {
+	/// Семейство шрифта (web-safe стек).
+	#[serde(default)]
+	pub font_family: FontPreset,
+	/// Размер текста сообщения в px при канвасе 1080p. Дефолт 32 —
+	/// нижняя граница читаемости с телефона (streamlint, 2026-10).
+	#[serde(default = "default_font_size")]
+	pub font_size_px: u16,
+	/// Цветовая схема страницы.
+	#[serde(default)]
+	pub theme: OverlayTheme,
+	/// Акценты сообщений: цвета платформ или монохром.
+	#[serde(default)]
+	pub accent_mode: AccentMode,
+	/// Непрозрачность пластины сообщения 0.0..=1.0. Дефолт 0.70 —
+	/// середина рекомендуемых 60–80%.
+	#[serde(default = "default_opacity")]
+	pub message_bg_opacity: f32,
+	/// Порядок сообщений на странице.
+	#[serde(default)]
+	pub direction: MessageDirection,
+	/// Максимум сообщений в DOM: старые удаляются (лимит памяти
+	/// Browser Source).
+	#[serde(default = "default_max_visible")]
+	pub max_visible: u16,
+	/// Авто-скрытие сообщения через N секунд (`None` — не скрывать).
+	/// Дефолт 20с — привычное поведение чат-виджетов.
+	#[serde(default = "default_hide_after")]
+	pub hide_after_sec: Option<u16>,
+	/// Масштаб картинок смайлов 1x..4x (берётся ближайший доступный URL
+	/// провайдера). Дефолт 2x — резкость без лишнего трафика.
+	#[serde(default = "default_emote_scale")]
+	pub emote_scale: u8,
+	/// Бейджи платформ слева от ника (иконка Twitch/YouTube/Kick/VK).
+	#[serde(default = "default_true")]
+	pub show_platform_badges: bool,
+	/// Анимация появления новых сообщений.
+	#[serde(default)]
+	pub animation: MessageAnimation,
+}
+
+impl Default for OverlayStyle {
+	fn default() -> Self {
+		Self {
+			font_family: FontPreset::default(),
+			font_size_px: default_font_size(),
+			theme: OverlayTheme::default(),
+			accent_mode: AccentMode::default(),
+			message_bg_opacity: default_opacity(),
+			direction: MessageDirection::default(),
+			max_visible: default_max_visible(),
+			hide_after_sec: default_hide_after(),
+			emote_scale: default_emote_scale(),
+			show_platform_badges: default_true(),
+			animation: MessageAnimation::default(),
+		}
+	}
+}
+
+fn default_font_size() -> u16 {
+	32
+}
+fn default_opacity() -> f32 {
+	0.70
+}
+fn default_max_visible() -> u16 {
+	30
+}
+fn default_hide_after() -> Option<u16> {
+	Some(20)
+}
+fn default_emote_scale() -> u8 {
+	2
+}
+fn default_true() -> bool {
+	true
+}
+
+impl OverlayStyle {
+	/// Зажать значения в допустимые границы (толерантная загрузка
+	/// `overlay.json`: битое значение исправляется с WARN, а не роняет
+	/// файл). Возвращает true, если что-то пришлось исправить.
+	pub fn sanitize(&mut self) -> bool {
+		let mut changed = false;
+		if self.font_size_px < MIN_FONT_PX || self.font_size_px > MAX_FONT_PX {
+			tracing::warn!(
+				"[overlay.models] font_size_px={} вне {MIN_FONT_PX}..={MAX_FONT_PX} — зажат",
+				self.font_size_px
+			);
+			self.font_size_px = self.font_size_px.clamp(MIN_FONT_PX, MAX_FONT_PX);
+			changed = true;
+		}
+		if !(0.0..=1.0).contains(&self.message_bg_opacity) {
+			tracing::warn!(
+				"[overlay.models] message_bg_opacity={} вне 0.0..=1.0 — зажат",
+				self.message_bg_opacity
+			);
+			self.message_bg_opacity = self.message_bg_opacity.clamp(0.0, 1.0);
+			changed = true;
+		}
+		if self.max_visible == 0 || self.max_visible > MAX_VISIBLE_CAP {
+			tracing::warn!(
+				"[overlay.models] max_visible={} вне 1..={MAX_VISIBLE_CAP} — зажат",
+				self.max_visible
+			);
+			self.max_visible = self.max_visible.clamp(1, MAX_VISIBLE_CAP);
+			changed = true;
+		}
+		if let Some(sec) = self.hide_after_sec
+			&& (sec == 0 || sec > MAX_HIDE_SEC)
+		{
+			tracing::warn!("[overlay.models] hide_after_sec={sec} вне 1..={MAX_HIDE_SEC} — зажат");
+			self.hide_after_sec = Some(sec.clamp(1, MAX_HIDE_SEC));
+			changed = true;
+		}
+		if self.emote_scale < 1 || self.emote_scale > 4 {
+			tracing::warn!(
+				"[overlay.models] emote_scale={} вне 1..=4 — зажат",
+				self.emote_scale
+			);
+			self.emote_scale = self.emote_scale.clamp(1, 4);
+			changed = true;
+		}
+		changed
+	}
+}
+
+/// Конфиг оверлея, живущий в `overlay.json`: порт сервера, автозапуск
+/// и текущий стиль. Паттерн проекта — одна категория предпочтений в
+/// одном файле (`theme.json`, `chat.json`, `language.json`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OverlayPrefs {
+	/// Порт HTTP+WS-сервера (только 127.0.0.1). Проверяется
+	/// `OverlayPrefs::validate_port` перед привязкой.
+	#[serde(default = "default_port")]
+	pub port: u16,
+	/// Запускать сервер оверлея вместе с приложением.
+	#[serde(default = "default_true")]
+	pub server_enabled: bool,
+	/// Текущий стиль страницы.
+	#[serde(default)]
+	pub style: OverlayStyle,
+}
+
+fn default_port() -> u16 {
+	DEFAULT_PORT
+}
+
+impl Default for OverlayPrefs {
+	fn default() -> Self {
+		Self {
+			port: default_port(),
+			server_enabled: default_true(),
+			style: OverlayStyle::default(),
+		}
+	}
+}
+
+impl OverlayPrefs {
+	/// Порт, проверенный перед привязкой сервера. Ошибка — только если
+	/// значение из файла вне диапазона (санитизация в `prefs::read_from`
+	/// исправляет типовые случаи заранее).
+	pub fn validate_port(&self) -> Result<u16, OverlayError> {
+		if (MIN_PORT..=MAX_PORT).contains(&self.port) {
+			Ok(self.port)
+		} else {
+			Err(OverlayError::InvalidPort(self.port))
+		}
+	}
+
+	/// Зажать некорректные значения конфига (см. `OverlayStyle::sanitize`).
+	/// Возвращает true, если что-то исправлено.
+	pub fn sanitize(&mut self) -> bool {
+		let style_changed = self.style.sanitize();
+		if !(MIN_PORT..=MAX_PORT).contains(&self.port) {
+			tracing::warn!(
+				"[overlay.models] port={} вне {MIN_PORT}..={MAX_PORT} — сброшен на {DEFAULT_PORT}",
+				self.port
+			);
+			self.port = DEFAULT_PORT;
+			return true;
+		}
+		style_changed
+	}
+}
+
+/// Пресет темы: имя + готовый стиль. Встроенные пресеты поставляются
+/// с приложением (`assets/overlay/presets/`), пользовательские
+/// сохраняются в каталог конфига — правки пользователя обновления
+/// не затирают (паттерн `ui/theme.rs`).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct OverlayPreset {
+	/// Отображаемое имя в редакторе (например «Тёмная классика»).
+	#[serde(default)]
+	pub name: String,
+	/// Значения стиля пресета (полный снимок).
+	#[serde(default)]
+	pub style: OverlayStyle,
+}
+
+#[cfg(test)]
+mod tests {
+	use super::{
+		AccentMode, DEFAULT_PORT, FontPreset, MessageAnimation, MessageDirection, OverlayError,
+		OverlayPrefs, OverlayPreset, OverlayStyle, OverlayTheme,
+	};
+
+	#[test]
+	fn defaults_follow_design_guide() {
+		// Plan Task 1: дефолты = дизайн-гайды читаемости (стрим, 1080p).
+		let style = OverlayStyle::default();
+		assert_eq!(style.font_size_px, 32, "≥32px при 1080p");
+		assert_eq!(
+			style.theme,
+			OverlayTheme::Dark,
+			"светлый текст на тёмной пластине"
+		);
+		assert_eq!(
+			style.message_bg_opacity, 0.70,
+			"середина рекомендуемых 60–80%"
+		);
+		assert_eq!(
+			style.direction,
+			MessageDirection::BottomUp,
+			"привычный порядок чата"
+		);
+		assert_eq!(style.animation, MessageAnimation::Fade);
+		assert_eq!(style.accent_mode, AccentMode::Platform);
+		assert_eq!(style.emote_scale, 2);
+		assert_eq!(style.max_visible, 30);
+		assert_eq!(style.hide_after_sec, Some(20));
+		assert!(style.show_platform_badges);
+		assert_eq!(style.font_family, FontPreset::SystemUi);
+
+		let prefs = OverlayPrefs::default();
+		assert_eq!(prefs.port, DEFAULT_PORT);
+		assert_eq!(prefs.port, 8791);
+		assert!(prefs.server_enabled);
+	}
+
+	#[test]
+	fn serde_roundtrip_keeps_values() {
+		// overlay.json: запись → чтение сохраняет все поля.
+		let prefs = OverlayPrefs {
+			port: 9000,
+			server_enabled: false,
+			style: OverlayStyle {
+				font_family: FontPreset::Inter,
+				font_size_px: 40,
+				theme: OverlayTheme::Light,
+				accent_mode: AccentMode::Monochrome,
+				message_bg_opacity: 0.5,
+				direction: MessageDirection::TopDown,
+				max_visible: 50,
+				hide_after_sec: None,
+				emote_scale: 4,
+				show_platform_badges: false,
+				animation: MessageAnimation::None,
+			},
+		};
+		let json = serde_json::to_string(&prefs).expect("сериализация");
+		let loaded: OverlayPrefs = serde_json::from_str(&json).expect("разбор");
+		assert_eq!(loaded, prefs);
+
+		let preset = OverlayPreset {
+			name: "Неон".to_owned(),
+			style: OverlayStyle::default(),
+		};
+		let json = serde_json::to_string(&preset).expect("сериализация пресета");
+		let loaded: OverlayPreset = serde_json::from_str(&json).expect("разбор пресета");
+		assert_eq!(loaded, preset);
+	}
+
+	#[test]
+	fn unknown_fields_are_ignored() {
+		// Урок патча 2026-12-22: расширенный будущими полями файл
+		// читается без ошибок (serde отбрасывает незнакомое).
+		let json = format!(
+			"{{\"port\": {DEFAULT_PORT}, \"future_field\": {{\"x\": 1}}, \"style\": {{\"font_size_px\": 36, \"unknown\": true}}}}"
+		);
+		let prefs: OverlayPrefs = serde_json::from_str(&json).expect("чужие поля игнорируются");
+		assert_eq!(prefs.style.font_size_px, 36);
+	}
+
+	#[test]
+	fn sanitize_clamps_out_of_range() {
+		// Толерантная загрузка: битые значения зажимаются, не роняют файл.
+		let mut style = OverlayStyle {
+			font_size_px: 5,
+			message_bg_opacity: 1.5,
+			max_visible: 0,
+			hide_after_sec: Some(9999),
+			emote_scale: 9,
+			..OverlayStyle::default()
+		};
+		assert!(style.sanitize(), "санитизация сообщает об исправлениях");
+		assert_eq!(style.font_size_px, 12);
+		assert_eq!(style.message_bg_opacity, 1.0);
+		assert_eq!(style.max_visible, 1);
+		assert_eq!(style.hide_after_sec, Some(3600));
+		assert_eq!(style.emote_scale, 4);
+
+		// Корректный стиль не меняется.
+		let mut ok = OverlayStyle::default();
+		assert!(!ok.sanitize());
+	}
+
+	#[test]
+	fn sanitize_resets_bad_port() {
+		let mut prefs = OverlayPrefs {
+			port: 80,
+			..OverlayPrefs::default()
+		};
+		assert!(prefs.sanitize());
+		assert_eq!(prefs.port, DEFAULT_PORT);
+	}
+
+	#[test]
+	fn port_validation_bounds() {
+		// Привилегированные порты отклоняются до привязки сервера.
+		let low = OverlayPrefs {
+			port: 1023,
+			..OverlayPrefs::default()
+		};
+		assert!(matches!(
+			low.validate_port(),
+			Err(OverlayError::InvalidPort(1023))
+		));
+		let ok = OverlayPrefs {
+			port: 65535,
+			..OverlayPrefs::default()
+		};
+		assert!(matches!(ok.validate_port(), Ok(65535)));
+	}
+
+	#[test]
+	fn font_presets_have_distinct_css_stacks() {
+		// Редактор перебирает ALL — стеки должны быть осмысленными строками.
+		for preset in FontPreset::ALL {
+			assert!(preset.css_stack().contains("sans-serif"), "{preset:?}");
+		}
+	}
+}

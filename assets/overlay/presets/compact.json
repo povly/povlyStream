@@ -1,0 +1,10 @@
+{
+	"name": "Компакт",
+	"style": {
+		"font_size_px": 24,
+		"direction": "TopDown",
+		"max_visible": 50,
+		"hide_after_sec": 15,
+		"message_bg_opacity": 0.6
+	}
+}

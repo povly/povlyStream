@@ -16,12 +16,43 @@ use std::borrow::Cow;
 #[folder = "assets/"]
 struct Embedded;
 
+/// Прямое чтение вкомпилированного файла из `assets/` — для HTTP-сервера
+/// оверлея (Plan Task 4, запрос 2026-12-24): страницу и пресеты отдаёт
+/// axum из этих байтов, mime определяет сервер по расширению. Только
+/// наши файлы; каталог gpui-kit наружу не отдаётся. `None` — пути нет
+/// (404 сервера).
+pub fn read(path: &str) -> Option<Cow<'static, [u8]>> {
+	Embedded::get(path).map(|file| file.data)
+}
+
 /// Делегирующий источник: сначала наши ресурсы, затем каталог gpui-kit.
 pub struct AppAssets;
 
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn overlay_page_assets_embedded() {
+		// Plan Task 4: страница оверлея и пресеты тем вшиты в бинарь и
+		// доступны серверу через read() (Prevention пача №3: новый путь
+		// ассетов — в тест резолва).
+		for path in [
+			"overlay/index.html",
+			"overlay/editor.html",
+			"overlay/overlay.css",
+			"overlay/overlay.js",
+			"overlay/editor.css",
+			"overlay/editor.js",
+			"overlay/presets/dark-classic.json",
+			"overlay/presets/light.json",
+			"overlay/presets/neon.json",
+			"overlay/presets/compact.json",
+		] {
+			let bytes = read(path).unwrap_or_else(|| panic!("{path} не вшит в бинарь"));
+			assert!(!bytes.is_empty(), "{path} пуст");
+		}
+	}
 
 	#[test]
 	fn role_icons_resolve_through_kit_catalog() {
