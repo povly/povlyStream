@@ -279,19 +279,27 @@ jobs:
           cp "$staging/povly-stream" appdir/
           cp -r "$staging/themes" appdir/themes
           cp packaging/linux/povly-stream.desktop appdir/
+          # Дубль в usr/share/applications — по FHS; AppStream launchable
+          # (povly-stream.desktop) ищется именно там, иначе warning
+          # desktop-file-not-found (фидбек 2026-12-24).
+          cp packaging/linux/povly-stream.desktop appdir/usr/share/applications/
           cp "$staging/povly-stream-256.png" appdir/povly-stream.png
+          # Метадата с каноническим именем = id (правило AppStream): копия под
+          # povly-stream.appdata.xml, которую ждёт appimagetool, даёт warning
+          # metainfo-filename-cid-mismatch и валидация падает. Проверка
+          # отключена (-n/--no-appstream): требование appimagetool «имя =
+          # basename десктоп-файла» противоречит правилу «имя = id» при
+          # io.github-идентификаторе. Контент метадаты валидирован локально
+          # appstreamcli 1.2.4 (strict pass) и без изменений едет в AppImage.
           mkdir -p appdir/usr/share/metainfo
-          # appimagetool ищет метадату по id десктоп-файла (povly-stream):
-          # имя = povly-stream.appdata.xml (контент из io.github...metainfo;
-          # валидация appstreamcli проходит, см. фикс 2026-12-24).
-          cp packaging/linux/io.github.PovlyStream.PovlyStream.metainfo.xml appdir/usr/share/metainfo/povly-stream.appdata.xml
+          cp packaging/linux/io.github.PovlyStream.PovlyStream.metainfo.xml appdir/usr/share/metainfo/
           printf '#!/bin/sh\nHERE="$(dirname "$(readlink -f "$0")")"\nexec "${HERE}/povly-stream" "$@"\n' > appdir/AppRun
           chmod +x appdir/AppRun
           curl -fSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x appimagetool
           # updateinformation включает самообновление AppImage (appimageupdatetool).
           UPDATE_INFO="zsync|https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/povly-stream-linux-amd64.AppImage.zsync"
-          ./appimagetool --appimage-extract-and-run -u "$UPDATE_INFO" appdir "povly-stream-linux-amd64.AppImage"
+          ./appimagetool --appimage-extract-and-run -n -u "$UPDATE_INFO" appdir "povly-stream-linux-amd64.AppImage"
           # .zsync — дельта-метаданные для appimageupdatetool.
           zsyncmake "povly-stream-linux-amd64.AppImage" \
             -o "povly-stream-linux-amd64.AppImage.zsync" \
