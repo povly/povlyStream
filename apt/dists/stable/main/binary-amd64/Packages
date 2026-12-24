@@ -8,10 +8,10 @@ Homepage: https://github.com/povly/povlyStream
 Priority: optional
 Section: net
 Filename: pool/main/p/povly-stream/povly-stream_0.3.0-1_amd64.deb
-Size: 20687864
-SHA256: a4d9a51e40b469b79610b65919a6eab1fec64a7feffda1135d52ae98205027b2
-SHA1: 07aa8c6107855bf633c540a499b4f336f2350500
-MD5sum: 952867a4afac23614056e5cb396b1752
-Description: Чаты стримов в одном окне: Twitch, YouTube, Kick, VK Video.
- Смайлы BTTV/7TV/FFZ, вкладки-фильтры, темы оформления.
+Size: 20687708
+SHA256: b83126c1ac3934bba99a2da9b86b56074eded1369030192784c6f105880d8e65
+SHA1: 9cb53a95fe4e403c9c044e7843af598bf39834e3
+MD5sum: bed452e6d842aba9e2ceaf98c0d25202
+Description: Stream chats in one window: Twitch, YouTube, Kick and VK Video Live.
+ Native emotes (BTTV/7TV/FFZ), filter tabs, color themes.
 
