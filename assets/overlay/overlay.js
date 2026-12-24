@@ -72,7 +72,6 @@
 		root.setProperty('--ov-font', FONT_STACKS[style.font_family] || FONT_STACKS.SystemUi);
 		root.setProperty('--ov-font-size', style.font_size_px + 'px');
 		root.setProperty('--ov-emote-size', (1.05 + 0.15 * style.emote_scale) + 'em');
-		root.setProperty('--ov-panel', panelColor(style));
 		root.setProperty('--ov-shadow', style.theme === 'Light'
 			? '0 2px 3px rgba(255,255,255,0.9)'
 			: '0 2px 3px rgba(0,0,0,0.85)');
@@ -93,29 +92,11 @@
 
 	// Пластина: тёмная/светлая с непрозрачностью из стиля (rgb без альфы
 	// + отдельная переменная нельзя в одном значении — собираем rgba).
-	function panelColor(s) {
-		const a = clamp(Number(s.message_bg_opacity) || 0, 0, 1);
-		return s.theme === 'Light'
-			? 'rgba(248, 248, 252, ' + a + ')'
-			: 'rgba(14, 14, 18, ' + a + ')';
-	}
-	function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
-
 	function hexToRgb(hex) {
 		const m = /^#([0-9a-f]{6})$/i.exec(hex || '');
 		if (!m) return [136, 136, 136];
 		const n = parseInt(m[1], 16);
 		return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-	}
-
-	// Фон сообщения: цвет платформы, подмешанный к базе темы (фидбек
-	// 2026-12-24 «фон надо покрасить»). tintShare — доля акцента в
-	// пластине; superchat красим сильнее, монохром не красим вовсе.
-	function tintedPanel(accentHex, theme, opacity, tintShare) {
-		const base = theme === 'Light' ? [248, 248, 252] : [14, 14, 18];
-		const accent = hexToRgb(accentHex);
-		const mix = (i) => Math.round(base[i] * (1 - tintShare) + accent[i] * tintShare);
-		return 'rgba(' + mix(0) + ',' + mix(1) + ',' + mix(2) + ',' + clamp(opacity, 0, 1) + ')';
 	}
 
 	// URL для src/mask: http(s) — боевые CDN-ссылки payload; относительные
@@ -145,31 +126,29 @@
 	}
 
 	function renderMessage(payload) {
+		const highlights = payload.highlights || [];
+		const hl = highlights.length ? HIGHLIGHTS[highlights[0].kind] : null;
+
+		// Строка как в приложении: обычная — плоская (без фона), с
+		// хайлайтом — обёртка с tint-фоном события (0x2E ≈ 0.18) и
+		// полосой 3px слева сплошным цветом (зеркало highlight-вёрстки
+		// chat_panel.rs).
 		const el = document.createElement('div');
 		el.className = 'msg'
 			+ (payload.system ? ' system' : '')
 			+ (payload.accent ? ' accent' : '')
-			+ (payload.superchat ? ' superchat' : '');
+			+ (payload.superchat ? ' superchat' : '')
+			+ (hl ? ' highlighted' : '');
 		el.dataset.platform = payload.platform;
-		// Акцент (--msg-accent) приходит из CSS по data-platform,
-		// монохром перекрывает правило #chat.mono — inline не ставим.
-		// Покрашенная пластина (фон сообщения): у системных строк фон
-		// задаёт CSS (прозрачный/акцентный), здесь — обычные и суперчат.
-		const highlights = payload.highlights || [];
-		if (!payload.system) {
-			// Событие хайлайта красит строку сильнее платформы (как tint
-			// строки в приложении, 0x2E ≈ 0.18 альфы).
-			const hl = highlights.length ? HIGHLIGHTS[highlights[0].kind] : null;
-			const accent = hl ? hl.color : (PLATFORM_COLORS[payload.platform] || '#888888');
-			const share = payload.superchat ? 0.30
-				: (style.accent_mode === 'Monochrome' ? 0 : (hl ? 0.22 : 0.16));
-			el.style.background = tintedPanel(
-				accent,
-				style.theme,
-				Number(style.message_bg_opacity) || 0,
-				share,
-			);
+		if (hl) {
+			const [r, g, b] = hexToRgb(hl.color);
+			el.style.setProperty('--hl', hl.color);
+			el.style.setProperty('--hl-bg', 'rgba(' + r + ',' + g + ',' + b + ',0.18)');
 		}
+
+		// Контент: шапка над телом (двухстрочная, как в приложении).
+		const content = document.createElement('span');
+		content.className = 'content';
 
 		const meta = document.createElement('span');
 		meta.className = 'meta';
@@ -216,7 +195,7 @@
 		time.className = 'time';
 		time.textContent = payload.time || '';
 		meta.appendChild(time);
-		el.appendChild(meta);
+		content.appendChild(meta);
 
 		const body = document.createElement('span');
 		body.className = 'body';
@@ -235,17 +214,19 @@
 				body.appendChild(span);
 			}
 		}
-		el.appendChild(body);
+		content.appendChild(body);
+		el.appendChild(content);
 
-		// Плашки хайлайтов — колонка справа сверху (как в приложении).
+		// Плашки хайлайтов — flex-сосед контента справа сверху
+		// (как в приложении: content + chips внутри обёртки строки).
 		const chips = document.createElement('span');
 		chips.className = 'hl-col';
-		for (const hl of highlights) {
-			const def = HIGHLIGHTS[hl.kind];
+		for (const h of highlights) {
+			const def = HIGHLIGHTS[h.kind];
 			if (!def) continue;
 			const chip = document.createElement('span');
 			chip.className = 'hl';
-			chip.textContent = def.label(hl.bits);
+			chip.textContent = def.label(h.bits);
 			chip.style.background = def.color;
 			chip.style.color = chipTextColor(def.color);
 			chips.appendChild(chip);

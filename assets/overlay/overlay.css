@@ -1,12 +1,16 @@
-/* Стили страницы-оверлея (Plan Task 7, запрос 2026-12-24).
-   Всё настраиваемое — через CSS-переменные, их ставит overlay.js из
-   OverlayStyle (serde-дефолты моделей = значения ниже, единый дефолт
-   до первого WS-кадра). Текст всегда через textContent (XSS-безопасность),
-   смайлы/бейджи — <img> с http(s)-URL.
+/* Стили страницы-оверлея (Plan Task 7 + фидбек 2026-12-24 «точь-в-точь
+   как в приложении»). Зеркало chat_panel.rs:
 
-   Дизайн-гайды (streamlint/streamspecialists, см. план): текст ≥32px
-   bold sans-serif при 1080p, тёмная пластина 60–80%, тень 2–4px
-   контрастная к тексту, максимум 2 размера шрифта, движение сдержанное. */
+   - обычное сообщение — ПЛОСКАЯ строка без фона (шапка + тело);
+   - с хайлайтом (чир/подарок/первое) — обёртка: rounded_md, mt 5px,
+     фон tint события 0x2E (≈0.18 альфы), полоса 3px слева сплошным
+     цветом, паддинги 6/3/10, чипы колонкой справа;
+   - суперчат-чип в шапке строки; время приглушённое в шапке;
+   - иконка платформы 14px цветом Platform::color (CSS-маска);
+   - всё настраиваемое — CSS-переменные из OverlayStyle (overlay.js).
+
+   Текст — только textContent (XSS-безопасность); URL картинок http(s)
+   / относительные / data:image. */
 
 html, body {
 	margin: 0;
@@ -15,11 +19,9 @@ html, body {
 
 :root {
 	--ov-font: system-ui, -apple-system, 'Segoe UI', sans-serif;
-	--ov-font-size: 32px;
+	--ov-font-size: 14px;
 	--ov-text: #f2f2f7;
 	--ov-muted: rgba(242, 242, 247, 0.62);
-	--ov-panel: rgba(14, 14, 18, 0.70);
-	--ov-panel-radius: 10px;
 	--ov-accent: #9146FF;
 	--ov-shadow: 0 2px 3px rgba(0, 0, 0, 0.85);
 	--ov-emote-size: 1.25em;
@@ -32,50 +34,66 @@ html, body {
 	padding: 10px;
 	height: 100vh;
 	box-sizing: border-box;
-	overflow: hidden; /* старое прячется скриптом, не скроллом */
+	overflow: hidden;
 	font-family: var(--ov-font);
 	font-size: var(--ov-font-size);
-	font-weight: 600; /* полужирный: тонкие веса «рассыпаются» в превью */
+	font-weight: 600;
 	line-height: 1.35;
 }
 
-/* Порядок: снизу вверх — лента прижата к низу (привычный вид чата);
-   сверху вниз — обычная лента сверху. DOM всегда «старые → новые». */
+/* Порядок: снизу вверх — лента прижата к низу; сверху вниз — сверху.
+   DOM всегда «старые → новые». */
 #chat.dir-bottom-up { justify-content: flex-end; }
 #chat.dir-top-down { justify-content: flex-start; }
 
-/* Платформенные акценты (Platform::color домена; монохром — через
-   --ov-accent-mode). data-platform ставит overlay.js. */
+/* Платформенные цвета (Platform::color домена) для знака и ника. */
 .msg[data-platform='twitch'] { --msg-accent: #9146FF; }
 .msg[data-platform='youtube'] { --msg-accent: #FF0033; }
 .msg[data-platform='kick'] { --msg-accent: #53FC18; }
 .msg[data-platform='vk'] { --msg-accent: #0077FF; }
 #chat.mono .msg { --msg-accent: var(--ov-muted); }
 
+/* Обычное сообщение — плоская строка, без фона и рамок (как в
+   приложении). Обёртка хайлайта см. .highlighted. */
 .msg {
-	position: relative; /* колонка хайлайтов — absolute справа сверху */
+	position: relative;
 	display: flex;
-	flex-direction: column;
-	gap: 1px; /* как в приложении: flex_col gap_px */
-	padding: 0.3em 0.55em;
-	background: var(--ov-panel);
-	border-radius: var(--ov-panel-radius);
-	border-left: 3px solid var(--msg-accent, var(--ov-accent));
+	flex-direction: row;
+	align-items: stretch;
+	border-radius: 6px; /* rounded_md */
+	overflow: hidden;
 	color: var(--ov-text);
 	text-shadow: var(--ov-shadow);
 	word-break: break-word;
 }
 
-.msg .meta { display: flex; align-items: center; gap: 4px; min-width: 0; } /* gap_1, как в приложении */
+/* Контент: шапка над телом, gap_px (1px) — как в приложении. */
+.msg .content {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	padding: 0;
+}
 
-/* Бейджи: платформа слева (заметная, фидбек 2026-12-24) + бейджи
-   ролей картинками платформы. Знак платформы — CSS-маска со светлой
-   заливкой (как трейт темы в приложении; SVG без fill, <img> чёрный). */
+/* Шапка строки: иконка платформы + чип суперчата + бейджи ролей +
+   ник + время (gap_1 = 4px, как в message_row). */
+.msg .meta {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-width: 0;
+}
+
+/* Знак платформы 14px цветом платформы (CSS-маска: в SVG нет fill,
+   <img> рисовал чёрным; цвет — как svg().text_color в приложении). */
 .msg .meta .plat {
 	display: inline-block;
-	width: 1.15em;
-	height: 1.15em;
-	background: var(--ov-text);
+	width: 14px;
+	height: 14px;
+	flex-shrink: 0;
+	background: var(--msg-accent, var(--ov-muted));
 	-webkit-mask-size: contain;
 	mask-size: contain;
 	-webkit-mask-position: center;
@@ -83,17 +101,24 @@ html, body {
 	-webkit-mask-repeat: no-repeat;
 	mask-repeat: no-repeat;
 }
+#chat.mono .msg .meta .plat { background: var(--ov-muted); }
 
+/* Бейджи ролей — готовые URL платформы (те же, что в приложении). */
 .msg .meta img {
-	height: 1.15em;
+	height: 1.1em;
 	width: auto;
 	display: block;
 	border-radius: 3px;
 }
 
-.msg .author { color: var(--author-color, var(--msg-accent, var(--ov-accent))); font-weight: 700; }
+.msg .author {
+	color: var(--author-color, var(--msg-accent, var(--ov-accent)));
+	font-weight: 700;
+	white-space: nowrap;
+}
 
-.msg .time { color: var(--ov-muted); font-size: 0.6em; flex-shrink: 0; padding-top: 0.25em; }
+/* Время — приглушённое, в шапке, не сжимается (как в приложении). */
+.msg .time { color: var(--ov-muted); flex-shrink: 0; }
 
 .msg .body { min-width: 0; }
 
@@ -103,40 +128,59 @@ html, body {
 	margin: 0 1px;
 }
 
-/* Системные строки — приглушённо; акцентные (награды/пины) — цветом. */
-.msg.system { background: transparent; padding-left: calc(0.5em + 3px); }
-.msg.system.accent { background: var(--ov-panel); }
-.msg.system .body { color: var(--ov-muted); }
-.msg.system.accent .body { color: var(--msg-accent, var(--ov-text)); }
-
-/* Суперчат: пластина сильнее, сумма отдельным цветным чипом. */
-.msg.superchat { border-left-width: 6px; }
+/* Чип суперчата — в шапке строки (как в приложении). */
 .msg .superchip {
 	display: inline-block;
-	padding: 0.05em 0.4em;
+	padding: 0.02em 0.4em;
 	border-radius: 0.3em;
-	font-size: 0.7em;
+	font-size: 0.8em;
 	font-weight: 700;
-	margin-right: 0.4em;
 	color: #fff;
 	text-shadow: none;
 }
 
-/* Плашки хайлайтов («Первое сообщение», чир) — справа сверху строки. */
-.msg .hl {
-	display: inline-block;
-	margin-left: 0.4em;
-	padding: 0.02em 0.35em;
-	border-radius: 0.3em;
-	font-size: 0.55em;
-	font-weight: 700;
-	color: var(--ov-text);
-	background: var(--msg-accent, var(--ov-accent));
-	vertical-align: middle;
+/* Системные строки: подпись «⚙ система» и текст приглушённые;
+   акцентные (подарок/пин) — цветом платформы. Без фона — как обычные. */
+.msg.system .author { color: var(--ov-muted); }
+.msg.system.accent .author { color: var(--msg-accent, var(--ov-text)); }
+.msg.system .body { color: var(--ov-muted); }
+.msg.system.accent .body { color: var(--msg-accent, var(--ov-text)); }
+
+/* Выделенная строка (хайлайт: чир/подарок/первое/возвращается) —
+   зеркало обёртки chat_panel.rs: mt 5px, фон tint 0x2E, полоса 3px
+   слева сплошным цветом, паддинги 6/3/10. */
+.msg.highlighted { margin-top: 5px; background: var(--hl-bg); }
+.msg.highlighted::before {
+	content: '';
+	width: 3px;
+	flex-shrink: 0;
+	background: var(--hl);
+}
+.msg.highlighted .content { padding: 3px 6px 10px; }
+
+/* Плашки хайлайтов — колонка справа (flex-сосед контента). */
+.msg .hl-col {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
+	gap: 1px;
+	flex-shrink: 0;
+	padding: 3px 6px 0 0;
 }
 
-/* Появление: fade у новых сообщений; движение скупо по гайдам.
-   prefers-reduced-motion уважается всегда. */
+/* Чип: сплошной цвет события, текст 12px (как в приложении, было
+   11px — «мелко для критичного сигнала»), цвет текста по яркости
+   фона — считает overlay.js (зеркало chip_text_color). */
+.msg .hl {
+	display: inline-block;
+	padding: 1px 4px; /* px_1 */
+	border-radius: 4px; /* rounded_sm */
+	font-size: 12px;
+	font-weight: 700;
+	white-space: nowrap;
+}
+
+/* Появление: fade у новых сообщений; prefers-reduced-motion — всегда. */
 @keyframes ov-fade-in {
 	from { opacity: 0; transform: translateY(6px); }
 	to { opacity: 1; transform: translateY(0); }
@@ -146,6 +190,6 @@ html, body {
 	#chat.anim-fade .msg { animation: none; }
 }
 
-/* Авто-скрытие: таймер ставит .hiding, после transition строка
-   удаляется из DOM (лимит сообщений считает живые + исчезающие). */
+/* Авто-скрытие (опция стиля): таймер ставит .hiding, DOM чистит
+   transitionend + страховка по таймеру. */
 .msg.hiding { opacity: 0; transition: opacity 500ms ease-out; }
