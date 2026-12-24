@@ -122,8 +122,14 @@ html, body {
 
 /* Ховер-тултип (как Tooltip в приложении): пилюля над элементом.
    Через ::after — у <img> псевдоэлементов нет, поэтому оборачиваем
-   в span.tip (overlay.js). */
+   в span.tip (overlay.js). Плюс зум: иконка/смайл на ховере
+   увеличивается ×2 (фидбек 2026-12-24). */
 .msg .tip { position: relative; display: inline-flex; }
+.msg .tip img,
+.msg .tip.plat { transition: transform 120ms ease-out; }
+.msg .tip:hover { z-index: 21; }
+.msg .tip:hover img,
+.msg .tip.plat:hover { transform: scale(2); }
 .msg .tip:hover::after {
 	content: attr(data-tip);
 	position: absolute;
@@ -138,7 +144,7 @@ html, body {
 	font-weight: 600;
 	white-space: nowrap;
 	text-shadow: none;
-	z-index: 20;
+	z-index: 30; /* поверх зума — подпись читается по увеличенной картинке */
 	pointer-events: none;
 }
 
