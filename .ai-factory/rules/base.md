@@ -61,6 +61,7 @@
 - Ведёт CI автоматически — руками не править: AUR ×3, apt/rpm репозитории, `nix/flake.nix` (version + hash), gh-pages сайт, `packaging/linux/*.metainfo.xml` (`update_metainfo.py`), `checksums.txt`.
 - Упоминания версии в комментариях/примерах (`v0.2.0` в докстрингах, docs) — проверять по контексту и обновлять при смысловой устарелости.
 - **Описания пакетов — только английский** (AUR — международная аудитория): `pkgdesc` в `packaging/aur/PKGBUILD*`, `description` в `packaging/linux/nfpm.yaml`, `Summary` в `packaging/rpm/povly-stream.spec`, `Comment` в `packaging/linux/povly-stream.desktop`. Правка pkgdesc без смены версии: `publish.sh` коммитит по факту diff'а PKGBUILD; применение — re-run workflow «Package managers» (фидбек 2026-12-24: русское pkgdesc в AUR — «я писал чтобы английское было»).
+- **Версии релиза** — полный чек-лист мест (ручные vs CI-ведомые) в `AGENTS.md` → «Синхронизация дублирующейся информации → Версия». Уроки 2026-12-24: Nix flake — строку `sha256` заменять ЦЕЛИКОМ (хвостовой комментарий с версией иначе протухает); AUR — шаблон `packaging/aur/PKGBUILD*` источник истины, no-op-проверка `git diff` выполнять в клоне AUR (`cd "$clone"`), `.SRCINFO`-поля идут с таб-отступом (grep без якоря `^`).
 
 ### Стек и зависимости (источник истины: `Cargo.toml`, `vendor/`)
 - `.ai-factory/DESCRIPTION.md` — таблица «Стек»; `.ai-factory/ARCHITECTURE.md` — строка «Стек»; `AGENTS.md` — раздел «Технологический стек».

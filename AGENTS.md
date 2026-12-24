@@ -121,11 +121,23 @@ povly-stream/
 
 Изменил факт — обнови ВСЕ места, где он повторяется. Полная карта: `.ai-factory/rules/base.md` → «Синхронизация дублирующейся информации».
 
-- **Версия** (источник истины — `version` в `Cargo.toml`): вручную —
+**Описания пакетов — только английский** (AUR — международная аудитория, фидбек 2026-12-24): `pkgdesc` в `packaging/aur/PKGBUILD*`, `description` в `packaging/linux/nfpm.yaml`, `Summary` в `packaging/rpm/povly-stream.spec`, `Comment` в `packaging/linux/povly-stream.desktop` — правишь одно, синхронизируй все. Применение pkgdesc без смены версии: re-run workflow «Package managers» (publish.sh коммитит по diff'у PKGBUILD).
+
+- **Версия** (источник истины — `version` в `Cargo.toml`). Ручные места при релизе:
   `packaging/windows/povly-stream.rc` (FILEVERSION/PRODUCTVERSION + строки),
-  `packaging/windows/installer.iss` (AppVersion), `docs/release-notes/vX.Y.Z.md`
-  (завести ДО тега), `.ai-factory/DESCRIPTION.md`; остальное (AUR/apt/rpm/Nix flake/
-  сайт/metainfo) ведёт CI — руками не править.
+  `packaging/windows/installer.iss` (AppVersion — параметр сборки; обнови и
+  пример в шапке файла), `docs/release-notes/vX.Y.Z.md` (завести ДО тега),
+  `.ai-factory/DESCRIPTION.md`. Всё остальное ведёт CI — руками не править:
+  AUR — `packaging/aur/publish.sh` (pkgver/pkgrel/sha256/pkgdesc-EN; шаблон
+  `packaging/aur/PKGBUILD*` — источник истины, копируется в клон AUR целиком;
+  no-op — `git diff` В КЛОНЕ, `cd "$clone"`), .SRCINFO (поля с таб-отступом —
+  grep без якоря `^`); apt/rpm — `nfpm.yaml`/spec; Nix flake —
+  `packaging/nix/update_flake.sh` (version + sha256-SRI + хвостовой
+  комментарий «SRI от … vX.Y.Z» — строка заменяется ЦЕЛИКОМ); сайт +
+  latest.json; metainfo `<releases>` (`update_metainfo.py` из тегов).
+  Аудит после релиза: `grep` старой версии вне release-notes/metainfo/
+  Cargo.lock; AUR — RPC `aur.archlinux.org/rpc/v5/info?arg[]=имя`
+  (имя | версия | описание, все три пакета).
 - **Стек/зависимости**: `DESCRIPTION.md` (таблица «Стек»), `ARCHITECTURE.md` (строка «Стек»),
   этот файл («Технологический стек»), профильные доки.
 - **Структура**: этот файл (дерево), `DESCRIPTION.md`, `ARCHITECTURE.md` («Структура папок»),
