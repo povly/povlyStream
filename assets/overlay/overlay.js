@@ -1,1 +1,364 @@
-(()=>{"use strict";const l=document.getElementById("chat"),C=new URLSearchParams(location.search).get("preview")==="1",P=(location.protocol==="https:"?"wss://":"ws://")+location.host+"/ws";let c={font_family:"SystemUi",font_size_px:14,theme:"Dark",accent_mode:"Platform",message_bg_opacity:.7,direction:"BottomUp",max_visible:50,hide_after_sec:null,emote_scale:2,show_platform_badges:!0,animation:"Fade",chat_bg:""};const E={SystemUi:"system-ui, -apple-system, 'Segoe UI', sans-serif",Arial:"Arial, 'Helvetica Neue', sans-serif",Roboto:"'Roboto', 'Segoe UI', sans-serif",OpenSans:"'Open Sans', 'Segoe UI', sans-serif",Inter:"'Inter', 'Segoe UI', sans-serif"},M={Roboto:"Roboto:wght@400;700",OpenSans:"Open+Sans:wght@400;700",Inter:"Inter:wght@400;700"},x=new Set;function T(e){const t=M[e];if(!t||x.has(e))return;x.add(e);const n=document.createElement("link");n.rel="stylesheet",n.href="https://fonts.googleapis.com/css2?family="+t+"&display=swap",document.head.appendChild(n)}const U={background:"#101014",foreground:"#f2f2f7",muted:"rgba(255, 255, 255, 0.75)",border:"rgba(255, 255, 255, 0.09)",accent:"#9146FF"},R={background:"#E5E9EF",foreground:"#4c4f69",muted:"#9a9db2",border:"#CCD0DA",accent:"#4c4f69"},F={twitch:"#9146FF",youtube:"#FF0033",kick:"#53FC18",vk:"#0077FF"};let d=null;function p(e,t){c=Object.assign({},c,e),t!==void 0&&(d=t||null),d=d||(c.theme==="Light"?R:U);const n=document.documentElement.style;n.setProperty("--ov-font",E[c.font_family]||E.SystemUi),n.setProperty("--ov-font-size",c.font_size_px+"px"),n.setProperty("--ov-shadow",c.theme==="Light"?"0 2px 3px rgba(255,255,255,0.9)":"0 2px 3px rgba(0,0,0,0.85)"),n.setProperty("--ov-text",d.foreground),n.setProperty("--ov-muted",d.muted),n.setProperty("--ov-separator",d.border),n.setProperty("--ov-accent",c.accent_mode==="Monochrome"?c.theme==="Light"?"#666":"#aaa":F.twitch),l.classList.toggle("mono",c.accent_mode==="Monochrome"),l.classList.toggle("anim-fade",c.animation==="Fade"),l.classList.toggle("dir-bottom-up",c.direction!=="TopDown"),l.classList.toggle("dir-top-down",c.direction==="TopDown"),l.style.background=c.chat_bg||(C?d.background:"transparent"),T(c.font_family),w.length&&B()}function y(e){const t=/^#([0-9a-f]{6})$/i.exec(e||"");if(!t)return[136,136,136];const n=parseInt(t[1],16);return[n>>16&255,n>>8&255,n&255]}function v(e){return typeof e=="string"&&(/^https:\/\//.test(e)||/^\/[^/]/.test(e)||/^data:image\//.test(e))?e:""}const S={first_message:{label:()=>"\u041F\u0435\u0440\u0432\u043E\u0435 \u0441\u043E\u043E\u0431\u0449\u0435\u043D\u0438\u0435",color:"#F59E0B"},returning_chatter:{label:()=>"\u0412\u043E\u0437\u0432\u0440\u0430\u0449\u0430\u0435\u0442\u0441\u044F",color:"#8B5CF6"},cheer:{label:e=>"Cheer "+(e||0),color:"#9146FF"},reward:{label:()=>"\u041D\u0430\u0433\u0440\u0430\u0434\u0430",color:"#9146FF"}};function A(e){const[t,n,a]=y(e);return .299*t+.587*n+.114*a>150?"#1a1a1f":"#ffffff"}function D(e,t){const[n,a,r]=y(e),i=.299*n+.587*a+.114*r,h=t?(()=>{const[g,b,s]=y(t);return .299*g+.587*b+.114*s})():40;return h>120&&i>140?"rgb("+Math.round(n*.55)+","+Math.round(a*.55)+","+Math.round(r*.55)+")":h<=120&&i<40?"rgb("+Math.min(255,n+90)+","+Math.min(255,a+90)+","+Math.min(255,r+90)+")":e}const w=[];function B(){l.replaceChildren();for(const e of w)I(e);L()}function m(e){w.push(e),I(e),L(),G(l.lastElementChild)}function I(e){const t=e.highlights||[],n=t.length?S[t[0].kind]:null,a=document.createElement("div");if(a.className="msg"+(e.system?" system":"")+(e.accent?" accent":"")+(e.superchat?" superchat":"")+(n?" highlighted":""),a.dataset.platform=e.platform,e.message_id&&(a.dataset.messageId=e.message_id),n){const[s,o,u]=y(n.color);a.style.setProperty("--hl",n.color),a.style.setProperty("--hl-bg","rgba("+s+","+o+","+u+",0.18)")}const r=document.createElement("span");r.className="content";const i=document.createElement("span");if(i.className="meta",c.show_platform_badges&&!e.system){const s=document.createElement("span");s.className="plat";const o=v("/assets/icons/platform/"+e.platform+".svg");s.style.webkitMaskImage='url("'+o+'")',s.style.maskImage='url("'+o+'")',i.appendChild(s)}if(e.superchat){const s=document.createElement("span");s.className="superchip",s.textContent=e.superchat.amount,s.style.background="rgb("+(e.superchat.color>>16&255)+","+(e.superchat.color>>8&255)+","+(e.superchat.color&255)+")",i.appendChild(s)}for(const s of e.badges||[]){if(!v(s.url))continue;const o=document.createElement("img");o.src=s.url,o.alt=s.title||s.kind,o.title=s.title||s.kind,i.appendChild(o)}if(e.author){const s=document.createElement("span");s.className="author",s.textContent=e.author,e.color&&s.style.setProperty("--author-color",D(e.color,d.background)),i.appendChild(s)}const h=document.createElement("span");h.className="time",h.textContent=e.time||"",i.appendChild(h),r.appendChild(i);const g=document.createElement("span");g.className="body";for(const s of e.segments||[])if(s.type==="emote"){const o=document.createElement("img");o.className="emote",o.src=v(s.url),o.alt=s.code||"emote",o.loading="eager",g.appendChild(o)}else{const o=document.createElement("span");o.textContent=s.text,g.appendChild(o)}r.appendChild(g),a.appendChild(r);const b=document.createElement("span");b.className="hl-col";for(const s of t){const o=S[s.kind];if(!o)continue;const u=document.createElement("span");u.className="hl",u.textContent=s.label||o.label(s.bits),u.style.background=o.color,u.style.color=A(o.color),b.appendChild(u)}b.children.length&&a.appendChild(b),l.appendChild(a)}function L(){const e=[...l.children].filter(t=>!t.classList.contains("hiding"));for(;e.length>c.max_visible;){const t=e.shift();O(t)}}function O(e){e.classList.contains("hiding")||(e.classList.add("hiding"),e.addEventListener("transitionend",()=>e.remove(),{once:!0}),setTimeout(()=>e.remove(),800))}function G(e){c.hide_after_sec!=null&&setTimeout(()=>O(e),c.hide_after_sec*1e3)}let f=null,_=1e3;function N(){f=new WebSocket(P),f.onopen=()=>{_=1e3},f.onmessage=e=>{let t;try{t=JSON.parse(e.data)}catch{return}H(t)},f.onclose=()=>{setTimeout(N,_),_=Math.min(_*2,3e4)},f.onerror=()=>f.close()}function H(e){switch(e.type){case"init":l.replaceChildren(),w.length=0,p(e.style||{},e.palette||null);for(const t of e.history||[])m(t);break;case"message":m(e.message||{});break;case"style":p(e.style||{},e.palette||null);break;case"status":break;default:break}}const k={broadcaster:"/badge/broadcaster",moderator:"/badge/moderator",vip:"/badge/vip",prime:"/badge/prime"};function K(e,t){const n='<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" rx="12" fill="hsl('+t+',70%,55%)"/><text x="32" y="44" font-size="36" text-anchor="middle">'+e+"</text></svg>";return"data:image/svg+xml;utf8,"+encodeURIComponent(n)}async function j(){const e=await fetch("/api/preview-emotes").then(r=>r.ok?r.json():{emotes:[]}).then(r=>r.emotes||[]).catch(()=>[]),t=["Kappa","PogChamp","LUL","KEKW","Pog"],n=r=>({type:"emote",code:t[r%t.length],url:e.length?e[r%e.length]:K(["K","A","B","C"][r%4],120+r*60)}),a=(r,i,h,g)=>Object.assign({platform:r,channel:"povly",author:i,color:F[r],time:"12:0"+(1+Math.floor(Math.random()*8)),system:!1,accent:!1,message_id:null,badges:[],superchat:null,highlights:[],segments:[{type:"text",text:h}]},g||{});p(c),m(a("twitch","\u0417\u0440\u0438\u0442\u0435\u043B\u044C\u0422\u0432\u0438\u0447","\u041F\u0440\u0438\u0432\u0435\u0442! \u041E\u0432\u0435\u0440\u043B\u0435\u0439 \u0440\u0430\u0431\u043E\u0442\u0430\u0435\u0442 \u{1F44B}",{segments:[{type:"text",text:"\u041F\u0440\u0438\u0432\u0435\u0442! \u041E\u0432\u0435\u0440\u043B\u0435\u0439 \u0440\u0430\u0431\u043E\u0442\u0430\u0435\u0442 "},n(0),n(1)],badges:[{kind:"moderator",url:k.moderator,title:"\u041C\u043E\u0434\u0435\u0440\u0430\u0442\u043E\u0440"},{kind:"vip",url:k.vip,title:"VIP"},{kind:"prime",url:k.prime,title:"Twitch Prime"}],highlights:[{kind:"first_message",bits:null}]})),m(a("kick","\u041E\u0447\u0435\u043D\u044C\u0414\u043B\u0438\u043D\u043D\u044B\u0439\u041D\u0438\u043A\u041A\u0438\u043A\u0421\u0442\u0440\u0438\u043C\u0435\u0440\u0430","\u0422\u0435\u0441\u0442 \u0434\u043B\u0438\u043D\u043D\u043E\u0433\u043E \u043D\u0438\u043A\u0430 \u0438 \u043F\u0435\u0440\u0435\u043D\u043E\u0441\u0430: \u0441\u043E\u043E\u0431\u0449\u0435\u043D\u0438\u0435 \u0434\u043E\u043B\u0436\u043D\u043E \u0447\u0438\u0442\u0430\u0442\u044C\u0441\u044F \u0438 \u043D\u0435 \u043B\u043E\u043C\u0430\u0442\u044C \u0441\u0442\u0440\u043E\u043A\u0443 \u0447\u0430\u0442\u0430 \u0432\u043E\u043E\u0431\u0449\u0435 \u043D\u0438\u043A\u0430\u043A",{})),m(a("youtube","\u042E\u0442\u0443\u0431\u0421\u043C\u043E\u0442\u0440\u0438\u0442\u0435\u043B\u044C","\u0421\u043C\u0430\u0439\u043B\u044B \u043F\u043E\u0434\u0440\u044F\u0434: ",{segments:[{type:"text",text:"\u0421\u043C\u0430\u0439\u043B\u044B \u043F\u043E\u0434\u0440\u044F\u0434: "},n(2),n(3),n(4)]})),m(a("vk","\u0412\u043A\u041B\u0430\u0439\u0432\u0413\u043E\u0441\u0442\u044C","\u041C\u043E\u043D\u043E\u0445\u0440\u043E\u043C\u043D\u044B\u0439 \u0440\u0435\u0436\u0438\u043C \u043F\u0440\u043E\u0432\u0435\u0440\u044F\u0435\u0442\u0441\u044F \u0432\u044B\u0431\u043E\u0440\u043E\u043C \u0432 \u0440\u0435\u0434\u0430\u043A\u0442\u043E\u0440\u0435",{})),m(Object.assign(a("youtube","\u0429\u0435\u0434\u0440\u044B\u0439\u0417\u0440\u0438\u0442\u0435\u043B\u044C","\u0414\u0435\u0440\u0436\u0438 \u0441\u0443\u043F\u0435\u0440\u0447\u0430\u0442!"),{superchat:{amount:"500 \u20BD",color:16711731}})),m({platform:"twitch",channel:"povly",author:"",color:null,time:"12:05",system:!0,accent:!1,message_id:null,badges:[],superchat:null,highlights:[],segments:[{type:"text",text:"\u0417\u0440\u0438\u0442\u0435\u043B\u044C\u0422\u0432\u0438\u0447 \u043E\u0444\u043E\u0440\u043C\u0438\u043B \u043F\u043E\u0434\u043F\u0438\u0441\u043A\u0443 (12 \u043C\u0435\u0441.)"}]}),m(Object.assign(a("twitch","\u0427\u0438\u0442\u0435\u0440\u0411\u0438\u0442\u0441\u043E\u0432","\u0427\u0438\u0440 \u043D\u0430 \u0440\u0430\u0437\u0432\u0438\u0442\u0438\u0435 \u043A\u0430\u043D\u0430\u043B\u0430!"),{badges:[{kind:"broadcaster",url:k.broadcaster,title:"\u0421\u0442\u0440\u0438\u043C\u0435\u0440 (\u0432\u043B\u0430\u0434\u0435\u043B\u0435\u0446 \u043A\u0430\u043D\u0430\u043B\u0430)"}],highlights:[{kind:"cheer",bits:500}]}))}window.addEventListener("message",e=>{if(e.origin!==location.origin)return;const t=e.data||{};t.type==="overlay-style"&&t.style&&p(t.style)}),window.applyOverlayStyle=p,p(c),C?j():N()})();
+(() => {
+  "use strict";
+  const chatEl = document.getElementById("chat");
+  const params = new URLSearchParams(location.search);
+  const previewMode = params.get("preview") === "1";
+  const wsUrl = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws";
+  let style = {
+    font_family: "SystemUi",
+    font_size_px: 14,
+    theme: "Dark",
+    accent_mode: "Platform",
+    message_bg_opacity: 0.7,
+    direction: "BottomUp",
+    max_visible: 50,
+    hide_after_sec: null,
+    emote_scale: 2,
+    show_platform_badges: true,
+    animation: "Fade",
+    chat_bg: ""
+  };
+  const FONT_STACKS = {
+    SystemUi: "system-ui, -apple-system, 'Segoe UI', sans-serif",
+    Arial: "Arial, 'Helvetica Neue', sans-serif",
+    Roboto: "'Roboto', 'Segoe UI', sans-serif",
+    OpenSans: "'Open Sans', 'Segoe UI', sans-serif",
+    Inter: "'Inter', 'Segoe UI', sans-serif"
+  };
+  const GOOGLE_FONTS = {
+    Roboto: "Roboto:wght@400;700",
+    OpenSans: "Open+Sans:wght@400;700",
+    Inter: "Inter:wght@400;700",
+    Montserrat: "Montserrat:wght@400;700",
+    "JetBrains Mono": "JetBrains+Mono:wght@400;700",
+    Unbounded: "Unbounded:wght@400;700",
+    Nunito: "Nunito:wght@400;700",
+    Oswald: "Oswald:wght@400;700"
+  };
+  const loadedFonts = /* @__PURE__ */ new Set();
+  function ensureFont(family) {
+    const spec = GOOGLE_FONTS[family];
+    if (!spec || loadedFonts.has(family)) return;
+    loadedFonts.add(family);
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "https://fonts.googleapis.com/css2?family=" + spec + "&display=swap";
+    document.head.appendChild(link);
+  }
+  const BUILTIN_DARK = {
+    background: "#101014",
+    foreground: "#f2f2f7",
+    muted: "rgba(255, 255, 255, 0.75)",
+    border: "rgba(255, 255, 255, 0.09)",
+    accent: "#9146FF"
+  };
+  const BUILTIN_LIGHT = {
+    background: "#E5E9EF",
+    foreground: "#4c4f69",
+    muted: "#9a9db2",
+    border: "#CCD0DA",
+    accent: "#4c4f69"
+  };
+  const PLATFORM_COLORS = {
+    twitch: "#9146FF",
+    youtube: "#FF0033",
+    kick: "#53FC18",
+    vk: "#0077FF"
+  };
+  let palette = null;
+  function applyStyle(next, nextPalette) {
+    style = Object.assign({}, style, next);
+    if (nextPalette !== void 0) palette = nextPalette || null;
+    palette = palette || (style.theme === "Light" ? BUILTIN_LIGHT : BUILTIN_DARK);
+    const root = document.documentElement.style;
+    root.setProperty("--ov-font", FONT_STACKS[style.font_family] || FONT_STACKS.SystemUi);
+    root.setProperty("--ov-font-size", style.font_size_px + "px");
+    root.setProperty("--ov-shadow", style.theme === "Light" ? "0 2px 3px rgba(255,255,255,0.9)" : "0 2px 3px rgba(0,0,0,0.85)");
+    root.setProperty("--ov-text", palette.foreground);
+    root.setProperty("--ov-muted", palette.muted);
+    root.setProperty("--ov-separator", palette.border);
+    root.setProperty("--ov-accent", style.accent_mode === "Monochrome" ? style.theme === "Light" ? "#666" : "#aaa" : PLATFORM_COLORS.twitch);
+    chatEl.classList.toggle("mono", style.accent_mode === "Monochrome");
+    chatEl.classList.toggle("anim-fade", style.animation === "Fade");
+    chatEl.classList.toggle("dir-bottom-up", style.direction !== "TopDown");
+    chatEl.classList.toggle("dir-top-down", style.direction === "TopDown");
+    chatEl.style.background = style.chat_bg || (previewMode ? palette.background : "transparent");
+    ensureFont(style.font_family);
+    if (rendered.length) renderAll();
+  }
+  function hexToRgb(hex) {
+    const m = /^#([0-9a-f]{6})$/i.exec(hex || "");
+    if (!m) return [136, 136, 136];
+    const n = parseInt(m[1], 16);
+    return [n >> 16 & 255, n >> 8 & 255, n & 255];
+  }
+  function safeUrl(url) {
+    return typeof url === "string" && (/^https:\/\//.test(url) || /^\/[^/]/.test(url) || /^data:image\//.test(url)) ? url : "";
+  }
+  const HIGHLIGHTS = {
+    first_message: { label: () => "\u041F\u0435\u0440\u0432\u043E\u0435 \u0441\u043E\u043E\u0431\u0449\u0435\u043D\u0438\u0435", color: "#F59E0B" },
+    returning_chatter: { label: () => "\u0412\u043E\u0437\u0432\u0440\u0430\u0449\u0430\u0435\u0442\u0441\u044F", color: "#8B5CF6" },
+    cheer: { label: (bits) => "Cheer " + (bits || 0), color: "#9146FF" },
+    reward: { label: () => "\u041D\u0430\u0433\u0440\u0430\u0434\u0430", color: "#9146FF" }
+  };
+  function chipTextColor(hex) {
+    const [r, g, b] = hexToRgb(hex);
+    return 0.299 * r + 0.587 * g + 0.114 * b > 150 ? "#1a1a1f" : "#ffffff";
+  }
+  function readableColor(hex, baseBg) {
+    const [r, g, b] = hexToRgb(hex);
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    const baseLum = baseBg ? (() => {
+      const [br, bg2, bb] = hexToRgb(baseBg);
+      return 0.299 * br + 0.587 * bg2 + 0.114 * bb;
+    })() : 40;
+    if (baseLum > 120 && lum > 140) {
+      return "rgb(" + Math.round(r * 0.55) + "," + Math.round(g * 0.55) + "," + Math.round(b * 0.55) + ")";
+    }
+    if (baseLum <= 120 && lum < 40) {
+      return "rgb(" + Math.min(255, r + 90) + "," + Math.min(255, g + 90) + "," + Math.min(255, b + 90) + ")";
+    }
+    return hex;
+  }
+  const rendered = [];
+  function renderAll() {
+    chatEl.replaceChildren();
+    for (const payload of rendered) buildRow(payload);
+    prune();
+  }
+  function renderMessage(payload) {
+    rendered.push(payload);
+    buildRow(payload);
+    prune();
+    scheduleHide(chatEl.lastElementChild);
+  }
+  function buildRow(payload) {
+    const highlights = payload.highlights || [];
+    const hl = highlights.length ? HIGHLIGHTS[highlights[0].kind] : null;
+    const el = document.createElement("div");
+    el.className = "msg" + (payload.system ? " system" : "") + (payload.accent ? " accent" : "") + (payload.superchat ? " superchat" : "") + (hl ? " highlighted" : "");
+    el.dataset.platform = payload.platform;
+    if (payload.message_id) el.dataset.messageId = payload.message_id;
+    if (hl) {
+      const [r, g, b] = hexToRgb(hl.color);
+      el.style.setProperty("--hl", hl.color);
+      el.style.setProperty("--hl-bg", "rgba(" + r + "," + g + "," + b + ",0.18)");
+    }
+    const content = document.createElement("span");
+    content.className = "content";
+    const meta = document.createElement("span");
+    meta.className = "meta";
+    if (style.show_platform_badges && !payload.system) {
+      const plat = document.createElement("span");
+      plat.className = "plat";
+      const iconUrl = safeUrl("/assets/icons/platform/" + payload.platform + ".svg");
+      plat.style.webkitMaskImage = 'url("' + iconUrl + '")';
+      plat.style.maskImage = 'url("' + iconUrl + '")';
+      meta.appendChild(plat);
+    }
+    if (payload.superchat) {
+      const chip = document.createElement("span");
+      chip.className = "superchip";
+      chip.textContent = payload.superchat.amount;
+      chip.style.background = "rgb(" + (payload.superchat.color >> 16 & 255) + "," + (payload.superchat.color >> 8 & 255) + "," + (payload.superchat.color & 255) + ")";
+      meta.appendChild(chip);
+    }
+    for (const b of payload.badges || []) {
+      if (!safeUrl(b.url)) continue;
+      const img = document.createElement("img");
+      img.src = b.url;
+      img.alt = b.title || b.kind;
+      img.title = b.title || b.kind;
+      meta.appendChild(img);
+    }
+    if (payload.author) {
+      const author = document.createElement("span");
+      author.className = "author";
+      author.textContent = payload.author;
+      if (payload.color) author.style.setProperty("--author-color", readableColor(payload.color, palette.background));
+      meta.appendChild(author);
+    }
+    const time = document.createElement("span");
+    time.className = "time";
+    time.textContent = payload.time || "";
+    meta.appendChild(time);
+    content.appendChild(meta);
+    const body = document.createElement("span");
+    body.className = "body";
+    for (const seg of payload.segments || []) {
+      if (seg.type === "emote") {
+        const img = document.createElement("img");
+        img.className = "emote";
+        img.src = safeUrl(seg.url);
+        img.alt = seg.code || "emote";
+        img.loading = "eager";
+        body.appendChild(img);
+      } else {
+        const span = document.createElement("span");
+        span.textContent = seg.text;
+        body.appendChild(span);
+      }
+    }
+    content.appendChild(body);
+    el.appendChild(content);
+    const chips = document.createElement("span");
+    chips.className = "hl-col";
+    for (const h of highlights) {
+      const def = HIGHLIGHTS[h.kind];
+      if (!def) continue;
+      const chip = document.createElement("span");
+      chip.className = "hl";
+      chip.textContent = h.label || def.label(h.bits);
+      chip.style.background = def.color;
+      chip.style.color = chipTextColor(def.color);
+      chips.appendChild(chip);
+    }
+    if (chips.children.length) el.appendChild(chips);
+    chatEl.appendChild(el);
+  }
+  function prune() {
+    const live = [...chatEl.children].filter((el) => !el.classList.contains("hiding"));
+    while (live.length > style.max_visible) {
+      const oldest = live.shift();
+      hideNow(oldest);
+    }
+  }
+  function hideNow(el) {
+    if (el.classList.contains("hiding")) return;
+    el.classList.add("hiding");
+    el.addEventListener("transitionend", () => el.remove(), { once: true });
+    setTimeout(() => el.remove(), 800);
+  }
+  function scheduleHide(el) {
+    if (style.hide_after_sec == null) return;
+    setTimeout(() => hideNow(el), style.hide_after_sec * 1e3);
+  }
+  let ws = null;
+  let reconnectDelay = 1e3;
+  function connect() {
+    ws = new WebSocket(wsUrl);
+    ws.onopen = () => {
+      reconnectDelay = 1e3;
+    };
+    ws.onmessage = (ev) => {
+      let data;
+      try {
+        data = JSON.parse(ev.data);
+      } catch {
+        return;
+      }
+      handlePush(data);
+    };
+    ws.onclose = () => {
+      setTimeout(connect, reconnectDelay);
+      reconnectDelay = Math.min(reconnectDelay * 2, 3e4);
+    };
+    ws.onerror = () => ws.close();
+  }
+  function handlePush(push) {
+    switch (push.type) {
+      case "init":
+        chatEl.replaceChildren();
+        rendered.length = 0;
+        applyStyle(push.style || {}, push.palette || null);
+        for (const m of push.history || []) renderMessage(m);
+        break;
+      case "message":
+        renderMessage(push.message || {});
+        break;
+      case "style":
+        applyStyle(push.style || {}, push.palette || null);
+        break;
+      case "status":
+        break;
+      default:
+        break;
+    }
+  }
+  const PREVIEW_BADGES = {
+    broadcaster: "/badge/broadcaster",
+    moderator: "/badge/moderator",
+    vip: "/badge/vip",
+    prime: "/badge/prime"
+  };
+  function fakeEmote(letter, hue) {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" rx="12" fill="hsl(' + hue + ',70%,55%)"/><text x="32" y="44" font-size="36" text-anchor="middle">' + letter + "</text></svg>";
+    return "data:image/svg+xml;utf8," + encodeURIComponent(svg);
+  }
+  async function previewMessages() {
+    const emotes = await fetch("/api/preview-emotes").then((r) => r.ok ? r.json() : { emotes: [] }).then((j) => j.emotes || []).catch(() => []);
+    const EMOTE_CODES = ["Kappa", "PogChamp", "LUL", "KEKW", "Pog"];
+    const emoteSeg = (i) => ({
+      type: "emote",
+      code: EMOTE_CODES[i % EMOTE_CODES.length],
+      url: emotes.length ? emotes[i % emotes.length] : fakeEmote(["K", "A", "B", "C"][i % 4], 120 + i * 60)
+    });
+    const base = (platform, author, text, extra) => Object.assign({
+      platform,
+      channel: "povly",
+      author,
+      color: PLATFORM_COLORS[platform],
+      time: "12:0" + (1 + Math.floor(Math.random() * 8)),
+      system: false,
+      accent: false,
+      message_id: null,
+      badges: [],
+      superchat: null,
+      highlights: [],
+      segments: [{ type: "text", text }]
+    }, extra || {});
+    applyStyle(style);
+    renderMessage(base("twitch", "\u0417\u0440\u0438\u0442\u0435\u043B\u044C\u0422\u0432\u0438\u0447", "\u041F\u0440\u0438\u0432\u0435\u0442! \u041E\u0432\u0435\u0440\u043B\u0435\u0439 \u0440\u0430\u0431\u043E\u0442\u0430\u0435\u0442 \u{1F44B}", {
+      segments: [{ type: "text", text: "\u041F\u0440\u0438\u0432\u0435\u0442! \u041E\u0432\u0435\u0440\u043B\u0435\u0439 \u0440\u0430\u0431\u043E\u0442\u0430\u0435\u0442 " }, emoteSeg(0), emoteSeg(1)],
+      badges: [
+        { kind: "moderator", url: PREVIEW_BADGES.moderator, title: "\u041C\u043E\u0434\u0435\u0440\u0430\u0442\u043E\u0440" },
+        { kind: "vip", url: PREVIEW_BADGES.vip, title: "VIP" },
+        { kind: "prime", url: PREVIEW_BADGES.prime, title: "Twitch Prime" }
+      ],
+      highlights: [{ kind: "first_message", bits: null }]
+    }));
+    renderMessage(base("kick", "\u041E\u0447\u0435\u043D\u044C\u0414\u043B\u0438\u043D\u043D\u044B\u0439\u041D\u0438\u043A\u041A\u0438\u043A\u0421\u0442\u0440\u0438\u043C\u0435\u0440\u0430", "\u0422\u0435\u0441\u0442 \u0434\u043B\u0438\u043D\u043D\u043E\u0433\u043E \u043D\u0438\u043A\u0430 \u0438 \u043F\u0435\u0440\u0435\u043D\u043E\u0441\u0430: \u0441\u043E\u043E\u0431\u0449\u0435\u043D\u0438\u0435 \u0434\u043E\u043B\u0436\u043D\u043E \u0447\u0438\u0442\u0430\u0442\u044C\u0441\u044F \u0438 \u043D\u0435 \u043B\u043E\u043C\u0430\u0442\u044C \u0441\u0442\u0440\u043E\u043A\u0443 \u0447\u0430\u0442\u0430 \u0432\u043E\u043E\u0431\u0449\u0435 \u043D\u0438\u043A\u0430\u043A", {}));
+    renderMessage(base("youtube", "\u042E\u0442\u0443\u0431\u0421\u043C\u043E\u0442\u0440\u0438\u0442\u0435\u043B\u044C", "\u0421\u043C\u0430\u0439\u043B\u044B \u043F\u043E\u0434\u0440\u044F\u0434: ", {
+      segments: [
+        { type: "text", text: "\u0421\u043C\u0430\u0439\u043B\u044B \u043F\u043E\u0434\u0440\u044F\u0434: " },
+        emoteSeg(2),
+        emoteSeg(3),
+        emoteSeg(4)
+      ]
+    }));
+    renderMessage(base("vk", "\u0412\u043A\u041B\u0430\u0439\u0432\u0413\u043E\u0441\u0442\u044C", "\u041C\u043E\u043D\u043E\u0445\u0440\u043E\u043C\u043D\u044B\u0439 \u0440\u0435\u0436\u0438\u043C \u043F\u0440\u043E\u0432\u0435\u0440\u044F\u0435\u0442\u0441\u044F \u0432\u044B\u0431\u043E\u0440\u043E\u043C \u0432 \u0440\u0435\u0434\u0430\u043A\u0442\u043E\u0440\u0435", {}));
+    renderMessage(Object.assign(base("youtube", "\u0429\u0435\u0434\u0440\u044B\u0439\u0417\u0440\u0438\u0442\u0435\u043B\u044C", "\u0414\u0435\u0440\u0436\u0438 \u0441\u0443\u043F\u0435\u0440\u0447\u0430\u0442!"), {
+      superchat: { amount: "500 \u20BD", color: 16711731 }
+    }));
+    renderMessage({
+      platform: "twitch",
+      channel: "povly",
+      author: "",
+      color: null,
+      time: "12:05",
+      system: true,
+      accent: false,
+      message_id: null,
+      badges: [],
+      superchat: null,
+      highlights: [],
+      segments: [{ type: "text", text: "\u0417\u0440\u0438\u0442\u0435\u043B\u044C\u0422\u0432\u0438\u0447 \u043E\u0444\u043E\u0440\u043C\u0438\u043B \u043F\u043E\u0434\u043F\u0438\u0441\u043A\u0443 (12 \u043C\u0435\u0441.)" }]
+    });
+    renderMessage(Object.assign(base("twitch", "\u0427\u0438\u0442\u0435\u0440\u0411\u0438\u0442\u0441\u043E\u0432", "\u0427\u0438\u0440 \u043D\u0430 \u0440\u0430\u0437\u0432\u0438\u0442\u0438\u0435 \u043A\u0430\u043D\u0430\u043B\u0430!"), {
+      badges: [{ kind: "broadcaster", url: PREVIEW_BADGES.broadcaster, title: "\u0421\u0442\u0440\u0438\u043C\u0435\u0440 (\u0432\u043B\u0430\u0434\u0435\u043B\u0435\u0446 \u043A\u0430\u043D\u0430\u043B\u0430)" }],
+      highlights: [{ kind: "cheer", bits: 500 }]
+    }));
+  }
+  window.addEventListener("message", (ev) => {
+    if (ev.origin !== location.origin) return;
+    const data = ev.data || {};
+    if (data.type === "overlay-style" && data.style) applyStyle(data.style);
+  });
+  window.applyOverlayStyle = applyStyle;
+  applyStyle(style);
+  if (previewMode) {
+    previewMessages();
+  } else {
+    connect();
+  }
+})();

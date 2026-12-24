@@ -239,6 +239,11 @@
 			['Roboto', 'Roboto'],
 			['OpenSans', 'Open Sans'],
 			['Inter', 'Inter'],
+			['Montserrat', 'Montserrat'],
+			['JetBrainsMono', 'JetBrains Mono'],
+			['Unbounded', 'Unbounded'],
+			['Nunito', 'Nunito'],
+			['Oswald', 'Oswald'],
 		];
 		$('font_family').replaceChildren(...fonts.map(([v, l]) => new Option(l, v)));
 		$('font_family').value = readStyle().font_family || 'SystemUi';

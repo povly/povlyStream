@@ -46,6 +46,11 @@
 		Roboto: 'Roboto:wght@400;700',
 		OpenSans: 'Open+Sans:wght@400;700',
 		Inter: 'Inter:wght@400;700',
+		Montserrat: 'Montserrat:wght@400;700',
+		'JetBrains Mono': 'JetBrains+Mono:wght@400;700',
+		Unbounded: 'Unbounded:wght@400;700',
+		Nunito: 'Nunito:wght@400;700',
+		Oswald: 'Oswald:wght@400;700',
 	};
 	const loadedFonts = new Set();
 	function ensureFont(family) {
