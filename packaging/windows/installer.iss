@@ -1,6 +1,6 @@
 ; Установщик povly-stream (Inno Setup 6). Файл в UTF-8 с BOM — без BOM
 ; ISCC читает русские строки как ANSI и портит их.
-; Локально: ISCC /DAppVersion=0.1.0 packaging\windows\installer.iss
+; Локально: ISCC /DAppVersion=0.2.0 packaging\windows\installer.iss
 ; В CI: .github/workflows/release.yml (Package (installer)).
 ; Staging — povly-stream-windows-amd64/ в корне репозитория (после cargo build).
 
