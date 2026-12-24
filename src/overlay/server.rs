@@ -137,9 +137,9 @@ pub(crate) struct ServerState {
 	/// чтобы `send` не давал Err до старта pump-задачи (тесты).
 	event_tx: broadcast::Sender<OverlayEvent>,
 	_event_keepalive: broadcast::Receiver<OverlayEvent>,
-	/// Прокси бейджей: клиент и кеш скачанных картинок (`/badge/{role}`).
+	/// Прокси бейджей: клиент для скачивания (`/badge/{role}`);
+	/// скачанное кладётся в дисковый кеш, переживает перезапуск.
 	http: reqwest::Client,
-	badge_cache: Mutex<HashMap<&'static str, Vec<u8>>>,
 	/// Исходящий фид страницам: живые события + Style-push редактора.
 	push_tx: broadcast::Sender<OverlayPush>,
 }
@@ -167,7 +167,6 @@ impl ServerState {
 			event_tx,
 			_event_keepalive: keepalive,
 			http: reqwest::Client::new(),
-			badge_cache: Mutex::new(HashMap::new()),
 			push_tx,
 		})
 	}
@@ -639,8 +638,11 @@ async fn badge(State(state): State<Arc<ServerState>>, Path(role): Path<String>) 
 	let Some(url) = badge_url(&role) else {
 		return StatusCode::NOT_FOUND.into_response();
 	};
-	if let Some(bytes) = state.badge_cache.lock().unwrap().get(role.as_str()) {
-		return ([(header::CONTENT_TYPE, "image/png")], bytes.clone()).into_response();
+	let path = badges_dir().map(|dir| dir.join(format!("{role}.png")));
+	if let Some(path) = &path
+		&& let Ok(bytes) = std::fs::read(path)
+	{
+		return ([(header::CONTENT_TYPE, "image/png")], bytes).into_response();
 	}
 	let bytes = match state.http.get(url).send().await {
 		Ok(resp) => match resp.bytes().await {
@@ -656,12 +658,24 @@ async fn badge(State(state): State<Arc<ServerState>>, Path(role): Path<String>) 
 		}
 	};
 	tracing::debug!("[overlay.server] бейдж {role} скачан: {} байт", bytes.len());
-	state
-		.badge_cache
-		.lock()
-		.unwrap()
-		.insert(badge_url(&role).expect("роль из allowlist"), bytes.clone());
+	if let Some(path) = &path {
+		if let Some(parent) = path.parent()
+			&& let Err(err) = std::fs::create_dir_all(parent)
+		{
+			tracing::warn!("[overlay.server] каталог кеша бейджей: {err}");
+		}
+		if let Err(err) = std::fs::write(path, &bytes) {
+			tracing::warn!("[overlay.server] бейдж {role}: запись в дисковый кеш: {err}");
+		}
+	}
 	([(header::CONTENT_TYPE, "image/png")], bytes).into_response()
+}
+
+/// Каталог дискового кеша бейджей: `<cache_dir>/povly-stream/badges`.
+/// Переживает перезапуск приложения (фидбек 2026-12-24: бейджи
+/// перекачивались с CDN при каждом старте).
+fn badges_dir() -> Option<PathBuf> {
+	dirs::cache_dir().map(|dir| dir.join("povly-stream").join("badges"))
 }
 
 // ─── Кеш картинок: реальные смайлы в превью (запрос 2026-12-24) ───

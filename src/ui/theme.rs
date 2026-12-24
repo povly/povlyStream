@@ -306,7 +306,9 @@ pub fn available_themes(cx: &App) -> Vec<String> {
 		.map(|name| name.to_string())
 		.collect();
 	names.sort();
-	tracing::debug!(count = names.len(), "[ui.theme] доступно тем");
+	// trace: вызывается на каждом рендере настроек — на debug-уровне
+	// это спам (фидбек 2026-12-24 «очисти спам»).
+	tracing::trace!(count = names.len(), "[ui.theme] доступно тем");
 	names
 }
 
