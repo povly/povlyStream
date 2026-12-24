@@ -1,1 +1,88 @@
-/* Стили редактора — план Task 8. */
+/* Редактор оверлея (Plan Task 8): тёмная тема в духе приложения,
+   слева контролы, справа живое превью. Ничего лишнего. */
+
+* { box-sizing: border-box; }
+
+body {
+	margin: 0;
+	display: flex;
+	flex-direction: column;
+	height: 100vh;
+	background: #141419;
+	color: #f2f2f7;
+	font: 14px/1.45 system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+#bar {
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	padding: 10px 14px;
+	background: #1b1b22;
+	border-bottom: 1px solid #2a2a33;
+}
+#logo { font-weight: 700; }
+#status { flex: 1; color: #9a9ab0; }
+#status:not(:empty) { color: #7ee787; }
+
+button {
+	background: #9146FF;
+	border: 0;
+	color: #fff;
+	padding: 6px 14px;
+	border-radius: 6px;
+	cursor: pointer;
+	font-weight: 600;
+	font-size: 13px;
+}
+button:hover { background: #a55fff; }
+button:disabled { background: #2a2a33; color: #8f8fa0; cursor: default; }
+#preset-save { background: #2a2a33; padding: 6px 10px; }
+#preset-save:hover { background: #33333d; }
+
+main { flex: 1; display: flex; min-height: 0; }
+
+#controls {
+	width: 300px;
+	flex-shrink: 0;
+	padding: 12px 14px;
+	overflow-y: auto;
+	background: #181820;
+	border-right: 1px solid #2a2a33;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+#controls h3 {
+	margin: 10px 0 0;
+	font-size: 11px;
+	text-transform: uppercase;
+	letter-spacing: 0.06em;
+	color: #8f8fa0;
+}
+.row { display: flex; gap: 6px; }
+label { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+label > *:first-child { flex-shrink: 0; }
+
+select, input[type='number'] {
+	background: #101016;
+	color: #f2f2f7;
+	border: 1px solid #2a2a33;
+	border-radius: 6px;
+	padding: 5px 8px;
+	flex: 1;
+	min-width: 0;
+}
+select:focus, input:focus { border-color: #9146FF; outline: none; }
+input[type='number'] { max-width: 90px; }
+input[type='color'] {
+	width: 44px;
+	height: 28px;
+	padding: 0;
+	border: 1px solid #2a2a33;
+	border-radius: 6px;
+	background: #101016;
+}
+input[type='checkbox'] { accent-color: #9146FF; }
+
+#preview { flex: 1; border: 0; background: #101014; }

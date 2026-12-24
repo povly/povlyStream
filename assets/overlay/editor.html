@@ -1,16 +1,64 @@
 <!DOCTYPE html>
-<!-- Редактор стилей оверлея (запрос 2026-12-24): контролы + живое
-     WYSIWYG-превью в iframe с той же страницей /overlay. Наполнение —
-     план Task 8. -->
+<!-- Редактор стилей оверлея (Plan Task 8, запрос 2026-12-24): слева —
+     контролы и пресеты, справа — живое WYSIWYG-превью (iframe с той же
+     страницей /overlay?preview=1, тот же overlay.js-рендер, что в OBS).
+     «Сохранить» -> POST /api/prefs -> overlay.json + Style-push в ОБС. -->
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<title>povly-stream — редактор стилей</title>
+<title>povly-stream — редактор оверлея</title>
 <link rel="stylesheet" href="/assets/overlay/editor.css">
 </head>
 <body>
-<aside id="controls"></aside>
-<iframe id="preview" src="/overlay?preview=1" title="Превью оверлея"></iframe>
+<header id="bar">
+	<span id="logo">povly-stream · редактор оверлея</span>
+	<span id="status"></span>
+	<button id="save">Сохранить</button>
+</header>
+<main>
+	<aside id="controls">
+		<h3>Пресет</h3>
+		<div class="row">
+			<select id="preset"></select>
+			<button id="preset-save" title="Сохранить текущий стиль как пресет">💾</button>
+		</div>
+		<h3>Текст</h3>
+		<label>Шрифт <select id="font_family"></select></label>
+		<label>Размер <input type="number" id="font_size_px" min="12" max="96" step="1"> px</label>
+		<h3>Схема</h3>
+		<label>Тема <select id="theme">
+			<option value="Dark">Тёмная</option>
+			<option value="Light">Светлая</option>
+		</select></label>
+		<label>Акценты <select id="accent_mode">
+			<option value="Platform">Цвета платформ</option>
+			<option value="Monochrome">Монохром</option>
+		</select></label>
+		<h3>Фон чата</h3>
+		<label><input type="checkbox" id="chat_bg_transparent" checked> Прозрачный (поверх сцены)</label>
+		<label>Цвет <input type="color" id="chat_bg" value="#101014"></label>
+		<h3>Сообщения</h3>
+		<label>Порядок <select id="direction">
+			<option value="BottomUp">Снизу вверх</option>
+			<option value="TopDown">Сверху вниз</option>
+		</select></label>
+		<label>Лимит видимых <input type="number" id="max_visible" min="1" max="200"></label>
+		<label><input type="checkbox" id="hide_enabled"> Скрывать сообщения через</label>
+		<label><input type="number" id="hide_after_sec" min="1" max="3600"> сек</label>
+		<h3>Смайлы и бейджи</h3>
+		<label>Масштаб смайлов <select id="emote_scale">
+			<option value="1">1x</option><option value="2">2x</option>
+			<option value="3">3x</option><option value="4">4x</option>
+		</select></label>
+		<label><input type="checkbox" id="show_platform_badges" checked> Иконки платформ</label>
+		<h3>Анимация</h3>
+		<label>Появление <select id="animation">
+			<option value="Fade">Плавно (fade)</option>
+			<option value="None">Без анимации</option>
+		</select></label>
+	</aside>
+	<iframe id="preview" src="/overlay?preview=1" title="Живое превью"></iframe>
+</main>
 <script src="/assets/overlay/editor.js"></script>
 </body>
 </html>
