@@ -6,7 +6,7 @@
 Name:           povly-stream
 Version:        0.1.0
 Release:        1%{?dist}
-Summary:        Мультичат стримов: Twitch, YouTube, Kick, VK Video
+Summary:        Stream chats in one window: Twitch, YouTube, Kick and VK Video Live
 
 License:        GPL-3.0
 URL:            https://github.com/povly/povlyStream

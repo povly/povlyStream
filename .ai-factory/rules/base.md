@@ -60,6 +60,7 @@
 - Вручную при подготовке релиза: `packaging/windows/povly-stream.rc` (FILEVERSION/PRODUCTVERSION + строки VERSIONINFO), `packaging/windows/installer.iss` (AppVersion), `docs/release-notes/vX.Y.Z.md` (создать ДО тега), `.ai-factory/DESCRIPTION.md` (таблица стека).
 - Ведёт CI автоматически — руками не править: AUR ×3, apt/rpm репозитории, `nix/flake.nix` (version + hash), gh-pages сайт, `packaging/linux/*.metainfo.xml` (`update_metainfo.py`), `checksums.txt`.
 - Упоминания версии в комментариях/примерах (`v0.2.0` в докстрингах, docs) — проверять по контексту и обновлять при смысловой устарелости.
+- **Описания пакетов — только английский** (AUR — международная аудитория): `pkgdesc` в `packaging/aur/PKGBUILD*`, `description` в `packaging/linux/nfpm.yaml`, `Summary` в `packaging/rpm/povly-stream.spec`, `Comment` в `packaging/linux/povly-stream.desktop`. Правка pkgdesc без смены версии: `publish.sh` коммитит по факту diff'а PKGBUILD; применение — re-run workflow «Package managers» (фидбек 2026-12-24: русское pkgdesc в AUR — «я писал чтобы английское было»).
 
 ### Стек и зависимости (источник истины: `Cargo.toml`, `vendor/`)
 - `.ai-factory/DESCRIPTION.md` — таблица «Стек»; `.ai-factory/ARCHITECTURE.md` — строка «Стек»; `AGENTS.md` — раздел «Технологический стек».

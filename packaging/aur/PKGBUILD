@@ -6,7 +6,7 @@
 pkgname=povly-stream-bin
 pkgver=0.1.0
 pkgrel=1
-pkgdesc="Stream multichat in one window: Twitch, YouTube, Kick, VK Video (prebuilt binary)"
+pkgdesc="Multichat for streamers: Twitch, YouTube, Kick and VK Video Live (prebuilt binary)"
 arch=('x86_64')
 url="https://github.com/povly/povlyStream"
 license=('GPL3')

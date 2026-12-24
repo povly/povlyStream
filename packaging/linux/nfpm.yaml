@@ -13,8 +13,8 @@ priority: optional
 maintainer: Anatoly Porshnyov <povly19995@gmail.com>
 license: GPL-3.0
 description: |
-  Чаты стримов в одном окне: Twitch, YouTube, Kick, VK Video.
-  Смайлы BTTV/7TV/FFZ, вкладки-фильтры, темы оформления.
+  Stream chats in one window: Twitch, YouTube, Kick and VK Video Live.
+  Native emotes (BTTV/7TV/FFZ), filter tabs, color themes.
 homepage: ${PKG_HOMEPAGE}
 # Прямые зависимости — только видимое в ldd и стабильное по именам.
 # OpenSSL не указан: имя пакета различается между релизами дистрибутивов

@@ -84,7 +84,7 @@ log_debug "GIT_SSH_COMMAND подготовлен (ключ не логируе�
 # варианта — мягкий skip (notice + return), чтобы один недоношенный пакет
 # не ронял обновление остальных.
 update_variant() {
-	local pkg="$1" artifact="$2" sha="$3"
+	local pkg="$1" artifact="$2" sha="$3" desc="$4"
 	local url="$AUR_HOST/$pkg.git"
 	local clone="$TMP_DIR/$pkg"
 
@@ -99,17 +99,12 @@ update_variant() {
 		return 0
 	fi
 
-	local current
-	current="$(sed -n 's/^pkgver=\(.*\)$/\1/p' "$clone/PKGBUILD")"
-	if [ "$current" = "$VERSION" ]; then
-		notice "AUR $pkg уже на версии $VERSION — no-op"
-		return 0
-	fi
-	log_info "$pkg: pkgver $current -> $VERSION"
+	log_info "$pkg: обновление PKGBUILD (pkgver=$VERSION)"
 
 	sed -i "s/^pkgver=.*/pkgver=$VERSION/" "$clone/PKGBUILD"
 	sed -i "s/^pkgrel=.*/pkgrel=1/" "$clone/PKGBUILD"
 	sed -i "s/^sha256sums=(.*/sha256sums=('$sha')/" "$clone/PKGBUILD"
+	sed -i "s/^pkgdesc=.*/pkgdesc=\"$desc\"/" "$clone/PKGBUILD"
 	if grep -q "REPLACE_WITH_SHA256" "$clone/PKGBUILD"; then
 		notice "AUR $pkg: в PKGBUILD плейсхолдер sha256 — skip (шаблон не инициализирован)"
 		return 0
@@ -143,6 +138,13 @@ update_variant() {
 	fi
 	log_debug "$pkg .SRCINFO регенерирован"
 
+	# no-op по факту: НИЧЕГО не изменилось (pkgver и pkgdesc — фидбек
+	# 2026-12-24: русское описание заменялось на английское без смены версии)
+	if git diff --quiet HEAD -- PKGBUILD .SRCINFO; then
+		notice "AUR $pkg: PKGBUILD/.SRCINFO не изменились — no-op"
+		return 0
+	fi
+
 	if ! ( cd "$clone" \
 		&& git config user.name "$AUR_GIT_NAME" \
 		&& git config user.email "$AUR_GIT_EMAIL" \
@@ -155,8 +157,8 @@ update_variant() {
 	notice "AUR $pkg обновлён до $VERSION"
 }
 
-update_variant povly-stream-bin    povly-stream-linux-amd64.tar.gz     "$SHA_BASE"
-update_variant povly-stream-v3-bin povly-stream-linux-amd64-v3.tar.gz  "$SHA_V3"
-update_variant povly-stream-v4-bin povly-stream-linux-amd64-v4.tar.gz  "$SHA_V4"
+update_variant povly-stream-bin    povly-stream-linux-amd64.tar.gz     "$SHA_BASE" "Multichat for streamers: Twitch, YouTube, Kick and VK Video Live (prebuilt binary)"
+update_variant povly-stream-v3-bin povly-stream-linux-amd64-v3.tar.gz  "$SHA_V3" "Multichat for streamers (x86-64-v3: AVX2, CachyOS-style prebuilt binary)"
+update_variant povly-stream-v4-bin povly-stream-linux-amd64-v4.tar.gz  "$SHA_V4" "Multichat for streamers (x86-64-v4: AVX-512, CachyOS-style prebuilt binary)"
 
 notice "AUR: все варианты обработаны"
