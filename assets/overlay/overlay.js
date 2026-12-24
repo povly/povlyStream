@@ -94,6 +94,9 @@
 		chatEl.style.background = style.chat_bg
 			|| (previewMode ? 'linear-gradient(160deg, #16161d, #101014)' : 'transparent');
 		ensureFont(style.font_family);
+		// Перерисовка существующих строк: флаги вида (бейджи/иконки)
+		// применяются и к уже показанным сообщениям.
+		if (rendered.length) renderAll();
 	}
 
 	// Пластина: тёмная/светлая с непрозрачностью из стиля (rgb без альфы
@@ -146,7 +149,25 @@
 		return hex;
 	}
 
+	// Отрендеренные payload'ы: смена стиля перерисовывает их все
+	// (переключатели вида — бейджи/иконки — применяются и к живому чату,
+	// фидбек 2026-12-24 «отключение иконки платформы не работает»).
+	const rendered = [];
+
+	function renderAll() {
+		chatEl.replaceChildren();
+		for (const payload of rendered) buildRow(payload);
+		prune();
+	}
+
 	function renderMessage(payload) {
+		rendered.push(payload);
+		buildRow(payload);
+		prune();
+		scheduleHide(chatEl.lastElementChild);
+	}
+
+	function buildRow(payload) {
 		const highlights = payload.highlights || [];
 		const hl = highlights.length ? HIGHLIGHTS[highlights[0].kind] : null;
 
@@ -161,6 +182,7 @@
 			+ (payload.superchat ? ' superchat' : '')
 			+ (hl ? ' highlighted' : '');
 		el.dataset.platform = payload.platform;
+		if (payload.message_id) el.dataset.messageId = payload.message_id;
 		if (hl) {
 			const [r, g, b] = hexToRgb(hl.color);
 			el.style.setProperty('--hl', hl.color);
@@ -253,8 +275,6 @@
 		if (chips.children.length) el.appendChild(chips);
 
 		chatEl.appendChild(el);
-		prune();
-		scheduleHide(el);
 	}
 
 	// Лимит видимых: считаем живые строки; исчезающие (.hiding) не
@@ -302,6 +322,7 @@
 		switch (push.type) {
 			case 'init':
 				chatEl.replaceChildren();
+				rendered.length = 0;
 				applyStyle(push.style || {});
 				for (const m of push.history || []) renderMessage(m);
 				break;

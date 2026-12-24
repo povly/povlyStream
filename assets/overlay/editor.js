@@ -84,6 +84,15 @@
 			el.addEventListener('change', applyLive);
 		});
 
+	// Шрифты — зеркала FontPreset (Rust enum): значения англ., подписи RU.
+	$('font_family').replaceChildren(
+		new Option('Системный', 'SystemUi'),
+		new Option('Arial', 'Arial'),
+		new Option('Roboto', 'Roboto'),
+		new Option('Open Sans', 'OpenSans'),
+		new Option('Inter', 'Inter'),
+	);
+
 	async function loadPresets() {
 		presets = await fetch('/api/presets')
 			.then((r) => (r.ok ? r.json() : []))
