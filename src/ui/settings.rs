@@ -860,7 +860,24 @@ impl Render for SettingsView {
 			.bg(background)
 			// TitleBar обязателен в дереве: он рисует контролы окна
 			// (закрыть/растянуть); window_options только отдаёт ему drag.
-			.child(TitleBar::new().child(Label::new(t!("settings.title"))))
+			.child(
+				TitleBar::new()
+					.child(Label::new(t!("settings.title")))
+					.child({
+						// Язык интерфейса: EN⇄RU на лету (как в главном окне).
+						let current_lang = crate::ui::locale::current();
+						Button::new("locale-toggle")
+							.label(if current_lang == "ru" { "EN" } else { "RU" })
+							.tooltip(if current_lang == "ru" {
+								t!("main.tooltip.locale_switch_to_en")
+							} else {
+								t!("main.tooltip.locale_switch_to_ru")
+							})
+							.on_click(move |_, _window, cx| {
+								crate::ui::locale::toggle(cx);
+							})
+					}),
+			)
 			// Вся страница скроллится с видимым скроллбаром (фидбек
 			// 2026-12-22: overflow_y_scroll рисовал полосу невидимой).
 			.child(

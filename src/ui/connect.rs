@@ -137,7 +137,24 @@ impl Render for ConnectView {
 			// TitleBar обязателен в дереве: он рисует контролы окна
 			// (закрыть/растянуть); window_options только отдаёт ему drag
 			// (как в settings.rs; фикс 2026-12-24: окно не закрывалось).
-			.child(TitleBar::new().child(Label::new(t!("main.connect_window.title"))))
+			.child(
+				TitleBar::new()
+					.child(Label::new(t!("main.connect_window.title")))
+					.child({
+						// Язык интерфейса: EN⇄RU на лету (как в главном окне).
+						let current_lang = crate::ui::locale::current();
+						Button::new("locale-toggle")
+							.label(if current_lang == "ru" { "EN" } else { "RU" })
+							.tooltip(if current_lang == "ru" {
+								t!("main.tooltip.locale_switch_to_en")
+							} else {
+								t!("main.tooltip.locale_switch_to_ru")
+							})
+							.on_click(move |_, _window, cx| {
+								crate::ui::locale::toggle(cx);
+							})
+					}),
+			)
 			.child(
 				div()
 					.id("connect-scroll")
