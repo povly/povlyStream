@@ -323,10 +323,16 @@
 	}
 
 	// ─── Превью для редактора (?preview=1): без WS, тестовый набор ───
-	// Настоящий бейдж саба Twitch (CDN из фикстуры helix-badges.json) —
-	// превью бейджа перед ником (запрос 2026-12-24).
-	const PREVIEW_BADGE_URL =
-		'https://static-cdn.jtvnw.net/badges/v1/25774ab3-86fc-4d0c-b452-4d04942ad8fd/2';
+	// Настоящие глобальные бейджи Twitch (CDN static-cdn.jtvnw.net,
+	// каждый проверен curl'ом на 200 OK; UUID — общедокументированные
+	// глобальные: стример/модератор/VIP/Prime). URL из фикстуры
+	// helix-badges.json оказались фейковыми (404) — их не используем.
+	const PREVIEW_BADGES = {
+		broadcaster: 'https://static-cdn.jtvnw.net/badges/v1/5527c58c-fb7d-422d-b71b-f309dcb85cc1/2',
+		moderator: 'https://static-cdn.jtvnw.net/badges/v1/3267646d-33f0-4b17-b3df-f923a41db1d0/2',
+		vip: 'https://static-cdn.jtvnw.net/badges/v1/b817aba4-fad8-49e2-b88a-7cc744dfa6ec/2',
+		prime: 'https://static-cdn.jtvnw.net/badges/v1/511b78a9-ab37-472f-9569-457753bbe7d3/2',
+	};
 
 	function fakeEmote(letter, hue) {
 		const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">'
@@ -368,7 +374,11 @@
 		applyStyle(style);
 		renderMessage(base('twitch', 'ЗрительТвич', 'Привет! Оверлей работает 👋', {
 			segments: [{ type: 'text', text: 'Привет! Оверлей работает ' }, emoteSeg(0), emoteSeg(1)],
-			badges: [{ kind: 'subscriber', url: PREVIEW_BADGE_URL, title: 'Подписчик (12 мес.)' }],
+			badges: [
+				{ kind: 'moderator', url: PREVIEW_BADGES.moderator, title: 'Модератор' },
+				{ kind: 'vip', url: PREVIEW_BADGES.vip, title: 'VIP' },
+				{ kind: 'prime', url: PREVIEW_BADGES.prime, title: 'Twitch Prime' },
+			],
 			highlights: [{ kind: 'first_message', bits: null }],
 		}));
 		renderMessage(base('kick', 'ОченьДлинныйНикКикСтримера', 'Тест длинного ника и переноса: '
@@ -387,6 +397,7 @@
 			system: true, accent: false, message_id: null, badges: [], superchat: null,
 			highlights: [], segments: [{ type: 'text', text: 'ЗрительТвич оформил подписку (12 мес.)' }] });
 		renderMessage(Object.assign(base('twitch', 'ЧитерБитсов', 'Чир на развитие канала!'), {
+			badges: [{ kind: 'broadcaster', url: PREVIEW_BADGES.broadcaster, title: 'Стример (владелец канала)' }],
 			highlights: [{ kind: 'cheer', bits: 500 }],
 		}));
 	}
