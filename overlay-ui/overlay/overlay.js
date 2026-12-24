@@ -375,12 +375,7 @@
 				syncDemo();
 				break;
 			case 'message':
-				if (demoActive) {
-					for (const el of [...chatEl.children]) {
-						if (el.dataset.demo === '1') el.remove();
-					}
-					demoActive = false;
-				}
+				if (demoActive) dropDemo();
 				renderMessage(push.message || {});
 				break;
 			case 'style':
@@ -508,16 +503,23 @@
 				segments: [{ type: 'text', text: '⚙ Демо-режим: настрой стиль в редакторе' }] },
 		];
 	}
+	// Демо вычищается и из DOM, и из rendered: иначе следующая
+	// перерисовка (Style-push) воскресила бы демо-строки (баг 2026-12-24:
+	// «выключил галочку — обновляется, но не скрывает демо»).
+	function dropDemo() {
+		for (const el of [...chatEl.children]) {
+			if (el.dataset.demo === '1') el.remove();
+		}
+		for (let i = rendered.length - 1; i >= 0; i--) {
+			if (rendered[i].demo) rendered.splice(i, 1);
+		}
+		demoActive = false;
+	}
 	function syncDemo() {
 		if (previewMode) return; // в превью редактора — свой тестовый набор
 		const demoOn = style.demo !== false;
 		if (!demoOn || hasReal()) {
-			if (demoActive) {
-				for (const el of [...chatEl.children]) {
-					if (el.dataset.demo === '1') el.remove();
-				}
-				demoActive = false;
-			}
+			if (demoActive) dropDemo();
 			return;
 		}
 		if (demoActive) return;
