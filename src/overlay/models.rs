@@ -7,8 +7,14 @@
 //! — `#[serde(default)]` на каждом поле, незнакомые поля serde
 //! игнорирует, некорректные значения зажимаются с WARN, а не ошибкой.
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+
+use crate::chat::models::{MessageHighlight, Platform};
+use crate::emotes::tokenize::MessageSegment;
+use crate::state::ChatMessageView;
 
 /// Порт сервера по умолчанию: незанятый, легко запомнить, произносится
 /// по цифрам. Меняется в настройках (Plan 2026-12-24: «на порту и
@@ -328,12 +334,201 @@ pub struct OverlayPreset {
 	pub style: OverlayStyle,
 }
 
+// ─── Шина событий и payload страницы (Plan Task 5) ───
+
+/// Слаг платформы для страницы оверлея (WS-JSON, CSS-классы): строки
+/// стабильны — страница мапит их в иконки/цвета платформ.
+pub fn platform_slug(platform: Platform) -> &'static str {
+	match platform {
+		Platform::Twitch => "twitch",
+		Platform::YouTube => "youtube",
+		Platform::Kick => "kick",
+		Platform::VkLive => "vk",
+	}
+}
+
+/// Событие шины оверлея: то, что сервер транслирует подключённым
+/// страницам. Публикует UI-pump после нормализации `AppState::apply`
+/// (Plan Task 5: сервер не повторяет токенизацию — получает готовые
+/// вьюхи). Канал — `tokio::sync::broadcast`: нет получателей (сервер
+/// выключен) — `send` вернёт Err, публикация тихо игнорируется.
+#[derive(Debug, Clone)]
+pub enum OverlayEvent {
+	/// Нормализованное сообщение (обычное, системное или суперчат).
+	Message(Arc<ChatMessageView>),
+	/// Смена статуса связи канала (ChatEvent::Connected/Disconnected).
+	Status {
+		platform: Platform,
+		channel: String,
+		online: bool,
+	},
+}
+
+/// JSON-payload сообщения для страницы (WS). Отличия от доменной вьюхи:
+/// слаг платформы вместо enum, смайлы — готовые URL выбранного
+/// масштаба стиля, бейджи/хайлайты — плоские строки для JS-рендера.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OverlayMessage {
+	pub platform: String,
+	pub channel: String,
+	pub author: String,
+	pub color: Option<String>,
+	pub time: String,
+	pub system: bool,
+	pub accent: bool,
+	pub message_id: Option<String>,
+	pub badges: Vec<OverlayBadge>,
+	pub superchat: Option<OverlaySuperchat>,
+	pub highlights: Vec<OverlayHighlight>,
+	pub segments: Vec<OverlaySegment>,
+}
+
+/// Бейдж автора: слаг типа (фолбэк-иконка страницы без картинки) +
+/// картинка с тултипом, если набор разрешён кешем платформы.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlayBadge {
+	pub kind: String,
+	pub url: Option<String>,
+	pub title: Option<String>,
+}
+
+/// Плашка суперчата: сумма + цвет уровня.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlaySuperchat {
+	pub amount: String,
+	pub color: u32,
+}
+
+/// Хайлайт строки: слаг события + биты для чира (страница локализует).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlayHighlight {
+	pub kind: String,
+	pub bits: Option<u64>,
+}
+
+/// Сегмент сообщения. Дискриминатор `type` для JS: `text` — спан,
+/// `emote` — картинка по URL.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum OverlaySegment {
+	Text { text: String },
+	Emote { code: String, url: String },
+}
+
+/// Статус канала: активные чаты и их связь (страница ведёт карту).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlayStatus {
+	pub platform: String,
+	pub channel: String,
+	pub online: bool,
+}
+
+impl OverlayMessage {
+	/// Маппинг доменной вьюхи в payload. `emote_scale` — масштаб из
+	/// стиля: URL провайдера этого масштаба, нет — ближайший больший
+	/// (`best_url`), пустая строка не отдаётся.
+	pub fn from_view(view: &ChatMessageView, emote_scale: u8) -> Self {
+		tracing::debug!(
+			platform = view.platform.label(),
+			segments = view.segments.len(),
+			"[overlay.models] вьюха в payload"
+		);
+		Self {
+			platform: platform_slug(view.platform).to_owned(),
+			channel: view.channel.clone(),
+			author: view.author.clone(),
+			color: view.color.clone(),
+			time: view.time.clone(),
+			system: view.system,
+			accent: view.accent,
+			message_id: view.message_id.clone(),
+			badges: view
+				.badges
+				.iter()
+				.map(|badge| OverlayBadge {
+					kind: badge.kind.set_name().to_owned(),
+					url: badge.image.as_ref().map(|img| img.url.clone()),
+					title: badge.image.as_ref().map(|img| img.title.clone()),
+				})
+				.collect(),
+			superchat: view.superchat.as_ref().map(|chip| OverlaySuperchat {
+				amount: chip.amount.clone(),
+				color: chip.color,
+			}),
+			highlights: view
+				.highlights
+				.iter()
+				.map(|highlight| match highlight {
+					MessageHighlight::FirstMessage => OverlayHighlight {
+						kind: "first_message".to_owned(),
+						bits: None,
+					},
+					MessageHighlight::ReturningChatter => OverlayHighlight {
+						kind: "returning_chatter".to_owned(),
+						bits: None,
+					},
+					MessageHighlight::Cheer { bits } => OverlayHighlight {
+						kind: "cheer".to_owned(),
+						bits: Some(*bits),
+					},
+					MessageHighlight::Reward => OverlayHighlight {
+						kind: "reward".to_owned(),
+						bits: None,
+					},
+				})
+				.collect(),
+			segments: view
+				.segments
+				.iter()
+				.map(|segment| match segment {
+					MessageSegment::Text(text) => OverlaySegment::Text { text: text.clone() },
+					MessageSegment::Emote(emote) => OverlaySegment::Emote {
+						code: emote.code().to_owned(),
+						url: emote
+							.url(emote_scale)
+							.or_else(|| emote.best_url())
+							.unwrap_or_default()
+							.to_owned(),
+					},
+				})
+				.collect(),
+		}
+	}
+}
+
+/// Wire-конверт WS-страницы: дискриминатор `type` в JSON роутит
+/// обработку на стороне JS (init снапшот / live-сообщение / статус /
+/// новый стиль без перезагрузки страницы).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum OverlayPush {
+	Init {
+		style: OverlayStyle,
+		history: Vec<OverlayMessage>,
+		statuses: Vec<OverlayStatus>,
+	},
+	Message {
+		message: OverlayMessage,
+	},
+	Status {
+		status: OverlayStatus,
+	},
+	Style {
+		style: OverlayStyle,
+	},
+}
+
 #[cfg(test)]
 mod tests {
 	use super::{
 		AccentMode, DEFAULT_PORT, FontPreset, MessageAnimation, MessageDirection, OverlayError,
-		OverlayPrefs, OverlayPreset, OverlayStyle, OverlayTheme,
+		OverlayMessage, OverlayPrefs, OverlayPreset, OverlayPush, OverlaySegment, OverlayStatus,
+		OverlayStyle, OverlayTheme, platform_slug,
 	};
+	use crate::chat::models::{Badge, BadgeImage, BadgeKind, MessageHighlight, Platform};
+	use crate::emotes::models::{Emote, Provider};
+	use crate::emotes::tokenize::MessageSegment;
+	use crate::state::{ChatMessageView, SuperChatChip};
 
 	#[test]
 	fn defaults_follow_design_guide() {
@@ -469,5 +664,124 @@ mod tests {
 		for preset in FontPreset::ALL {
 			assert!(preset.css_stack().contains("sans-serif"), "{preset:?}");
 		}
+	}
+
+	// ─── Plan Task 5: payload и wire-конверт ───
+
+	fn demo_view() -> ChatMessageView {
+		let emote = Emote::new(
+			Provider::SevenTv,
+			"abc",
+			"Kappa",
+			[
+				(1, "https://7tv.example/1.webp".to_owned()),
+				(2, "https://7tv.example/2.webp".to_owned()),
+			],
+		)
+		.expect("валидный смайл");
+		ChatMessageView {
+			id: 1,
+			platform: Platform::Twitch,
+			channel: "povly".to_owned(),
+			author: "Зритель".to_owned(),
+			author_login: "viewer".to_owned(),
+			author_id: Some("42".to_owned()),
+			color: Some("#FF0000".to_owned()),
+			text: "Привет Kappa".to_owned(),
+			native_emotes: Vec::new(),
+			segments: vec![
+				MessageSegment::Text("Привет ".to_owned()),
+				MessageSegment::Emote(emote),
+			],
+			time: "12:34".to_owned(),
+			system: false,
+			accent: false,
+			message_id: Some("tw-1".to_owned()),
+			badges: vec![Badge {
+				kind: BadgeKind::Subscriber,
+				version: Some("12".to_owned()),
+				months: Some(12),
+				image: Some(BadgeImage {
+					url: "https://badges.example/sub.png".to_owned(),
+					title: "Sub".to_owned(),
+				}),
+			}],
+			superchat: Some(SuperChatChip {
+				amount: "5 ₽".to_owned(),
+				color: 0xFF0033,
+			}),
+			highlights: vec![
+				MessageHighlight::FirstMessage,
+				MessageHighlight::Cheer { bits: 100 },
+			],
+		}
+	}
+
+	#[test]
+	fn payload_maps_view_and_picks_emote_scale() {
+		// from_view: слаг платформы, масштаб смайла из стиля, бейдж,
+		// суперчат и хайлайты в плоских строках для страницы.
+		let msg = OverlayMessage::from_view(&demo_view(), 1);
+		assert_eq!(msg.platform, "twitch");
+		assert_eq!(msg.channel, "povly");
+		assert_eq!(msg.message_id.as_deref(), Some("tw-1"));
+		let OverlaySegment::Emote { code, url } = &msg.segments[1] else {
+			panic!("второй сегмент — смайл");
+		};
+		assert_eq!(code, "Kappa");
+		assert_eq!(url, "https://7tv.example/1.webp", "масштаб из стиля (1x)");
+		let scaled = OverlayMessage::from_view(&demo_view(), 2);
+		let OverlaySegment::Emote { url, .. } = &scaled.segments[1] else {
+			panic!("второй сегмент — смайл");
+		};
+		assert_eq!(url, "https://7tv.example/2.webp", "масштаб 2x");
+		assert_eq!(msg.badges[0].kind, "subscriber");
+		assert_eq!(
+			msg.badges[0].url.as_deref(),
+			Some("https://badges.example/sub.png")
+		);
+		let chip = msg.superchat.as_ref().expect("суперчат в payload");
+		assert_eq!(chip.amount, "5 ₽");
+		assert_eq!(chip.color, 0xFF0033);
+		assert_eq!(msg.highlights[0].kind, "first_message");
+		assert_eq!(msg.highlights[1].kind, "cheer");
+		assert_eq!(msg.highlights[1].bits, Some(100));
+	}
+
+	#[test]
+	fn push_wire_uses_type_discriminator() {
+		// Страница роутит обработку по `type` в JSON-конверте.
+		let wire = serde_json::to_value(OverlayPush::Message {
+			message: OverlayMessage::from_view(&demo_view(), 2),
+		})
+		.expect("сериализация");
+		assert_eq!(wire["type"], "message");
+		let wire = serde_json::to_value(OverlayPush::Init {
+			style: OverlayStyle::default(),
+			history: Vec::new(),
+			statuses: Vec::new(),
+		})
+		.expect("сериализация");
+		assert_eq!(wire["type"], "init");
+		let wire = serde_json::to_value(OverlayPush::Status {
+			status: OverlayStatus {
+				platform: platform_slug(Platform::VkLive).to_owned(),
+				channel: "povly".to_owned(),
+				online: true,
+			},
+		})
+		.expect("сериализация");
+		assert_eq!(wire["type"], "status");
+		assert_eq!(wire["status"]["platform"], "vk");
+		let wire = serde_json::to_value(OverlayPush::Style {
+			style: OverlayStyle::default(),
+		})
+		.expect("сериализация");
+		assert_eq!(wire["type"], "style");
+		// Сегменты несут дискриминатор для JS-рендера.
+		let payload =
+			serde_json::to_value(OverlayMessage::from_view(&demo_view(), 2)).expect("payload");
+		assert_eq!(payload["segments"][0]["type"], "text");
+		assert_eq!(payload["segments"][1]["type"], "emote");
 	}
 }

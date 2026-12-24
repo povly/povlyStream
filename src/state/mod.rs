@@ -184,9 +184,12 @@ impl AppState {
 	/// Добавить строку в журнал и подрезать историю: батчевый prune с
 	/// головы при превышении лимита (Task 15.6). Единственная точка
 	/// вставки — инвариант «журнал не длиннее MAX_HISTORY» живёт здесь.
-	fn push_message(&mut self, view: ChatMessageView) {
+	fn push_message(&mut self, view: ChatMessageView) -> Arc<ChatMessageView> {
 		let journal = self.journal_mut();
-		journal.push(Arc::new(view));
+		// Plan Task 5: дуга наружу — созданная вьюха уходит в шину
+		// оверлея (apply возвращает её pump'у) одновременно с журналом.
+		let arc = Arc::new(view);
+		journal.push(Arc::clone(&arc));
 		if journal.len() > MAX_HISTORY {
 			let excess = journal.len() - MAX_HISTORY;
 			journal.drain(0..excess);
@@ -197,6 +200,7 @@ impl AppState {
 				"[app.state] история подрезана до {MAX_HISTORY}"
 			);
 		}
+		arc
 	}
 
 	/// Заменить словарь смайлов (после фоновой загрузки наборов) и
@@ -244,7 +248,8 @@ impl AppState {
 		native_emotes: Vec<NativeEmote>,
 		badges: Vec<Badge>,
 		highlights: Vec<MessageHighlight>,
-	) {
+		message_id: Option<String>,
+	) -> Arc<ChatMessageView> {
 		let segments = segment_with_native(&self.emote_dictionary, &text, &native_emotes);
 		// id из отдельного счётчика: после prune длина вектора уникальности
 		// не гарантирует (Task 15.6).
@@ -264,11 +269,11 @@ impl AppState {
 			time: ChatMessageView::now_hhmm(),
 			system,
 			accent,
-			message_id: None,
 			badges,
 			superchat: None,
 			highlights,
-		});
+			message_id,
+		})
 	}
 
 	/// Сколько сообщений удалено с головы за всё время — дельта нужна
@@ -291,7 +296,7 @@ impl AppState {
 		text: String,
 		amount: String,
 		color: u32,
-	) {
+	) -> Arc<ChatMessageView> {
 		let segments = segment_with_native(&self.emote_dictionary, &text, &[]);
 		let id = self.next_message_id;
 		self.next_message_id += 1;
@@ -319,7 +324,7 @@ impl AppState {
 			superchat: Some(SuperChatChip { amount, color }),
 			highlights: Vec::new(),
 		};
-		self.push_message(view);
+		self.push_message(view)
 	}
 
 	/// Забрать каналы, чей Twitch user id узнан впервые (Task 15.7):
@@ -515,7 +520,10 @@ impl AppState {
 	}
 
 	/// Применить событие хаба к состоянию. Логи отбраковки — WARN.
-	pub fn apply(&mut self, event: &ChatEvent) {
+	pub fn apply(&mut self, event: &ChatEvent) -> Vec<Arc<ChatMessageView>> {
+		// Plan Task 5: созданные вьюхи — в шину оверлея (публикует pump;
+		// статусные ветки вьюх не создают, но перечень единый на выходе).
+		let mut created: Vec<Arc<ChatMessageView>> = Vec::new();
 		match event {
 			ChatEvent::Message(m) => {
 				tracing::debug!(
@@ -568,7 +576,7 @@ impl AppState {
 					);
 				}
 
-				self.push_view(
+				created.push(self.push_view(
 					m.platform(),
 					m.channel().to_owned(),
 					m.author().display_name().to_owned(),
@@ -581,16 +589,10 @@ impl AppState {
 					m.emotes().to_vec(),
 					author_badges,
 					highlights,
-				);
-				// Task 17: платформенный id — ключ реального удаления
-				// (Twitch CLEARMSG, Kick MessageDeleted).
-				if let Some(id) = m.id()
-					&& let Some(last) = Rc::make_mut(&mut self.snapshot).last_mut()
-				{
-					// Arc свежий (push_message создал его только что,
-					// прошлый кадр им не владеет) — мутация in-place.
-					Arc::make_mut(last).message_id = Some(id.to_owned());
-				}
+					// Task 17: платформенный id — ключ реального удаления
+					// (Twitch CLEARMSG, Kick MessageDeleted) — сразу в вьюху.
+					m.id().map(str::to_owned),
+				));
 			}
 			ChatEvent::System {
 				platform,
@@ -603,7 +605,7 @@ impl AppState {
 					accent,
 					"[app.state] системное сообщение"
 				);
-				self.push_view(
+				created.push(self.push_view(
 					*platform,
 					channel.clone(),
 					String::new(),
@@ -616,7 +618,8 @@ impl AppState {
 					Vec::new(),
 					Vec::new(),
 					Vec::new(),
-				);
+					None,
+				));
 			}
 			ChatEvent::SuperChat {
 				platform,
@@ -628,7 +631,7 @@ impl AppState {
 			} => {
 				// Task 20: структурированный суперчат — автор + плашка
 				// суммы с цветом уровня YouTube.
-				self.push_superchat(
+				created.push(self.push_superchat(
 					*platform,
 					channel.clone(),
 					author.display_name().to_owned(),
@@ -637,7 +640,7 @@ impl AppState {
 					text.clone(),
 					amount.clone(),
 					*color,
-				);
+				));
 			}
 			ChatEvent::Connected { platform, channel } => {
 				tracing::info!("[app.state] связь онлайн: {}#{}", platform.label(), channel);
@@ -651,7 +654,7 @@ impl AppState {
 					channel = %channel,
 					"[app.state] стрим завершён"
 				);
-				self.push_view(
+				created.push(self.push_view(
 					*platform,
 					channel.clone(),
 					String::new(),
@@ -664,7 +667,8 @@ impl AppState {
 					Vec::new(),
 					Vec::new(),
 					Vec::new(),
-				);
+					None,
+				));
 			}
 			ChatEvent::Disconnected { platform, channel } => {
 				tracing::info!("[app.state] связь офлайн: {}#{}", platform.label(), channel);
@@ -713,6 +717,7 @@ impl AppState {
 				});
 			}
 		}
+		created
 	}
 }
 

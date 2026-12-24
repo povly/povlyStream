@@ -28,7 +28,8 @@ use crate::app::{EmoteGlobal, HelixGlobal, HubGlobal, TokioGlobal};
 use crate::chat::hub::ConnectionKey;
 use crate::chat::models::ChatEvent;
 use crate::emotes::tokenize::EmoteDictionary;
-use crate::state::{AppState, StateGlobal, StreamStatus};
+use crate::overlay::models::OverlayEvent;
+use crate::state::{AppState, ChatMessageView, StateGlobal, StreamStatus};
 use crate::ui::platforms::{LinkState, Platform};
 use crate::ui::view_models::{DotTone, Tab, channel_tabs, status_dot};
 use crate::ui::views::chat_panel::{PanelColors, messages_list};
@@ -58,6 +59,7 @@ impl BaseRender {
 	/// (паттерн gpui: docs/gpui-kit.md §4).
 	pub fn new(
 		event_rx: Receiver<ChatEvent>,
+		overlay_tx: tokio::sync::broadcast::Sender<OverlayEvent>,
 		window_handle: AnyWindowHandle,
 		cx: &mut Context<Self>,
 	) -> Self {
@@ -68,13 +70,37 @@ impl BaseRender {
 			// pump спавнит загрузки, не дожидаясь их завершения.
 			let emote_loads_in_flight: Arc<std::sync::Mutex<HashSet<String>>> = Arc::default();
 			while let Some(event) = event_rx.recv().await {
+				// Plan Task 5: готовые вьюхи после нормализации — в шину
+				// оверлея; подписчиков нет (сервер выключен) — send даёт
+				// Err, тихо игнорируем.
+				let mut created: Vec<Arc<ChatMessageView>> = Vec::new();
 				cx.update(|app| {
 					let state = app.global::<StateGlobal>().state.clone();
 					state.update(app, |s, s_cx| {
-						s.apply(&event);
+						created = s.apply(&event);
 						s_cx.notify();
 					});
 				});
+				for view in created {
+					let _ = overlay_tx.send(OverlayEvent::Message(view));
+				}
+				match &event {
+					ChatEvent::Connected { platform, channel } => {
+						let _ = overlay_tx.send(OverlayEvent::Status {
+							platform: *platform,
+							channel: channel.clone(),
+							online: true,
+						});
+					}
+					ChatEvent::Disconnected { platform, channel } => {
+						let _ = overlay_tx.send(OverlayEvent::Status {
+							platform: *platform,
+							channel: channel.clone(),
+							online: false,
+						});
+					}
+					_ => {}
+				}
 
 				// Канальные наборы смайлов (Task 15.7): pump узнал Twitch
 				// user id нового канала — фоново грузим канальные наборы
@@ -611,6 +637,7 @@ impl Render for BaseRender {
 								Vec::new(),
 								Vec::new(),
 								Vec::new(),
+								None,
 							);
 							s_cx.notify();
 						});

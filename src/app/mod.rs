@@ -158,6 +158,12 @@ pub fn run() {
 			});
 			tracing::debug!("[app.init] хаб чата создан");
 
+			// 2.0. Шина оверлея (Plan Task 5): UI-pump публикует готовые
+			// вьюхи/статусы; подписчик — сервер оверлея (Plan Task 6).
+			// Получателей нет (сервер выключен) — send даёт Err, тихо.
+			let (overlay_tx, _) =
+				tokio::sync::broadcast::channel::<crate::overlay::models::OverlayEvent>(64);
+
 			// 2.1. Graceful shutdown (Task 11): при закрытии приложения —
 			// штатный disconnect всех связей с общим таймаутом 2 c:
 			// WS close-фреймы (kick/vk/eventsub), IRC part (twitch).
@@ -297,8 +303,10 @@ pub fn run() {
 			// packaging/linux/povly-stream.desktop — иначе композитор не
 			// сопоставит окно с иконкой povly-stream из hicolor (2026-12-19).
 			window_options.app_id = Some("povly-stream".into());
-			open_window(window_options, cx, |window, cx| {
-				cx.new(|cx| BaseRender::new(event_rx, window.window_handle(), cx))
+			open_window(window_options, cx, move |window, cx| {
+				cx.new(|cx| {
+					BaseRender::new(event_rx, overlay_tx.clone(), window.window_handle(), cx)
+				})
 			})
 			.detach_and_log_err(cx);
 
