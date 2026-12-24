@@ -75,6 +75,11 @@ pub(crate) struct ServerState {
 	/// `/cache-images/*` отдаёт файлы оттуда, `/api/preview-emotes`
 	/// перечисляет их для превью. `None` — оба маршрута пустые.
 	cache_images_dir: Option<PathBuf>,
+	/// Каталоги тем приложения (поставка + пользовательский) — резолв
+	/// палитры по имени варианта (Plan Task 8: «темы как в приложении»).
+	themes_dirs: Vec<PathBuf>,
+	/// Кеш палитр по имени варианта (Option: None = не нашлась).
+	palette_cache: Mutex<HashMap<String, Option<super::models::ThemePalette>>>,
 	/// Кольцевой буфер последних сообщений для снапшота.
 	history: Mutex<VecDeque<Arc<ChatMessageView>>>,
 	/// Карта активных связей `(платформа, канал) → online`.
@@ -96,6 +101,7 @@ impl ServerState {
 		prefs_path: PathBuf,
 		presets_dir: PathBuf,
 		cache_images_dir: Option<PathBuf>,
+		themes_dirs: Vec<PathBuf>,
 		event_tx: broadcast::Sender<OverlayEvent>,
 	) -> Arc<Self> {
 		let keepalive = event_tx.subscribe();
@@ -105,6 +111,8 @@ impl ServerState {
 			prefs_path,
 			presets_dir,
 			cache_images_dir,
+			themes_dirs,
+			palette_cache: Mutex::new(HashMap::new()),
 			history: Mutex::new(VecDeque::new()),
 			statuses: Mutex::new(HashMap::new()),
 			event_tx,
@@ -192,6 +200,8 @@ pub(crate) fn router(state: Arc<ServerState>) -> Router {
 		.route("/cache-images/{*rest}", get(cache_image))
 		.route("/api/preview-emotes", get(preview_emotes))
 		.route("/badge/{role}", get(badge))
+		.route("/api/themes", get(list_themes))
+		.route("/api/theme-palette", get(theme_palette))
 		.route("/ws", get(ws_handler))
 		.route("/api/prefs", get(get_prefs).post(post_prefs))
 		.route("/api/presets", get(get_presets).post(post_presets))
@@ -263,6 +273,7 @@ async fn ws_conn(state: Arc<ServerState>, mut socket: WebSocket) {
 		(prefs.style.clone(), prefs.style.emote_scale)
 	};
 	let init = OverlayPush::Init {
+		palette: Some(palette_for(&state, &style)),
 		style,
 		history: state
 			.history
@@ -365,7 +376,10 @@ async fn post_prefs(
 	);
 	let style = prefs.style.clone();
 	*state.prefs.lock().unwrap() = prefs.clone();
-	let _ = state.push_tx.send(OverlayPush::Style { style });
+	let _ = state.push_tx.send(OverlayPush::Style {
+		style: style.clone(),
+		palette: Some(palette_for(&state, &style)),
+	});
 	Json(prefs).into_response()
 }
 
@@ -400,16 +414,155 @@ async fn health() -> Json<serde_json::Value> {
 	Json(json!({ "ok": true }))
 }
 
+// ─── Темы приложения: палитры для оверлея (Plan Task 8) ───
+
+/// Имена вариантов тем из каталогов (поставка + пользователь):
+/// обход *.json, сбор `themes[].name`. Детерминированный порядок.
+fn theme_names(dirs: &[PathBuf]) -> Vec<String> {
+	let mut names = Vec::new();
+	for dir in dirs {
+		let Ok(entries) = std::fs::read_dir(dir) else {
+			continue;
+		};
+		let mut files: Vec<_> = entries
+			.flatten()
+			.map(|e| e.path())
+			.filter(|p| p.extension().and_then(|e| e.to_str()) == Some("json"))
+			.collect();
+		files.sort();
+		for file in files {
+			let Ok(body) = std::fs::read_to_string(&file) else {
+				continue;
+			};
+			let Ok(value) = serde_json::from_str::<serde_json::Value>(&body) else {
+				continue;
+			};
+			if let Some(list) = value.get("themes").and_then(|t| t.as_array()) {
+				for theme in list {
+					if let Some(name) = theme.get("name").and_then(|n| n.as_str()) {
+						names.push(name.to_owned());
+					}
+				}
+			}
+		}
+	}
+	names.sort();
+	names.dedup();
+	names
+}
+
+/// Палитра по имени варианта: те же каталоги, поиск `themes[].name`,
+/// извлечение нужных цветов (`muted.foreground`, `accent.foreground`
+/// или `ring`). Результат кешируется в состоянии сервера.
+fn resolve_palette(
+	dirs: &[PathBuf],
+	name: &str,
+	cache: &Mutex<HashMap<String, Option<super::models::ThemePalette>>>,
+) -> Option<super::models::ThemePalette> {
+	if let Some(cached) = cache.lock().unwrap().get(name) {
+		return cached.clone();
+	}
+	let mut found = None;
+	'outer: for dir in dirs {
+		let Ok(entries) = std::fs::read_dir(dir) else {
+			continue;
+		};
+		let mut files: Vec<_> = entries
+			.flatten()
+			.map(|e| e.path())
+			.filter(|p| p.extension().and_then(|e| e.to_str()) == Some("json"))
+			.collect();
+		files.sort();
+		for file in files {
+			let Ok(body) = std::fs::read_to_string(&file) else {
+				continue;
+			};
+			let Ok(value) = serde_json::from_str::<serde_json::Value>(&body) else {
+				continue;
+			};
+			let Some(list) = value.get("themes").and_then(|t| t.as_array()) else {
+				continue;
+			};
+			for theme in list {
+				if theme.get("name").and_then(|n| n.as_str()) != Some(name) {
+					continue;
+				}
+				let colors = theme.get("colors")?;
+				let get = |key: &str| colors.get(key).and_then(|v| v.as_str()).map(str::to_owned);
+				found = Some(super::models::ThemePalette {
+					background: get("background")?,
+					foreground: get("foreground")?,
+					muted: get("muted.foreground")?,
+					border: get("border")?,
+					accent: get("accent.foreground")
+						.or_else(|| get("ring"))
+						.or_else(|| get("foreground"))?,
+				});
+				break 'outer;
+			}
+		}
+	}
+	cache.lock().unwrap().insert(name.to_owned(), found.clone());
+	found
+}
+
+/// Палитра для текущего стиля: тема приложения по имени, без неё —
+/// встроенная тёмная/светлая по `theme`.
+fn palette_for(
+	state: &ServerState,
+	style: &super::models::OverlayStyle,
+) -> super::models::ThemePalette {
+	if !style.app_theme.is_empty()
+		&& let Some(palette) =
+			resolve_palette(&state.themes_dirs, &style.app_theme, &state.palette_cache)
+	{
+		return palette;
+	}
+	if style.theme == super::models::OverlayTheme::Light {
+		super::models::ThemePalette::builtin_light()
+	} else {
+		super::models::ThemePalette::builtin_dark()
+	}
+}
+
+/// Список вариантов тем приложения (для селекта редактора).
+async fn list_themes(State(state): State<Arc<ServerState>>) -> Json<serde_json::Value> {
+	Json(json!({ "themes": theme_names(&state.themes_dirs) }))
+}
+
+/// Палитра варианта: `?name=Catppuccin Latte`. Не нашлась — 404
+/// (редактор вернётся к встроенной схеме).
+async fn theme_palette(
+	State(state): State<Arc<ServerState>>,
+	axum::extract::Query(params): axum::extract::Query<HashMap<String, String>>,
+) -> Response {
+	let Some(name) = params.get("name") else {
+		return StatusCode::BAD_REQUEST.into_response();
+	};
+	match resolve_palette(&state.themes_dirs, name, &state.palette_cache) {
+		Some(palette) => Json(palette).into_response(),
+		None => StatusCode::NOT_FOUND.into_response(),
+	}
+}
+
 // ─── Прокси бейджей Twitch (фидбек: «перед ником не показывается») ──
 
 /// Глобальные бейджи Twitch: единственные разрешённые роли — allowlist
 /// закрывает SSRF через параметр. URL проверены curl'ом на 200 OK.
 fn badge_url(role: &str) -> Option<&'static str> {
 	match role {
-		"broadcaster" => Some("https://static-cdn.jtvnw.net/badges/v1/5527c58c-fb7d-422d-b71b-f309dcb85cc1/2"),
-		"moderator" => Some("https://static-cdn.jtvnw.net/badges/v1/3267646d-33f0-4b17-b3df-f923a41db1d0/2"),
-		"vip" => Some("https://static-cdn.jtvnw.net/badges/v1/b817aba4-fad8-49e2-b88a-7cc744dfa6ec/2"),
-		"prime" => Some("https://static-cdn.jtvnw.net/badges/v1/511b78a9-ab37-472f-9569-457753bbe7d3/2"),
+		"broadcaster" => {
+			Some("https://static-cdn.jtvnw.net/badges/v1/5527c58c-fb7d-422d-b71b-f309dcb85cc1/2")
+		}
+		"moderator" => {
+			Some("https://static-cdn.jtvnw.net/badges/v1/3267646d-33f0-4b17-b3df-f923a41db1d0/2")
+		}
+		"vip" => {
+			Some("https://static-cdn.jtvnw.net/badges/v1/b817aba4-fad8-49e2-b88a-7cc744dfa6ec/2")
+		}
+		"prime" => {
+			Some("https://static-cdn.jtvnw.net/badges/v1/511b78a9-ab37-472f-9569-457753bbe7d3/2")
+		}
 		_ => None,
 	}
 }
@@ -516,6 +669,7 @@ pub fn spawn(
 	prefs_path: PathBuf,
 	presets_dir: PathBuf,
 	cache_images_dir: Option<PathBuf>,
+	themes_dirs: Vec<PathBuf>,
 	event_tx: broadcast::Sender<OverlayEvent>,
 	status: Arc<Mutex<ServerStatus>>,
 	mut shutdown_rx: watch::Receiver<()>,
@@ -532,6 +686,7 @@ pub fn spawn(
 						prefs_path,
 						presets_dir,
 						cache_images_dir,
+						themes_dirs,
 						event_tx,
 					);
 					tokio::spawn(Arc::clone(&state).run_pump(shutdown_rx.clone()));
@@ -628,6 +783,7 @@ mod tests {
 			prefs_path.clone(),
 			presets_dir,
 			None,
+			Vec::new(),
 			event_tx.clone(),
 		);
 		let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
@@ -837,6 +993,7 @@ mod tests {
 			dir.join("overlay.json"),
 			dir.join("presets"),
 			Some(dir.clone()),
+			Vec::new(),
 			event_tx.clone(),
 		);
 		let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))

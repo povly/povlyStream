@@ -11,6 +11,10 @@
 	let prefs = { port: 8791, server_enabled: true, style: {} };
 	let presets = [];
 	let flashTimer = null;
+	// Тема: '' — встроенная (Dark/Light из стиля), имя — тема приложения
+	// (палитра тянется с сервера и едет в превью + в OBS через Style-push).
+	let appTheme = '';
+	let palette = null;
 
 	function say(msg) {
 		statusEl.textContent = msg;
@@ -42,10 +46,13 @@
 			? (Number($('hide_after_sec').value) || null)
 			: null;
 		style.chat_bg = $('chat_bg_transparent').checked ? '' : $('chat_bg').value;
+		style.app_theme = appTheme;
 		return style;
 	}
 
 	function writeStyle(style) {
+		appTheme = style.app_theme || '';
+		palette = null; // палитру подтянет syncTheme после загрузки списка
 		for (const [id, key, kind] of FIELDS) {
 			const v = style[key];
 			$(id).value = kind === 'num' ? Number(v) : (v == null ? '' : v);
@@ -61,6 +68,7 @@
 		$('chat_bg_transparent').checked = bg === '';
 		$('chat_bg').disabled = bg === '';
 		$('chat_bg').value = /^#[0-9a-f]{6}$/i.test(bg) ? bg : '#101014';
+		$('theme').value = appTheme || (style.theme === 'Light' ? 'Light' : 'Dark');
 	}
 
 	// Живое применение: тот же overlay.js внутри iframe — WYSIWYG 1:1
@@ -68,8 +76,25 @@
 	function applyLive() {
 		const win = iframe.contentWindow;
 		if (win && typeof win.applyOverlayStyle === 'function') {
-			win.applyOverlayStyle(readStyle());
+			win.applyOverlayStyle(readStyle(), palette);
 		}
+	}
+
+	// Выбор темы: встроенная (Dark/Light) или вариант приложения —
+	// палитра тянется с сервера (/api/theme-palette) и применяется
+	// вместе со стилем.
+	async function syncTheme() {
+		const value = $('theme').value;
+		if (value === 'Dark' || value === 'Light') {
+			appTheme = '';
+			palette = null;
+			return;
+		}
+		appTheme = value;
+		palette = await fetch('/api/theme-palette?name=' + encodeURIComponent(value))
+			.then((r) => (r.ok ? r.json() : null))
+			.catch(() => null);
+		if (!palette) say('Тема «' + value + '» не нашлась — встроенная схема');
 	}
 	iframe.addEventListener('load', applyLive);
 
@@ -81,7 +106,10 @@
 				if (el.id === 'chat_bg_transparent') $('chat_bg').disabled = el.checked;
 				applyLive();
 			});
-			el.addEventListener('change', applyLive);
+			el.addEventListener('change', async () => {
+				if (el.id === 'theme') await syncTheme();
+				applyLive();
+			});
 		});
 
 	// Шрифты — зеркала FontPreset (Rust enum): значения англ., подписи RU.
@@ -92,6 +120,27 @@
 		new Option('Open Sans', 'OpenSans'),
 		new Option('Inter', 'Inter'),
 	);
+
+	// Селект темы: встроенные схемы + варианты приложения из
+	// themes/*.json (поставка + каталог пользователя).
+	async function loadThemes() {
+		const names = await fetch('/api/themes')
+			.then((r) => (r.ok ? r.json() : { themes: [] }))
+			.then((j) => j.themes || [])
+			.catch(() => []);
+		const sel = $('theme');
+		sel.replaceChildren(
+			new Option('Тёмная (встроенная)', 'Dark'),
+			new Option('Светлая (встроенная)', 'Light'),
+		);
+		if (names.length) {
+			const group = document.createElement('optgroup');
+			group.label = 'Темы приложения';
+			for (const name of names) group.appendChild(new Option(name, name));
+			sel.appendChild(group);
+		}
+		sel.value = appTheme || (prefs.style && prefs.style.theme === 'Light' ? 'Light' : 'Dark');
+	}
 
 	async function loadPresets() {
 		presets = await fetch('/api/presets')
@@ -148,6 +197,7 @@
 			.then((r) => (r.ok ? r.json() : prefs))
 			.catch(() => prefs);
 		writeStyle(prefs.style);
+		await loadThemes();
 		await loadPresets();
 	})();
 })();

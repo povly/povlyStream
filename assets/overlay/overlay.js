@@ -66,8 +66,11 @@
 		vk: '#0077FF',
 	};
 
-	function applyStyle(next) {
+	let palette = null; // палитра темы приложения (если выбрана)
+
+	function applyStyle(next, nextPalette) {
 		style = Object.assign({}, style, next);
+		if (nextPalette !== undefined) palette = nextPalette || null;
 		const root = document.documentElement.style;
 		root.setProperty('--ov-font', FONT_STACKS[style.font_family] || FONT_STACKS.SystemUi);
 		root.setProperty('--ov-font-size', style.font_size_px + 'px');
@@ -75,12 +78,18 @@
 		root.setProperty('--ov-shadow', style.theme === 'Light'
 			? '0 2px 3px rgba(255,255,255,0.9)'
 			: '0 2px 3px rgba(0,0,0,0.85)');
-		// Читабельность (фидбек 2026-12-24 «по цветам пройдись»): текст,
-		// muted и разделитель меняются вместе с темой.
+		// Читабельность: палитра темы приложения приоритетнее, иначе
+		// встроенные тёмная/светлая схемы (фидбек «темы как в приложении»).
 		const dark = style.theme !== 'Light';
-		root.setProperty('--ov-text', dark ? '#f2f2f7' : '#1a1a20');
-		root.setProperty('--ov-muted', dark ? 'rgba(255,255,255,0.75)' : 'rgba(0,0,0,0.66)');
-		root.setProperty('--ov-separator', dark ? 'rgba(255,255,255,0.09)' : 'rgba(0,0,0,0.10)');
+		if (palette) {
+			root.setProperty('--ov-text', palette.foreground);
+			root.setProperty('--ov-muted', palette.muted);
+			root.setProperty('--ov-separator', palette.border);
+		} else {
+			root.setProperty('--ov-text', dark ? '#f2f2f7' : '#1a1a20');
+			root.setProperty('--ov-muted', dark ? 'rgba(255,255,255,0.75)' : 'rgba(0,0,0,0.66)');
+			root.setProperty('--ov-separator', dark ? 'rgba(255,255,255,0.09)' : 'rgba(0,0,0,0.10)');
+		}
 		root.setProperty('--ov-accent', style.accent_mode === 'Monochrome'
 			? (style.theme === 'Light' ? '#666' : '#aaa')
 			: PLATFORM_COLORS.twitch);
@@ -92,7 +101,7 @@
 		// пустой + превью — тёмная демо-подложка (В ОТСУТСТВИЕ фона
 		// браузер белый, в OBS остаётся прозрачным — preview-only).
 		chatEl.style.background = style.chat_bg
-			|| (previewMode ? 'linear-gradient(160deg, #16161d, #101014)' : 'transparent');
+			|| (previewMode ? (palette ? palette.background : 'linear-gradient(160deg, #16161d, #101014)') : 'transparent');
 		ensureFont(style.font_family);
 		// Перерисовка существующих строк: флаги вида (бейджи/иконки)
 		// применяются и к уже показанным сообщениям.
@@ -137,13 +146,17 @@
 	// Ник, читаемый на фоне темы (зеркало readable_nick_color):
 	// на светлой теме слишком светлые ники затемняются, на тёмной
 	// слишком тёмные высветляются. Остальные — как дала платформа.
-	function readableColor(hex, theme) {
+	function readableColor(hex, baseBg) {
 		const [r, g, b] = hexToRgb(hex);
 		const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-		if (theme === 'Light' && lum > 140) {
+		const baseLum = baseBg ? (() => {
+			const [br, bg2, bb] = hexToRgb(baseBg);
+			return 0.299 * br + 0.587 * bg2 + 0.114 * bb;
+		})() : 40;
+		if (baseLum > 120 && lum > 140) {
 			return 'rgb(' + Math.round(r * 0.55) + ',' + Math.round(g * 0.55) + ',' + Math.round(b * 0.55) + ')';
 		}
-		if (theme !== 'Light' && lum < 40) {
+		if (baseLum <= 120 && lum < 40) {
 			return 'rgb(' + Math.min(255, r + 90) + ',' + Math.min(255, g + 90) + ',' + Math.min(255, b + 90) + ')';
 		}
 		return hex;
@@ -229,7 +242,7 @@
 			const author = document.createElement('span');
 			author.className = 'author';
 			author.textContent = payload.author;
-			if (payload.color) author.style.setProperty('--author-color', readableColor(payload.color, style.theme));
+			if (payload.color) author.style.setProperty('--author-color', readableColor(payload.color, palette ? palette.background : (style.theme === 'Light' ? '#ffffff' : '#101014')));
 			meta.appendChild(author);
 		}
 		// Время в шапке строки, приглушённое (как в приложении).
@@ -323,14 +336,14 @@
 			case 'init':
 				chatEl.replaceChildren();
 				rendered.length = 0;
-				applyStyle(push.style || {});
+				applyStyle(push.style || {}, push.palette || null);
 				for (const m of push.history || []) renderMessage(m);
 				break;
 			case 'message':
 				renderMessage(push.message || {});
 				break;
 			case 'style':
-				applyStyle(push.style || {});
+				applyStyle(push.style || {}, push.palette || null);
 				break;
 			case 'status':
 				// v1: статусы не рисуем; кадр игнорируем (карта активных

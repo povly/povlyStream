@@ -181,6 +181,48 @@ pub struct OverlayStyle {
 	/// пустое значение рисует тёмную демо-подложку (preview-only).
 	#[serde(default)]
 	pub chat_bg: String,
+	/// Имя варианта темы приложения (элемент `themes[].name` из
+	/// `themes/*.json`, запрос 2026-12-24 «темы как в приложении»).
+	/// Пусто — встроенная схема из `theme` (Dark/Light). Сервер
+	/// резолвит имя в палитру и отдаёт странице вместе со стилем.
+	#[serde(default)]
+	pub app_theme: String,
+}
+
+/// Палитра страницы из темы приложения: цвета для текста, приглушённых
+/// элементов, разделителя и фона превью. Сервер извлекает её из
+/// `themes[].colors` файла темы; цвета — готовые css-строки.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThemePalette {
+	pub background: String,
+	pub foreground: String,
+	pub muted: String,
+	pub border: String,
+	pub accent: String,
+}
+
+impl ThemePalette {
+	/// Встроенная тёмная палитра (фолбэк: темы нет/не разобралась).
+	pub fn builtin_dark() -> Self {
+		Self {
+			background: "#101014".to_owned(),
+			foreground: "#f2f2f7".to_owned(),
+			muted: "rgba(255, 255, 255, 0.75)".to_owned(),
+			border: "rgba(255, 255, 255, 0.09)".to_owned(),
+			accent: "#9146FF".to_owned(),
+		}
+	}
+
+	/// Встроенная светлая палитра (theme = Light без темы приложения).
+	pub fn builtin_light() -> Self {
+		Self {
+			background: "#eef1f5".to_owned(),
+			foreground: "#1a1a20".to_owned(),
+			muted: "rgba(0, 0, 0, 0.66)".to_owned(),
+			border: "rgba(0, 0, 0, 0.10)".to_owned(),
+			accent: "#7287fd".to_owned(),
+		}
+	}
 }
 
 impl Default for OverlayStyle {
@@ -198,6 +240,7 @@ impl Default for OverlayStyle {
 			show_platform_badges: default_true(),
 			animation: MessageAnimation::default(),
 			chat_bg: String::new(),
+			app_theme: String::new(),
 		}
 	}
 }
@@ -537,6 +580,8 @@ impl OverlayMessage {
 pub enum OverlayPush {
 	Init {
 		style: OverlayStyle,
+		#[serde(skip_serializing_if = "Option::is_none")]
+		palette: Option<ThemePalette>,
 		history: Vec<OverlayMessage>,
 		statuses: Vec<OverlayStatus>,
 	},
@@ -548,6 +593,8 @@ pub enum OverlayPush {
 	},
 	Style {
 		style: OverlayStyle,
+		#[serde(skip_serializing_if = "Option::is_none")]
+		palette: Option<ThemePalette>,
 	},
 	Delete {
 		message_id: String,
@@ -621,6 +668,7 @@ mod tests {
 				show_platform_badges: false,
 				animation: MessageAnimation::None,
 				chat_bg: String::new(),
+				app_theme: String::new(),
 			},
 		};
 		let json = serde_json::to_string(&prefs).expect("сериализация");
@@ -798,6 +846,7 @@ mod tests {
 		assert_eq!(wire["type"], "message");
 		let wire = serde_json::to_value(OverlayPush::Init {
 			style: OverlayStyle::default(),
+			palette: None,
 			history: Vec::new(),
 			statuses: Vec::new(),
 		})
@@ -815,6 +864,7 @@ mod tests {
 		assert_eq!(wire["status"]["platform"], "vk");
 		let wire = serde_json::to_value(OverlayPush::Style {
 			style: OverlayStyle::default(),
+			palette: None,
 		})
 		.expect("сериализация");
 		assert_eq!(wire["type"], "style");

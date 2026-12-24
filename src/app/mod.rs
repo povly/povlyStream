@@ -291,12 +291,24 @@ pub fn run() {
 			});
 			if overlay_prefs.server_enabled {
 				let overlay_tokio = cx.global::<TokioGlobal>().0.handle().clone();
+				let overlay_themes_dirs = [
+					dirs::config_dir().map(|d| d.join("povly-stream").join("themes")),
+					std::env::current_dir().ok().map(|d| d.join("themes")),
+					std::env::current_exe()
+						.ok()
+						.and_then(|e| e.parent().map(|p| p.join("themes"))),
+					Some(std::path::PathBuf::from("/usr/share/povly-stream/themes")),
+				]
+				.into_iter()
+				.flatten()
+				.collect::<Vec<std::path::PathBuf>>();
 				crate::overlay::server::spawn(
 					overlay_tokio,
 					overlay_prefs,
 					crate::overlay::prefs::preference_path().unwrap_or_default(),
 					crate::overlay::presets::user_presets_dir().unwrap_or_default(),
 					crate::emotes::images::root_dir(),
+					overlay_themes_dirs,
 					overlay_tx.clone(),
 					overlay_status,
 					overlay_shutdown_rx,
