@@ -53,10 +53,11 @@ html, body {
 #chat.mono .msg { --msg-accent: var(--ov-muted); }
 
 .msg {
+	position: relative; /* колонка хайлайтов — absolute справа сверху */
 	display: flex;
-	align-items: flex-start;
-	gap: 0.4em;
-	padding: 0.28em 0.5em;
+	flex-direction: column;
+	gap: 1px; /* как в приложении: flex_col gap_px */
+	padding: 0.3em 0.55em;
 	background: var(--ov-panel);
 	border-radius: var(--ov-panel-radius);
 	border-left: 3px solid var(--msg-accent, var(--ov-accent));
@@ -65,7 +66,7 @@ html, body {
 	word-break: break-word;
 }
 
-.msg .meta { display: flex; align-items: center; gap: 0.3em; flex-shrink: 0; }
+.msg .meta { display: flex; align-items: center; gap: 4px; min-width: 0; } /* gap_1, как в приложении */
 
 /* Бейджи: платформа слева (заметная, фидбек 2026-12-24) + бейджи
    ролей картинками платформы. Знак платформы — CSS-маска со светлой

@@ -269,7 +269,10 @@ impl OverlayStyle {
 		// Фон чата: css-цвет или пусто (прозрачный); посторонние символы
 		// не пропускаем — строка попадает в CSS-значение страницы.
 		if self.chat_bg.len() > 32
-			|| self.chat_bg.chars().any(|c| !(c.is_ascii_alphanumeric() || "#(), %.-".contains(c)))
+			|| self
+				.chat_bg
+				.chars()
+				.any(|c| !(c.is_ascii_alphanumeric() || "#(), %.-".contains(c)))
 		{
 			tracing::warn!("[overlay.models] chat_bg вне формата css-цвета — сброшен");
 			self.chat_bg = String::new();
@@ -454,7 +457,13 @@ impl OverlayMessage {
 		Self {
 			platform: platform_slug(view.platform).to_owned(),
 			channel: view.channel.clone(),
-			author: view.author.clone(),
+			// Системные строки без автора получают подпись как в приложении
+			// (chat.author.system); акцентные (подарок/пин) — без текста.
+			author: if view.system && view.author.is_empty() {
+				rust_i18n::t!("chat.author.system").to_string()
+			} else {
+				view.author.clone()
+			},
 			color: view.color.clone(),
 			time: view.time.clone(),
 			system: view.system,
@@ -552,7 +561,10 @@ mod tests {
 	fn defaults_follow_design_guide() {
 		// Plan Task 1: дефолты = дизайн-гайды читаемости (стрим, 1080p).
 		let style = OverlayStyle::default();
-		assert_eq!(style.font_size_px, 14, "компактный дефолт (фидбек 2026-12-24)");
+		assert_eq!(
+			style.font_size_px, 14,
+			"компактный дефолт (фидбек 2026-12-24)"
+		);
 		assert_eq!(
 			style.theme,
 			OverlayTheme::Dark,

@@ -128,13 +128,21 @@
 			: '';
 	}
 
-	// Хайлайты: слаги сервера → подписи страницы (RU-дефолт оверлея).
-	const HIGHLIGHT_LABELS = {
-		first_message: 'Первое сообщение',
-		returning_chatter: 'Возвращается',
-		cheer: null, // подпись собирается с битами
-		reward: 'Награда',
+	// Плашки хайлайтов: подписи + цвета — зеркало highlight_chips
+	// приложения (Первое сообщение — амбер, Возвращается — фиолет,
+	// Cheer/Награда — пурпур 0x9146FF).
+	const HIGHLIGHTS = {
+		first_message: { label: () => 'Первое сообщение', color: '#F59E0B' },
+		returning_chatter: { label: () => 'Возвращается', color: '#8B5CF6' },
+		cheer: { label: (bits) => 'Cheer ' + (bits || 0), color: '#9146FF' },
+		reward: { label: () => 'Награда', color: '#9146FF' },
 	};
+	// Цвет текста чипа по яркости фона (зеркало chip_text_color):
+	// на амбере — тёмный, на пурпурных — белый.
+	function chipTextColor(hex) {
+		const [r, g, b] = hexToRgb(hex);
+		return 0.299 * r + 0.587 * g + 0.114 * b > 150 ? '#1a1a1f' : '#ffffff';
+	}
 
 	function renderMessage(payload) {
 		const el = document.createElement('div');
@@ -147,15 +155,19 @@
 		// монохром перекрывает правило #chat.mono — inline не ставим.
 		// Покрашенная пластина (фон сообщения): у системных строк фон
 		// задаёт CSS (прозрачный/акцентный), здесь — обычные и суперчат.
+		const highlights = payload.highlights || [];
 		if (!payload.system) {
-			const accent = PLATFORM_COLORS[payload.platform] || '#888888';
-			const tintShare = payload.superchat ? 0.30
-				: (style.accent_mode === 'Monochrome' ? 0 : 0.16);
+			// Событие хайлайта красит строку сильнее платформы (как tint
+			// строки в приложении, 0x2E ≈ 0.18 альфы).
+			const hl = highlights.length ? HIGHLIGHTS[highlights[0].kind] : null;
+			const accent = hl ? hl.color : (PLATFORM_COLORS[payload.platform] || '#888888');
+			const share = payload.superchat ? 0.30
+				: (style.accent_mode === 'Monochrome' ? 0 : (hl ? 0.22 : 0.16));
 			el.style.background = tintedPanel(
 				accent,
 				style.theme,
 				Number(style.message_bg_opacity) || 0,
-				tintShare,
+				share,
 			);
 		}
 
@@ -173,6 +185,17 @@
 			plat.title = payload.platform;
 			meta.appendChild(plat);
 		}
+		// Чип суперчата — в шапке (как в приложении: head = иконка, чип,
+		// бейджи, ник, время); тело несёт только текст сообщения.
+		if (payload.superchat) {
+			const chip = document.createElement('span');
+			chip.className = 'superchip';
+			chip.textContent = payload.superchat.amount;
+			chip.style.background = 'rgb(' + (payload.superchat.color >> 16 & 255) + ','
+				+ (payload.superchat.color >> 8 & 255) + ','
+				+ (payload.superchat.color & 255) + ')';
+			meta.appendChild(chip);
+		}
 		for (const b of payload.badges || []) {
 			if (!safeUrl(b.url)) continue;
 			const img = document.createElement('img');
@@ -188,19 +211,15 @@
 			if (payload.color) author.style.setProperty('--author-color', payload.color);
 			meta.appendChild(author);
 		}
+		// Время в шапке строки, приглушённое (как в приложении).
+		const time = document.createElement('span');
+		time.className = 'time';
+		time.textContent = payload.time || '';
+		meta.appendChild(time);
 		el.appendChild(meta);
 
 		const body = document.createElement('span');
 		body.className = 'body';
-		if (payload.superchat) {
-			const chip = document.createElement('span');
-			chip.className = 'superchip';
-			chip.textContent = payload.superchat.amount;
-			chip.style.background = 'rgb(' + (payload.superchat.color >> 16 & 255) + ','
-				+ (payload.superchat.color >> 8 & 255) + ','
-				+ (payload.superchat.color & 255) + ')';
-			body.appendChild(chip);
-		}
 		for (const seg of payload.segments || []) {
 			if (seg.type === 'emote') {
 				const img = document.createElement('img');
@@ -216,20 +235,22 @@
 				body.appendChild(span);
 			}
 		}
-		for (const hl of payload.highlights || []) {
-			const pill = document.createElement('span');
-			pill.className = 'hl';
-			pill.textContent = hl.kind === 'cheer' && hl.bits
-				? 'Cheer ' + hl.bits
-				: (HIGHLIGHT_LABELS[hl.kind] || '');
-			if (pill.textContent) body.appendChild(pill);
-		}
 		el.appendChild(body);
 
-		const time = document.createElement('span');
-		time.className = 'time';
-		time.textContent = payload.time || '';
-		el.appendChild(time);
+		// Плашки хайлайтов — колонка справа сверху (как в приложении).
+		const chips = document.createElement('span');
+		chips.className = 'hl-col';
+		for (const hl of highlights) {
+			const def = HIGHLIGHTS[hl.kind];
+			if (!def) continue;
+			const chip = document.createElement('span');
+			chip.className = 'hl';
+			chip.textContent = def.label(hl.bits);
+			chip.style.background = def.color;
+			chip.style.color = chipTextColor(def.color);
+			chips.appendChild(chip);
+		}
+		if (chips.children.length) el.appendChild(chips);
 
 		chatEl.appendChild(el);
 		prune();
