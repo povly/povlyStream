@@ -163,6 +163,7 @@ pub(crate) fn router(state: Arc<ServerState>) -> Router {
 		.route("/overlay", get(overlay_page))
 		.route("/editor", get(editor_page))
 		.route("/assets/overlay/{*rest}", get(asset))
+		.route("/assets/icons/{*rest}", get(icon))
 		.route("/ws", get(ws_handler))
 		.route("/api/prefs", get(get_prefs).post(post_prefs))
 		.route("/api/presets", get(get_presets).post(post_presets))
@@ -182,6 +183,11 @@ async fn editor_page() -> Response {
 
 async fn asset(Path(rest): Path<String>) -> Response {
 	serve_key(&format!("overlay/{rest}"))
+}
+
+/// Иконки платформ для бейджей страницы (assets/icons, Plan Task 7).
+async fn icon(Path(rest): Path<String>) -> Response {
+	serve_key(&format!("icons/{rest}"))
 }
 
 /// Отдать вкомпилированный файл по ключу rust-embed; mime — по

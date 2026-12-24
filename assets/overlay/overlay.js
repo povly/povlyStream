@@ -17,16 +17,17 @@
 	// Стиль до первого кадра — serde-дефолты OverlayStyle (единая истина).
 	let style = {
 		font_family: 'SystemUi',
-		font_size_px: 32,
+		font_size_px: 14,
 		theme: 'Dark',
 		accent_mode: 'Platform',
 		message_bg_opacity: 0.7,
 		direction: 'BottomUp',
-		max_visible: 30,
-		hide_after_sec: 20,
+		max_visible: 50,
+		hide_after_sec: null,
 		emote_scale: 2,
 		show_platform_badges: true,
 		animation: 'Fade',
+		chat_bg: '',
 	};
 
 	// Web-safe стеки — зеркала FontPreset::css_stack в overlay/models.rs.
@@ -82,6 +83,11 @@
 		chatEl.classList.toggle('anim-fade', style.animation === 'Fade');
 		chatEl.classList.toggle('dir-bottom-up', style.direction !== 'TopDown');
 		chatEl.classList.toggle('dir-top-down', style.direction === 'TopDown');
+		// Фон всего чата: задан в стиле — красим (сцена «чистый чат»);
+		// пустой + превью — тёмная демо-подложка (В ОТСУТСТВИЕ фона
+		// браузер белый, в OBS остаётся прозрачным — preview-only).
+		chatEl.style.background = style.chat_bg
+			|| (previewMode ? 'linear-gradient(160deg, #16161d, #101014)' : 'transparent');
 		ensureFont(style.font_family);
 	}
 
@@ -95,10 +101,31 @@
 	}
 	function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
 
-	// URL только http(s) (атрибут src — безопасен для javascript:, но
-	// фильтр чище и на будущее).
+	function hexToRgb(hex) {
+		const m = /^#([0-9a-f]{6})$/i.exec(hex || '');
+		if (!m) return [136, 136, 136];
+		const n = parseInt(m[1], 16);
+		return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+	}
+
+	// Фон сообщения: цвет платформы, подмешанный к базе темы (фидбек
+	// 2026-12-24 «фон надо покрасить»). tintShare — доля акцента в
+	// пластине; superchat красим сильнее, монохром не красим вовсе.
+	function tintedPanel(accentHex, theme, opacity, tintShare) {
+		const base = theme === 'Light' ? [248, 248, 252] : [14, 14, 18];
+		const accent = hexToRgb(accentHex);
+		const mix = (i) => Math.round(base[i] * (1 - tintShare) + accent[i] * tintShare);
+		return 'rgba(' + mix(0) + ',' + mix(1) + ',' + mix(2) + ',' + clamp(opacity, 0, 1) + ')';
+	}
+
+	// URL для src/mask: http(s) — боевые CDN-ссылки payload; относительные
+	// «/assets/…» — иконки платформ с нашего сервера; data:image — смайлы
+	// превью. Остальное (javascript: и пр.) отсекается.
 	function safeUrl(url) {
-		return typeof url === 'string' && /^https:\/\//.test(url) ? url : '';
+		return typeof url === 'string'
+			&& (/^https:\/\//.test(url) || /^\/[^/]/.test(url) || /^data:image\//.test(url))
+			? url
+			: '';
 	}
 
 	// Хайлайты: слаги сервера → подписи страницы (RU-дефолт оверлея).
@@ -116,17 +143,35 @@
 			+ (payload.accent ? ' accent' : '')
 			+ (payload.superchat ? ' superchat' : '');
 		el.dataset.platform = payload.platform;
-		el.style.setProperty('--msg-accent',
-			payload.accent_mode === 'Monochrome' ? '' : PLATFORM_COLORS[payload.platform] || '');
+		// Акцент (--msg-accent) приходит из CSS по data-platform,
+		// монохром перекрывает правило #chat.mono — inline не ставим.
+		// Покрашенная пластина (фон сообщения): у системных строк фон
+		// задаёт CSS (прозрачный/акцентный), здесь — обычные и суперчат.
+		if (!payload.system) {
+			const accent = PLATFORM_COLORS[payload.platform] || '#888888';
+			const tintShare = payload.superchat ? 0.30
+				: (style.accent_mode === 'Monochrome' ? 0 : 0.16);
+			el.style.background = tintedPanel(
+				accent,
+				style.theme,
+				Number(style.message_bg_opacity) || 0,
+				tintShare,
+			);
+		}
 
 		const meta = document.createElement('span');
 		meta.className = 'meta';
 		if (style.show_platform_badges && !payload.system) {
-			const badge = document.createElement('img');
-			badge.src = safeUrl('/assets/icons/platform/' + payload.platform + '.svg');
-			badge.alt = payload.platform;
-			badge.title = payload.platform;
-			meta.appendChild(badge);
+			// Как в приложении: тот же знак из assets/icons/platform, но
+			// через CSS-маску со светлой заливкой (в SVG нет fill — <img>
+			// рисовал чёрным, на тёмной пластине не видно).
+			const plat = document.createElement('span');
+			plat.className = 'plat';
+			const iconUrl = safeUrl('/assets/icons/platform/' + payload.platform + '.svg');
+			plat.style.webkitMaskImage = 'url("' + iconUrl + '")';
+			plat.style.maskImage = 'url("' + iconUrl + '")';
+			plat.title = payload.platform;
+			meta.appendChild(plat);
 		}
 		for (const b of payload.badges || []) {
 			if (!safeUrl(b.url)) continue;

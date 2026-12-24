@@ -67,12 +67,27 @@ html, body {
 
 .msg .meta { display: flex; align-items: center; gap: 0.3em; flex-shrink: 0; }
 
-/* Бейджи: платформа слева + бейджи ролей картинками платформы. */
+/* Бейджи: платформа слева (заметная, фидбек 2026-12-24) + бейджи
+   ролей картинками платформы. Знак платформы — CSS-маска со светлой
+   заливкой (как трейт темы в приложении; SVG без fill, <img> чёрный). */
+.msg .meta .plat {
+	display: inline-block;
+	width: 1.15em;
+	height: 1.15em;
+	background: var(--ov-text);
+	-webkit-mask-size: contain;
+	mask-size: contain;
+	-webkit-mask-position: center;
+	mask-position: center;
+	-webkit-mask-repeat: no-repeat;
+	mask-repeat: no-repeat;
+}
+
 .msg .meta img {
-	height: 1em;
+	height: 1.15em;
 	width: auto;
 	display: block;
-	border-radius: 2px;
+	border-radius: 3px;
 }
 
 .msg .author { color: var(--author-color, var(--msg-accent, var(--ov-accent))); font-weight: 700; }

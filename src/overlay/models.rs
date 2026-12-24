@@ -138,8 +138,9 @@ pub struct OverlayStyle {
 	/// Семейство шрифта (web-safe стек).
 	#[serde(default)]
 	pub font_family: FontPreset,
-	/// Размер текста сообщения в px при канвасе 1080p. Дефолт 32 —
-	/// нижняя граница читаемости с телефона (streamlint, 2026-10).
+	/// Размер текста сообщения в px. Дефолт 14 (фидбек пользователя
+	/// 2026-12-24: смотрит в компактном Browser Source; гайд 32px @1080p
+	/// остаётся рекомендацией для фулл-экрана в редакторе).
 	#[serde(default = "default_font_size")]
 	pub font_size_px: u16,
 	/// Цветовая схема страницы.
@@ -160,7 +161,8 @@ pub struct OverlayStyle {
 	#[serde(default = "default_max_visible")]
 	pub max_visible: u16,
 	/// Авто-скрытие сообщения через N секунд (`None` — не скрывать).
-	/// Дефолт 20с — привычное поведение чат-виджетов.
+	/// Дефолт `None` — фидбек пользователя 2026-12-24: «чтобы старые
+	/// сообщения не пропадали»; включается в редакторе.
 	#[serde(default = "default_hide_after")]
 	pub hide_after_sec: Option<u16>,
 	/// Масштаб картинок смайлов 1x..4x (берётся ближайший доступный URL
@@ -173,6 +175,12 @@ pub struct OverlayStyle {
 	/// Анимация появления новых сообщений.
 	#[serde(default)]
 	pub animation: MessageAnimation,
+	/// Фон всей страницы чата: `""` (дефолт) — прозрачный (OBS рисует
+	/// поверх сцены); css-цвет (например `#101014`) — сцена «чистый
+	/// чат» без игры (дополнение пользователя 2026-12-24). В превью
+	/// пустое значение рисует тёмную демо-подложку (preview-only).
+	#[serde(default)]
+	pub chat_bg: String,
 }
 
 impl Default for OverlayStyle {
@@ -189,21 +197,22 @@ impl Default for OverlayStyle {
 			emote_scale: default_emote_scale(),
 			show_platform_badges: default_true(),
 			animation: MessageAnimation::default(),
+			chat_bg: String::new(),
 		}
 	}
 }
 
 fn default_font_size() -> u16 {
-	32
+	14
 }
 fn default_opacity() -> f32 {
 	0.70
 }
 fn default_max_visible() -> u16 {
-	30
+	50
 }
 fn default_hide_after() -> Option<u16> {
-	Some(20)
+	None
 }
 fn default_emote_scale() -> u8 {
 	2
@@ -255,6 +264,15 @@ impl OverlayStyle {
 				self.emote_scale
 			);
 			self.emote_scale = self.emote_scale.clamp(1, 4);
+			changed = true;
+		}
+		// Фон чата: css-цвет или пусто (прозрачный); посторонние символы
+		// не пропускаем — строка попадает в CSS-значение страницы.
+		if self.chat_bg.len() > 32
+			|| self.chat_bg.chars().any(|c| !(c.is_ascii_alphanumeric() || "#(), %.-".contains(c)))
+		{
+			tracing::warn!("[overlay.models] chat_bg вне формата css-цвета — сброшен");
+			self.chat_bg = String::new();
 			changed = true;
 		}
 		changed
@@ -534,7 +552,7 @@ mod tests {
 	fn defaults_follow_design_guide() {
 		// Plan Task 1: дефолты = дизайн-гайды читаемости (стрим, 1080p).
 		let style = OverlayStyle::default();
-		assert_eq!(style.font_size_px, 32, "≥32px при 1080p");
+		assert_eq!(style.font_size_px, 14, "компактный дефолт (фидбек 2026-12-24)");
 		assert_eq!(
 			style.theme,
 			OverlayTheme::Dark,
@@ -552,8 +570,8 @@ mod tests {
 		assert_eq!(style.animation, MessageAnimation::Fade);
 		assert_eq!(style.accent_mode, AccentMode::Platform);
 		assert_eq!(style.emote_scale, 2);
-		assert_eq!(style.max_visible, 30);
-		assert_eq!(style.hide_after_sec, Some(20));
+		assert_eq!(style.max_visible, 50);
+		assert_eq!(style.hide_after_sec, None, "старые сообщения не пропадают");
 		assert!(style.show_platform_badges);
 		assert_eq!(style.font_family, FontPreset::SystemUi);
 
@@ -581,6 +599,7 @@ mod tests {
 				emote_scale: 4,
 				show_platform_badges: false,
 				animation: MessageAnimation::None,
+				chat_bg: String::new(),
 			},
 		};
 		let json = serde_json::to_string(&prefs).expect("сериализация");
