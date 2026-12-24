@@ -74,7 +74,8 @@
 		const root = document.documentElement.style;
 		root.setProperty('--ov-font', FONT_STACKS[style.font_family] || FONT_STACKS.SystemUi);
 		root.setProperty('--ov-font-size', style.font_size_px + 'px');
-		root.setProperty('--ov-emote-size', (1.05 + 0.15 * style.emote_scale) + 'em');
+		// Смайлы — фиксированные 28x28 (фидбек 2026-12-24); масштаб в
+		// стиле выбирает качество URL провайдера, не размер на экране.
 		root.setProperty('--ov-shadow', style.theme === 'Light'
 			? '0 2px 3px rgba(255,255,255,0.9)'
 			: '0 2px 3px rgba(0,0,0,0.85)');

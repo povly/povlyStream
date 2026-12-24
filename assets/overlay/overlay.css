@@ -25,7 +25,7 @@ html, body {
 	--ov-separator: rgba(255, 255, 255, 0.09);
 	--ov-accent: #9146FF;
 	--ov-shadow: 0 2px 3px rgba(0, 0, 0, 0.85);
-	--ov-emote-size: 1.25em;
+	--ov-emote-size: 28px; /* фиксированный размер смайла (фидбек 2026-12-24) */
 }
 
 #chat {
@@ -93,8 +93,8 @@ html, body {
    <img> рисовал чёрным; цвет — как svg().text_color в приложении). */
 .msg .meta .plat {
 	display: inline-block;
-	width: 14px;
-	height: 14px;
+	width: 1.2em; /* чуть крупнее бейджей (фидбек: «маленькая») */
+	height: 1.2em;
 	flex-shrink: 0;
 	background: var(--msg-accent, var(--ov-muted));
 	-webkit-mask-size: contain;
