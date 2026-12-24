@@ -174,11 +174,11 @@ metainfo, ревью) — см. `packaging/flathub/README.md`.
 
 ### Шаг 7. Проверка автоматизации целиком
 
-1. Поднять версию (`cargo smart-release`/руками) → тег `v0.1.1` → push.
+1. Поднять версию (`cargo smart-release`/руками) → тег `vX.Y.Z` → push.
 2. Дождаться: `Release` → `Package managers` (секунд 20 — все каналы).
 3. Каналы без секретов покажут `::notice::…skipped` — это норма;
    добавите секрет — канал включится сам.
-4. AUR: `paru -Syu` видит `povly-stream-bin 0.1.1` (после шагов 1).
+4. AUR: `paru -Syu` видит `povly-stream-bin X.Y.Z` (после шагов 1).
 
 ### Шаг 6.5. Сайт: скачивание с сайта (удобнее GitHub)
 

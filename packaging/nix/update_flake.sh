@@ -74,7 +74,9 @@ fi
 log_info "version: $CURRENT_VERSION -> $VERSION"
 
 sed -i "s|^      version = \".*\";|      version = \"$VERSION\";|" "$FLAKE"
-sed -i "s|^      sha256 = \".*\";|      sha256 = \"$SRI\";|" "$FLAKE"
+# Строка целиком, с хвостовым комментарием: иначе подпись с версией
+# остаётся от старого релиза (фидбек 2026-12-24: «v0.2.0» при sha от 0.3.0).
+sed -i "s|^      sha256 = \".*$|      sha256 = \"$SRI\"; # SRI от povly-stream-linux-amd64.tar.gz v$VERSION|" "$FLAKE"
 grep -q 'REPLACE_VERSION\|REPLACE_SHA256' "$FLAKE" && die "в flake остались плейсхолдеры"
 grep -q "^      sha256 = \"sha256-" "$FLAKE" || die "SRI-хеш не записан"
 log_debug "flake обновлён"

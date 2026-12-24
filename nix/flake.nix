@@ -8,7 +8,7 @@
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
       version = "0.3.0";
-      sha256 = "sha256-/PIHAGNY0OA3O/cBba+Qo+W6CGgryIvPLj70tFiVTuU="; # SRI от povly-stream-linux-amd64.tar.gz v0.2.0
+      sha256 = "sha256-/PIHAGNY0OA3O/cBba+Qo+W6CGgryIvPLj70tFiVTuU="; # SRI от povly-stream-linux-amd64.tar.gz v0.3.0
     in {
       packages.${system}.default = pkgs.stdenv.mkDerivation {
         pname = "povly-stream";

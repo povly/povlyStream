@@ -330,7 +330,7 @@ Copy-Item themes\*.json "$staging/themes/"
 Copy-Item LICENSE "$staging/"
 
 & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" `
-  "/DAppVersion=0.1.1" "/DStagingDir=$staging" "/DOutBase=$staging-setup" `
+  "/DAppVersion=0.3.0" "/DStagingDir=$staging" "/DOutBase=$staging-setup" `
   packaging\windows\installer.iss
 # результат: windows\povly-stream-windows-amd64-setup.exe
 ```
