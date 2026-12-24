@@ -21,7 +21,8 @@ html, body {
 	--ov-font: system-ui, -apple-system, 'Segoe UI', sans-serif;
 	--ov-font-size: 14px;
 	--ov-text: #f2f2f7;
-	--ov-muted: rgba(242, 242, 247, 0.62);
+	--ov-muted: rgba(255, 255, 255, 0.75);
+	--ov-separator: rgba(255, 255, 255, 0.09);
 	--ov-accent: #9146FF;
 	--ov-shadow: 0 2px 3px rgba(0, 0, 0, 0.85);
 	--ov-emote-size: 1.25em;
@@ -30,7 +31,7 @@ html, body {
 #chat {
 	display: flex;
 	flex-direction: column;
-	gap: 6px;
+	gap: 2px;
 	padding: 10px;
 	height: 100vh;
 	box-sizing: border-box;
@@ -149,7 +150,17 @@ html, body {
 /* Выделенная строка (хайлайт: чир/подарок/первое/возвращается) —
    зеркало обёртки chat_panel.rs: mt 5px, фон tint 0x2E, полоса 3px
    слева сплошным цветом, паддинги 6/3/10. */
-.msg.highlighted { margin-top: 5px; background: var(--hl-bg); }
+/* Разделитель между плоскими строками: тонкая полоска, чтобы
+   сообщения не сливались на тёмном фоне (фидбек 2026-12-24).
+   Подсвеченные строки пропускают — у них свой фон-обёртка. */
+.msg:not(.highlighted) + .msg:not(.highlighted) {
+	border-top: 1px solid var(--ov-separator);
+	padding-top: 5px;
+}
+
+/* Подсветка строки: без текстовой тени — на цветном tint она даёт
+   «мыло» снизу (фидбек 2026-12-24); контраст даёт сам фон. */
+.msg.highlighted { margin-top: 5px; background: var(--hl-bg); text-shadow: none; }
 .msg.highlighted::before {
 	content: '';
 	width: 3px;
