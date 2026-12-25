@@ -183,10 +183,7 @@ impl EmoteProvider for SevenTvProvider {
 			"[emotes.7tv] запрос набора канала"
 		);
 
-		let user: ApiUser = self
-			.fetch_json_optional(&url)
-			.await?
-			.unwrap_or_default();
+		let user: ApiUser = self.fetch_json_optional(&url).await?.unwrap_or_default();
 		let mapped = map_emotes(&user.emote_set.emotes);
 
 		if mapped.is_empty() {

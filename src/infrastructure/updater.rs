@@ -396,10 +396,10 @@ pub fn run_installer(setup: &Path) -> anyhow::Result<()> {
 pub fn cleanup_old_binary() {
 	if let Ok(exe) = std::env::current_exe() {
 		let old = PathBuf::from(format!("{}.old", exe.display()));
-		if let Err(err) = std::fs::remove_file(&old) {
-			if err.kind() != std::io::ErrorKind::NotFound {
-				tracing::debug!("[updater] очистка {}.old не удалась: {err}", old.display());
-			}
+		if let Err(err) = std::fs::remove_file(&old)
+			&& err.kind() != std::io::ErrorKind::NotFound
+		{
+			tracing::debug!("[updater] очистка {}.old не удалась: {err}", old.display());
 		}
 	}
 }
@@ -452,7 +452,7 @@ pub fn spawn_channel_update_terminal(channel: &LinuxChannel) -> anyhow::Result<(
 	.find(|terminal| have_bin(terminal))
 	.ok_or_else(|| anyhow!(t!("updater.no_terminal_emulator")))?
 	.to_owned();
-	let mut cmd = Command::new(&terminal);
+	let mut cmd = Command::new(terminal);
 	if terminal == "gnome-terminal" {
 		// Современный gnome-terminal не принимает -e.
 		cmd.args(["--", "sh", "-c", &command]);

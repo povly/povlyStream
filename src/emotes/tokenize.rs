@@ -246,10 +246,7 @@ fn native_emote_segment(native: &NativeEmote, code: &str) -> Option<MessageSegme
 			Provider::Native,
 			native.id.clone(),
 			code.to_owned(),
-			native
-				.urls
-				.iter()
-				.map(|(scale, url)| (*scale, url.clone())),
+			native.urls.iter().map(|(scale, url)| (*scale, url.clone())),
 		)
 	};
 	match built {

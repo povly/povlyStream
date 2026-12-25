@@ -10,9 +10,8 @@ use serde::{Deserialize, Serialize};
 
 const PREFERENCE_FILE: &str = "language.json";
 
-/// Языки интерфейса: en — дефолт, ru — перевод.
+/// Языки интерфейса: en — дефолт, ru — перевод (переключение EN⇄RU).
 pub const DEFAULT_LOCALE: &str = "en";
-pub const SUPPORTED: [&str; 2] = ["en", "ru"];
 
 #[derive(Serialize, Deserialize)]
 struct LanguagePreference {

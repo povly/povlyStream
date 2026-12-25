@@ -949,9 +949,7 @@ fn map_message(data: &VkMessageData, slug: &str) -> Result<ChatEvent, String> {
 /// удалённый родитель — маркер deleted. Родитель без id/автора — None.
 fn map_reply_v1(parent: &serde_json::Value) -> Option<ReplyContext> {
 	let data: VkMessageData = serde_json::from_value(parent.clone()).ok()?;
-	if data.id.is_none() {
-		return None;
-	}
+	data.id?;
 	let author = data.author.author();
 	let nick = if author.login.is_empty() {
 		author.display
@@ -980,7 +978,13 @@ fn map_reply_v8(parent: &serde_json::Value) -> Option<ReplyContext> {
 	let message: VkMessageV8 = serde_json::from_value(parent.clone()).ok()?;
 	let author = message.author.as_ref().map(|a| a.author());
 	let nick = author
-		.map(|a| if a.login.is_empty() { a.display } else { a.login })
+		.map(|a| {
+			if a.login.is_empty() {
+				a.display
+			} else {
+				a.login
+			}
+		})
 		.unwrap_or_default();
 	if nick.is_empty() {
 		return None;
@@ -1157,11 +1161,8 @@ fn map_message_v8(data: &VkMessageV8Data, slug: &str) -> Result<ChatEvent, Strin
 			text.push(':');
 			let end = text.chars().count();
 			if !name.is_empty()
-				&& let Ok(mut annotation) = NativeEmote::new(
-					smile.id.clone().unwrap_or_else(|| name.clone()),
-					start,
-					end,
-				)
+				&& let Ok(mut annotation) =
+					NativeEmote::new(smile.id.clone().unwrap_or_else(|| name.clone()), start, end)
 			{
 				if let Some(url) = smile.small_url.as_ref().or(smile.url.as_ref()) {
 					annotation = annotation.with_url(url.clone());
@@ -1462,8 +1463,12 @@ mod tests {
 			&[VkBadge {
 				kind: String::new(),
 				name: Some("Рядовой".to_owned()),
-				small_url: Some("https://images.live.vkvideo.ru/badge/b1/icon/size/small".to_owned()),
-				medium_url: Some("https://images.live.vkvideo.ru/badge/b1/icon/size/medium".to_owned()),
+				small_url: Some(
+					"https://images.live.vkvideo.ru/badge/b1/icon/size/small".to_owned(),
+				),
+				medium_url: Some(
+					"https://images.live.vkvideo.ru/badge/b1/icon/size/medium".to_owned(),
+				),
 				large_url: None,
 				image: None,
 			}],
@@ -1474,18 +1479,28 @@ mod tests {
 				medium_url: None,
 				large_url: None,
 				image: Some(VkImage {
-					small_url: Some("https://images.live.vkvideo.ru/role/r1/icon/size/small".to_owned()),
+					small_url: Some(
+						"https://images.live.vkvideo.ru/role/r1/icon/size/small".to_owned(),
+					),
 					medium_url: None,
-					large_url: Some("https://images.live.vkvideo.ru/role/r1/icon/size/large".to_owned()),
+					large_url: Some(
+						"https://images.live.vkvideo.ru/role/r1/icon/size/large".to_owned(),
+					),
 				}),
 			}],
 		);
 		assert_eq!(badges.len(), 2);
 		let badge_image = badges[0].image.as_ref().expect("бейдж с картинкой");
-		assert_eq!(badge_image.url, "https://images.live.vkvideo.ru/badge/b1/icon/size/medium", "medium для строки чата");
+		assert_eq!(
+			badge_image.url, "https://images.live.vkvideo.ru/badge/b1/icon/size/medium",
+			"medium для строки чата"
+		);
 		assert_eq!(badge_image.title, "Рядовой");
 		let role_image = badges[1].image.as_ref().expect("роль с картинкой");
-		assert_eq!(role_image.url, "https://images.live.vkvideo.ru/role/r1/icon/size/large", "medium нет — large");
+		assert_eq!(
+			role_image.url, "https://images.live.vkvideo.ru/role/r1/icon/size/large",
+			"medium нет — large"
+		);
 		assert_eq!(role_image.title, "Умница");
 		assert_eq!(
 			badges[0].kind,
@@ -1526,26 +1541,25 @@ mod tests {
 	fn vk_message_smile_carries_all_scale_urls() {
 		// Смена 2026-12-24 («смайлы VK мыльные»): смайл несёт small/medium/large
 		// = 28/56/112 px (1x/2x/3x); ключ дискового кеша — uuid смайла.
-		let data: VkMessageData =
-			serde_json::from_value(serde_json::json!({
-				"id": 42u64,
-				"author": { "id": 1, "nick": "viewer", "name": "viewer" },
-				"data": [
-					{ "type": "text", "content": "привет " },
-					{
-						"type": "smile",
-						"id": "8161352c-d2e0-42dd-aef6-1fb8a0602e64",
-						"name": "inveyBaHaHa",
-						"smallUrl": "https://images.live.vkvideo.ru/smile/x/icon/size/small?change_time=1",
-						"mediumUrl": "https://images.live.vkvideo.ru/smile/x/icon/size/medium?change_time=1",
-						"largeUrl": "https://images.live.vkvideo.ru/smile/x/icon/size/large?change_time=1",
-						"isAnimated": false,
-						"imageFormat": "png"
-					}
-				],
-				"isPrivate": false,
-			}))
-			.expect("payload разбирается");
+		let data: VkMessageData = serde_json::from_value(serde_json::json!({
+			"id": 42u64,
+			"author": { "id": 1, "nick": "viewer", "name": "viewer" },
+			"data": [
+				{ "type": "text", "content": "привет " },
+				{
+					"type": "smile",
+					"id": "8161352c-d2e0-42dd-aef6-1fb8a0602e64",
+					"name": "inveyBaHaHa",
+					"smallUrl": "https://images.live.vkvideo.ru/smile/x/icon/size/small?change_time=1",
+					"mediumUrl": "https://images.live.vkvideo.ru/smile/x/icon/size/medium?change_time=1",
+					"largeUrl": "https://images.live.vkvideo.ru/smile/x/icon/size/large?change_time=1",
+					"isAnimated": false,
+					"imageFormat": "png"
+				}
+			],
+			"isPrivate": false,
+		}))
+		.expect("payload разбирается");
 		let event = map_message(&data, "jove").expect("сообщение маппится");
 		let ChatEvent::Message(message) = event else {
 			panic!("ожидали Message");
@@ -1553,10 +1567,22 @@ mod tests {
 		assert_eq!(message.text(), "привет :inveyBaHaHa:");
 		let native = message.emotes();
 		assert_eq!(native.len(), 1, "смайл стал нативной аннотацией");
-		assert_eq!(native[0].id, "8161352c-d2e0-42dd-aef6-1fb8a0602e64", "ключ кеша — uuid");
-		assert_eq!(native[0].url_at(1), Some("https://images.live.vkvideo.ru/smile/x/icon/size/small?change_time=1"));
-		assert_eq!(native[0].url_at(2), Some("https://images.live.vkvideo.ru/smile/x/icon/size/medium?change_time=1"));
-		assert_eq!(native[0].url_at(3), Some("https://images.live.vkvideo.ru/smile/x/icon/size/large?change_time=1"));
+		assert_eq!(
+			native[0].id, "8161352c-d2e0-42dd-aef6-1fb8a0602e64",
+			"ключ кеша — uuid"
+		);
+		assert_eq!(
+			native[0].url_at(1),
+			Some("https://images.live.vkvideo.ru/smile/x/icon/size/small?change_time=1")
+		);
+		assert_eq!(
+			native[0].url_at(2),
+			Some("https://images.live.vkvideo.ru/smile/x/icon/size/medium?change_time=1")
+		);
+		assert_eq!(
+			native[0].url_at(3),
+			Some("https://images.live.vkvideo.ru/smile/x/icon/size/large?change_time=1")
+		);
 	}
 
 	#[test]
@@ -1598,8 +1624,14 @@ mod tests {
 		let native = message.emotes();
 		assert_eq!(native.len(), 1);
 		assert_eq!(native[0].id, "aaf32396-b636-442a-beff-2f4dd1ddaddf");
-		assert_eq!(native[0].url_at(2), Some("https://images.live.vkvideo.ru/smile/y/icon/size/medium"));
-		assert_eq!(native[0].url_at(3), Some("https://images.live.vkvideo.ru/smile/y/icon/size/large"));
+		assert_eq!(
+			native[0].url_at(2),
+			Some("https://images.live.vkvideo.ru/smile/y/icon/size/medium")
+		);
+		assert_eq!(
+			native[0].url_at(3),
+			Some("https://images.live.vkvideo.ru/smile/y/icon/size/large")
+		);
 	}
 
 	#[test]
@@ -1885,8 +1917,7 @@ mod tests {
 		);
 		let marshal_image = badges[0].image.as_ref().expect("бейдж Маршал с картинкой");
 		assert_eq!(
-			marshal_image.url,
-			"https://images.live.vkvideo.ru/badge/badge-1/icon/size/medium",
+			marshal_image.url, "https://images.live.vkvideo.ru/badge/badge-1/icon/size/medium",
 			"иконка значка — medium (2x)"
 		);
 		assert_eq!(marshal_image.title, "Маршал");
@@ -1933,7 +1964,10 @@ mod tests {
 			.image
 			.as_ref()
 			.expect("роль с картинкой (v8 — вложенное image)");
-		assert_eq!(role_image.url, "https://images.live.vkvideo.ru/role/role-1/icon/size/medium");
+		assert_eq!(
+			role_image.url,
+			"https://images.live.vkvideo.ru/role/role-1/icon/size/medium"
+		);
 		assert_eq!(role_image.title, "Extra Олд Канала");
 		assert_eq!(
 			message.author().badges[0].kind,

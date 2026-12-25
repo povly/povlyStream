@@ -7,7 +7,9 @@
 //! (флаг существует только в Windows API).
 
 /// Windows-флаг `CREATE_NO_WINDOW`: у дочернего процесса нет консольного
-/// окна. Значение из WinAPI (`Process Creation Flags`).
+/// окна. Значение из WinAPI (`Process Creation Flags`). Существует
+/// только в Windows API — вне Windows не объявляется (no-op хелперы).
+#[cfg(windows)]
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Убрать консольное окно у std-процесса (Windows), на других ОС — no-op.

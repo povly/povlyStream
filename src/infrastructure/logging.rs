@@ -38,16 +38,10 @@ static FILTER_HANDLE: OnceLock<reload::Handle<EnvFilter, tracing_subscriber::Reg
 /// Состояние переключателя логирования, живущее в `logging.json`.
 /// По умолчанию выключено: логи — инструмент разбора багов, а не
 /// постоянный режим.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct LoggingPrefs {
 	#[serde(default)]
 	pub enabled: bool,
-}
-
-impl Default for LoggingPrefs {
-	fn default() -> Self {
-		Self { enabled: false }
-	}
 }
 
 /// Кольцевой буфер последних строк логов — источник экспорта для
@@ -105,18 +99,13 @@ impl Drop for DiagnosticsSink {
 /// ОС, уровень `RUST_LOG`, состояние переключателя) + кольцевой буфер
 /// целиком.
 pub fn export_logs() -> String {
-	let rust_log =
-		std::env::var("RUST_LOG").unwrap_or_else(|_| "не задан".to_owned());
+	let rust_log = std::env::var("RUST_LOG").unwrap_or_else(|_| "не задан".to_owned());
 	let mut text = format!(
 		"povly-stream {} · ОС: {} · RUST_LOG: {} · логирование: {}\n—\n",
 		env!("CARGO_PKG_VERSION"),
 		std::env::consts::OS,
 		rust_log,
-		if is_enabled() {
-			"вкл"
-		} else {
-			"выкл"
-		},
+		if is_enabled() { "вкл" } else { "выкл" },
 	);
 	// Логи выключены по умолчанию (запрос 2026-12-24: «только при разборе
 	// багов») — пустой буфер экспорта неочевиден: подсказываем workflow.
@@ -189,11 +178,7 @@ pub fn init() {
 /// Базовая директива фильтра при отсутствии `RUST_LOG` (запрос
 /// 2026-12-24: логи — только при разборе багов).
 fn default_directive(enabled: bool) -> &'static str {
-	if enabled {
-		ENABLED_DIRECTIVE
-	} else {
-		"off"
-	}
+	if enabled { ENABLED_DIRECTIVE } else { "off" }
 }
 
 /// Переключить логирование (окно настроек): перезагрузка фильтра на
@@ -208,9 +193,7 @@ pub fn set_enabled(enabled: bool) -> bool {
 	}
 	if let Some(handle) = FILTER_HANDLE.get() {
 		let _ = handle.reload(EnvFilter::new(default_directive(enabled)));
-		tracing::debug!(
-			"[logging] логирование переключено: {enabled} (live, без перезапуска)"
-		);
+		tracing::debug!("[logging] логирование переключено: {enabled} (live, без перезапуска)");
 		return true;
 	}
 	false
@@ -260,7 +243,10 @@ fn write_to(path: &Path, prefs: &LoggingPrefs) {
 		}
 	};
 	match std::fs::write(path, body + "\n") {
-		Ok(()) => tracing::debug!("[logging] настройки логирования сохранены: {}", path.display()),
+		Ok(()) => tracing::debug!(
+			"[logging] настройки логирования сохранены: {}",
+			path.display()
+		),
 		Err(err) => tracing::warn!("[logging] запись {}: {err}", path.display()),
 	}
 }

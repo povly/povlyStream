@@ -228,10 +228,7 @@ impl EmoteProvider for FfzProvider {
 			"[emotes.ffz] запрос набора канала"
 		);
 
-		let sets: ApiSets = self
-			.fetch_json_optional(&url)
-			.await?
-			.unwrap_or_default();
+		let sets: ApiSets = self.fetch_json_optional(&url).await?.unwrap_or_default();
 		let mapped = map_sets(&sets);
 
 		if mapped.is_empty() {

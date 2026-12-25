@@ -192,10 +192,7 @@ impl EmoteProvider for BttvProvider {
 			"[emotes.bttv] запрос набора канала"
 		);
 
-		let user: ApiUser = self
-			.fetch_json_optional(&url)
-			.await?
-			.unwrap_or_default();
+		let user: ApiUser = self.fetch_json_optional(&url).await?.unwrap_or_default();
 		let mapped = map_user_response(&user);
 
 		if mapped.is_empty() {

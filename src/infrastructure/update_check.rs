@@ -58,7 +58,7 @@ pub fn spawn(
 			"[update-check] доступна новая версия"
 		);
 		// Индикатор в шапке главного окна (см. ui/main.rs TitleBar).
-		let _ = cx.update(|app| {
+		cx.update(|app| {
 			app.set_global(updater::UpdateGlobal {
 				latest: Some(latest.clone().into()),
 			});
