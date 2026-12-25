@@ -119,6 +119,12 @@ povly-stream/
   - Неверно (объединённая команда): `git checkout master && git pull`
   - Верно (по частям): сначала `git checkout master`, затем `git pull origin master`
 
+### Язык коммитов — только английский
+
+Subject и тело — EN, Conventional Commits (решение 2026-12-25). Кириллица в
+сообщении отклоняется хуком `.githooks/commit-msg` (`core.hooksPath=.githooks`;
+разовый обход — `--no-verify`).
+
 ### Синхронизация дублирующейся информации
 
 Изменил факт — обнови ВСЕ места, где он повторяется. Полная карта: `.ai-factory/rules/base.md` → «Синхронизация дублирующейся информации».

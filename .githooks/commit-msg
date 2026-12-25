@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# commit-msg - commit messages must be English only (user decision 2025-12-25).
+# Cyrillic anywhere in the message -> reject. One-off bypass: git commit --no-verify.
+if grep -qP '[\p{Cyrillic}]' "$1"; then
+	echo "COMMIT REJECTED: commit message must be in English (Cyrillic found)." >&2
+	echo "  One-off bypass: git commit --no-verify" >&2
+	exit 1
+fi
