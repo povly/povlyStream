@@ -4,13 +4,13 @@
 
 ## Обзор проекта
 
-**povly-stream** — десктоп-мультичат для стримеров на Rust (UI на gpui-kit / GPUI): чаты Twitch, YouTube, Kick и VK Видео Live в одном окне, смайлы BTTV/7TV/FFZ, досье зрителя Twitch. Интерфейс: чат на всю ширину, вкладки-фильтры с точками статуса (только подключённые платформы), дополнительные окна (подключение, настройки, карточка зрителя) — отдельные перетаскиваемые окна с центрированной инициализацией. MVP (только чтение) реализован и работает; отправка сообщений и бот povlyBot — будущая фаза авторизации.
+**povly-stream** — десктоп-мультичат для стримеров на Rust (UI на gpui-kit / GPUI): чаты Twitch, YouTube, Kick, VK Видео Live и GoodGame в одном окне, смайлы BTTV/7TV/FFZ/GoodGame, досье зрителя Twitch. Интерфейс: чат на всю ширину, вкладки-фильтры с точками статуса (только подключённые платформы), дополнительные окна (подключение, настройки, карточка зрителя) — отдельные перетаскиваемые окна с центрированной инициализацией. MVP (только чтение) реализован и работает; отправка сообщений и бот povlyBot — будущая фаза авторизации.
 
 ## Технологический стек
 
 - **Язык:** Rust (edition 2024)
 - **UI-фреймворк:** gpui-kit 1.1.0 (движок gpui 0.3.0 и платформы gpui_platform_linux/windows 0.3.0 вендорятся с патчами — см. `vendor/patches`)
-- **Интеграции:** twitch-irc 6.2.0 (IRC Twitch); Kick и VK Видео Live — WS-адаптеры на tokio-tungstenite (Centrifugo); YouTube — innertube через reqwest; OBS-оверлей — локальный сервер на axum (встроенный в приложение)
+- **Интеграции:** twitch-irc 6.2.0 (IRC Twitch); Kick, VK Видео Live и GoodGame — WS-адаптеры на tokio-tungstenite (Centrifugo / GG chat v2); YouTube — innertube через reqwest; OBS-оверлей — локальный сервер на axum (встроенный в приложение)
 - **UI-оверлей:** исходники `overlay-ui/overlay/` (js/css/html) → esbuild --minify → `assets/overlay/` (rust-embed); разработка: `bun run dev:overlay` (watch)
 - **База данных:** нет
 - **ORM:** нет
@@ -24,21 +24,22 @@ povly-stream/
 │   ├── assets.rs         # встраивание ресурсов (rust-embed): иконки платформ и gpui-kit (Lucide)
 │   ├── app/              # каркас приложения: tokio-рантайм, хаб, окно (глобалы GPUI)
 │   ├── chat/             # ядро чата (фича): модели, порт ChatTransport, хаб
-│   ├── emotes/           # смайлы BTTV/7TV/FFZ: модели, порт EmoteProvider, кеш (память+диск)
+│   ├── emotes/           # смайлы BTTV/7TV/FFZ/GoodGame: модели, порт EmoteProvider, кеш (память+диск)
 │   ├── infrastructure/   # кросс-модульная инфраструктура: логирование, HTTP-мост gpui→reqwest, открытие ссылок, проверка/установка обновлений, спавн процессов без консоли (CREATE_NO_WINDOW)
 │   ├── kick/             # адаптер Kick: публичный API канала + Centrifugo-транспорт чата (гостевой JWT), фикстуры
 │   ├── overlay/          # OBS-оверлей: HTTP+WS-сервер (axum), редактор, пресеты тем, overlay.json
 │   ├── state/            # AppState: сообщения + статусы связей (Entity)
 │   ├── twitch/           # адаптер Twitch (IRC twitch-irc, Helix REST, EventSub WS) — единственный знающий API Twitch
 │   ├── vk/               # адаптер VK Видео Live: Centrifugo v2, чтение анонимно
+│   ├── goodgame/         # адаптер GoodGame: WS v2 (гость), api-резолв канала, фикстуры
 │   ├── youtube/          # адаптер YouTube (innertube без токена): bootstrap, модели live_chat, транспорт + фикстуры
 │   └── ui/               # UI-модуль (gpui-kit); корень модуля — src/ui.rs
 │       ├── main.rs       # корневой view: вкладки с точками статуса, чат, тайтлбар (окна подключения/настроек)
 │       ├── connect.rs    # окно подключения платформ: карточки (статус/инпут/кнопка), автомат connect, фабрика транспортов
 │       ├── connections.rs # сохранённые каналы платформ (connections.json): предзаполнение полей окна подключения
 │       ├── platforms.rs  # реэкспорт доменного Platform + цвета/подсказки, LinkState
-│       ├── preferences.rs # настройки чата (chat.json) + ChatPrefsGlobal, размер текста
-│       ├── settings.rs   # окно настроек (по центру, перетаскиваемое): темы, размер текста чата, обновление, диагностика + переключатель логирования; centered_window_options
+│       ├── preferences.rs # настройки чата (chat.json) + ChatPrefsGlobal, фильтр ботов
+│       ├── settings.rs   # окно настроек (по центру, перетаскиваемое): темы, фильтр ботов чата, обновление, диагностика + переключатель логирования; centered_window_options
 │       ├── locale.rs     # локализация (language.json), переключение EN⇄RU
 │       ├── view_models.rs# вкладки-фильтры (Tab), предикат упоминаний
 │       ├── views/        # chat_panel + user_card: рендер чата и карточки зрителя
@@ -71,6 +72,7 @@ povly-stream/
 | `src/youtube/` | YouTube-чат (innertube, без токена): `bootstrap.rs` → `transport.rs` (порт `ChatTransport`), модели, фикстуры |
 | `src/kick/` | Kick-чат: `api.rs` + `realtime.rs` (публичный API, guest-JWT) → Centrifugo-транспорт `transport.rs` |
 | `src/vk/` | VK Видео Live: `transport.rs` — Centrifugo v2, чтение анонимно |
+| `src/goodgame/` | GoodGame: `api.rs` (резолв канала), `models.rs` (кадры v2), `transport.rs` (WS-порт) |
 | `src/infrastructure/` | `logging.rs` — логи (tracing + мост `log`); `http_client.rs` — HTTP-мост gpui→reqwest; `opener.rs` — открытие ссылок; `update_check.rs`/`updater.rs` — проверка и установка обновлений; `process.rs` — спавн дочерних процессов без консольных окон (CREATE_NO_WINDOW) |
 | `Cargo.toml` | Манифест пакета: имя, версия, зависимости |
 | `opencode.json` | Конфигурация MCP-серверов проекта |

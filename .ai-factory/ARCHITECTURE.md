@@ -4,7 +4,7 @@
 
 Лёгкая модульная архитектура: каждый модуль инкапсулирует фичевую область со своими rich-моделями, портами (trait) и оркестрацией. Паттерн даёт ключевые преимущества DDD — богатые модели и инверсию зависимостей — без жёсткой папочной формалистики Explicit Architecture, и оставляет тривиальный путь миграции к ней при росте проекта.
 
-Для **povly-stream** это подтверждено практикой: мультичат четырёх платформ распадается на платформо-независимое ядро (`chat`, `emotes`), платформенные адаптеры (`twitch`, `kick`, `youtube`, `vk`), состояние (`state`) и UI (`ui`). Ядро не знает ни одного SDK — адаптеры подключаются через порты.
+Для **povly-stream** это подтверждено практикой: мультичат пяти платформ распадается на платформо-независимое ядро (`chat`, `emotes`), платформенные адаптеры (`twitch`, `kick`, `youtube`, `vk`, `goodgame`), состояние (`state`) и UI (`ui`). Ядро не знает ни одного SDK — адаптеры подключаются через порты.
 
 ## Обоснование выбора
 
@@ -23,7 +23,7 @@ src/
 │   ├── models.rs                  # Rich-модели: ChatMessage, ChatEvent, Platform, NativeEmote
 │   ├── transport.rs               # порт ChatTransport (+ TransportError, MockTransport)
 │   └── hub.rs                     # ChatHub: актор-на-транспорт, backoff, TransportFactory
-├── emotes/                        # ── МОДУЛЬ СМАЙЛОВ (BTTV/7TV/FFZ) ──
+├── emotes/                        # ── МОДУЛЬ СМАЙЛОВ (BTTV/7TV/FFZ/GoodGame) ──
 │   ├── models.rs                  # Emote, EmoteSet, Provider, EmoteScope, EmoteError
 │   ├── provider.rs                # порт EmoteProvider
 │   ├── bttv.rs / ffz.rs / seventv.rs  # адаптеры провайдеров (HTTP-контракты API)
@@ -41,6 +41,7 @@ src/
 ├── kick/                          # ── АДАПТЕР KICK ── api.rs, realtime.rs (гостевой JWT), transport.rs (Centrifugo-WS)
 ├── youtube/                       # ── АДАПТЕР YOUTUBE ── bootstrap.rs, models.rs, transport.rs (innertube)
 ├── vk/                            # ── АДАПТЕР VK ── transport.rs (Centrifugo v2, анонимно)
+├── goodgame/                    # ── АДАПТЕР GOODGAME ── api.rs, models.rs, transport.rs (WS v2, гость)
 ├── overlay/                       # ── OBS-ОВЕРЛЕЙ ── models.rs, prefs.rs, presets.rs, server.rs (axum: /overlay /editor /ws /api/*)
 └── ui/                            # ── МОДУЛЬ UI ──
     ├── main.rs                    # корневой view: вкладки с точками статуса, чат, тайтлбар (+ UI-pump)
@@ -62,8 +63,8 @@ src/
 Направление — строго вниз: `ui → публичные API ядра (chat, emotes) → порты → адаптеры (сетевые SDK)`. Ядро не знает ни адаптеры, ни UI.
 
 - ✅ `ui` зависит от публичных API `chat`, `emotes`, `state`, `infrastructure`
-- ✅ `twitch`/`kick`/`youtube`/`vk` реализуют порт `chat::transport::ChatTransport`; SDK/WS-протоколы платформ упоминаются только внутри своего адаптера
-- ✅ адаптеры `emotes` (`bttv`/`seventv`/`ffz`) реализуют порт `EmoteProvider`; кеш и UI работают только с трейтом
+- ✅ `twitch`/`kick`/`youtube`/`vk`/`goodgame` реализуют порт `chat::transport::ChatTransport`; SDK/WS-протоколы платформ упоминаются только внутри своего адаптера
+- ✅ адаптеры `emotes` (`bttv`/`seventv`/`ffz`/`goodgame`) реализуют порт `EmoteProvider`; кеш и UI работают только с трейтом
 - ✅ хаб получает `TransportFactory` извне (Composition Root) — не знает конкретных адаптеров
 - ✅ `state` потребляет `ChatEvent` (`chat::models`) и `EmoteDictionary` (`emotes::tokenize`); нормализация — `AppState::apply`
 - ⚠️ **Осознанные исключения** в `state`: типы `ui::platforms` (`Platform`/`LinkState`) и `twitch::eventsub::SuspiciousStatus`. Не тиражировать этот приём в новом коде без обсуждения — новые доменные типы жить в ядрах (`chat`/`emotes`)

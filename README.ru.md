@@ -1,10 +1,10 @@
 # povly-stream
 
-> Мультичат для стримеров: Twitch, YouTube, Kick и VK Видео Live в одном десктоп-окне.
+> Мультичат для стримеров: Twitch, YouTube, Kick, VK Видео Live и GoodGame в одном десктоп-окне.
 
 [English](README.md) | Русский
 
-Десктоп-приложение для стримеров: чаты четырёх платформ в одном окне, родные смайлы (BTTV / 7TV / FFZ) и досье зрителя Twitch. Для просмотра **не нужны токены и аккаунты**; отправка сообщений — будущая фаза авторизации. Бесплатно и с открытым кодом.
+Десктоп-приложение для стримеров: чаты пяти платформ в одном окне, родные смайлы (BTTV / 7TV / FFZ / GoodGame) и досье зрителя Twitch. Для просмотра **не нужны токены и аккаунты**; отправка сообщений — будущая фаза авторизации. Бесплатно и с открытым кодом.
 
 [![Скачать для Windows](https://img.shields.io/badge/%E2%AC%87%20%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C-Windows-0078D4?logo=windows&logoColor=white)](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64-setup.exe) [![Скачать для macOS](https://img.shields.io/badge/%E2%AC%87%20%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C-macOS-111111?logo=apple&logoColor=white)](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-macos-arm64-app.zip) [![Взять для Linux](https://img.shields.io/badge/%E2%AC%87%20%D0%92%D0%B7%D1%8F%D1%82%D1%8C-Linux-f9bc00?logo=linux&logoColor=black)](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.deb) **[Все загрузки →](https://github.com/povly/povlyStream/releases/latest)**
 
@@ -71,8 +71,8 @@
 
 ## ✨ Что внутри
 
-- **Четыре платформы, одно окно** — Twitch, YouTube, Kick, VK Видео Live; объединяй всё или фильтруй вкладками (зелёные/жёлтые точки показывают, что подключено).
-- **Родные смайлы** — BTTV / 7TV / FFZ и платформенные прямо в тексте, с быстрым двухуровневым кешем.
+- **Пять платформ, одно окно** — Twitch, YouTube, Kick, VK Видео Live, GoodGame; объединяй всё или фильтруй вкладками (зелёные/жёлтые точки показывают, что подключено).
+- **Родные смайлы** — BTTV / 7TV / FFZ / GoodGame и платформенные прямо в тексте, с быстрым двухуровневым кешем.
 - **OBS-оверлей** — чат прямо на сцене: встроенный локальный сервер, редактор стилей с живым превью, пресеты и темы приложения. Источник «Браузер» — и готово.
 - **Досье зрителя Twitch** — клик по нику: профиль, последние сообщения и «подозрительные» статусы из EventSub. Бот-спам в истории схлопывается в одну строку со счётчиком ×N.
 - **Все чаты читаются анонимно** — без токенов и аккаунтов.

@@ -4,7 +4,7 @@
 //! Аутентификация: `Client-Id` + app/user OAuth-токен из файла настроек
 //! `<config_dir>/povly-stream/twitch.json` с правами 0600. Токен и
 //! заголовки никогда не попадают в логи — маска `<redacted>`
-//! (docs/integrations.md §9).
+//! (docs/integrations.md §10).
 //!
 //! Rate limit Helix (~800 очков/мин на токен): 429 — типизированная
 //! ошибка [`HelixError::RateLimited`] с `Retry-After`; автоматических

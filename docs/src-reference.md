@@ -49,7 +49,7 @@ src/
     ├── views/chat_panel.rs — рендер списка сообщений
     ├── views/user_card.rs — карточка зрителя (досье)
     ├── preferences.rs     — настройки чата (chat.json) + ChatPrefsGlobal
-    ├── settings.rs        — окно настроек: темы, размер текста, диагностика
+    ├── settings.rs        — окно настроек: темы, фильтр ботов, диагностика
     ├── locale.rs          — локализация (language.json, EN⇄RU на лету)
     └── theme.rs           — хелперы ThemeRegistry
 ```
@@ -152,12 +152,22 @@ src/
 | `map_message_v8` / `VkMessageV8Data` | новый формат `message_v8` (`chatMessageSend.message.textData`) → тот же `ChatEvent::Message`; v8-смайл — код в `fullName`/`baseName` (поля `name` нет), анимированные — webp | сервер шлёт оба формата параллельно; фикс-дрифт 2026-12-19; контракт смайлов 2026-12-24 |
 | ping/pong | пустые кадры `{}` в обе стороны | конвенция Centrifugo v2 |
 
+## `src/goodgame/` — GoodGame (WS v2, гость)
+
+| Элемент | Что делает | Почему так |
+|---------|-----------|------------|
+| `api.rs::resolve_channel` | `GET getchannelstatus?id=<key>` → XML `<stream_id>` (числовой id для join); **пустой `<root/>`** → `ChannelNotFound` | `/api/4/channel/<key>` → 404 (проба 2026-12-25); парсинг тега — без новых зависимостей; WAF нет — обычный reqwest (в отличие от Kick) |
+| `models.rs::Frame` (конверт `{type, data}`) | двухступенчатый разбор кадров: конверт → точечный `data`; `Flag` (`1|true`) и `JsonId` (число|строка) — толерантные обёртки | GG непоследователен в типах между кадрами; неизвестные типы — WARN «смена контракта», поток не рвём |
+| `transport.rs::handshake` | `welcome {protocolVersion: 2}` → `join {channel_id}` → `success_join` (`channel_key`); кадры до подтверждения — в `pending` (не теряются) | гость readonly, auth не нужен; Origin не проверяется (проба), UA браузерный |
+| `transport.rs::next_event` (watchdog 90 c) | `message` → `ChatEvent::Message`; `error` → System; `channel_counters` — keepalive-активность; Close/таймаут → `None` (реконнект на хабе) | сервер сам держит соединение счётчиками — клиентский ping не нужен (проба 2026-12-25) |
+| `status_color` / `author_badges` | `color` v2 — имя статуса → своя палитра (premium→золото и т.д.), фолбэк — `user_rights`; бейджи: права 10/20/30+/50, `premium`, `staff` | v2 отдаёт имена, не hex; права GG: casual 0 / stream_moder 10 / streamer 20 / moderator 30 / smoderator 40 / admin 50 |
+| `tests/` (4 фикстуры живых проб) | welcome/message/success_join/error + тесты маппинга, цветов, бейджей, normalize | паттерн `kick/tests/fixtures` |
 ## `src/emotes/` — смайлы
 
 | Элемент | Что делает | Почему так |
 |---------|-----------|------------|
 | `provider.rs::EmoteProvider` | порт: глобальный + канальный наборы | BTTV/7TV/FFZ взаимозаменяемы |
-| `bttv.rs / seventv.rs / ffz.rs` | провайдеры (`new()` + `with_client`); канальный 404 — **пустой набор** (`fetch_json_optional`), не ERROR | общий HTTP-клиент из Composition Root; у канала без смайлов BTTV/FFZ 404 спамил ERROR и дёргал сеть на каждое сообщение (репорт 2026-12-24) |
+| `bttv.rs / seventv.rs / ffz.rs / goodgame.rs` | провайдеры (`new()` + `with_client`); канальный 404 — **пустой набор** (`fetch_json_optional`), не ERROR; GG — `global.json` один раз (OnceCell), коды **в двоеточиях** `:имя:` (проба 2026-12-25: 11/11), масштабы img/img_big/img_gif, канальный ключ — числовой channel_id GG | общий HTTP-клиент из Composition Root; у канала без смайлов BTTV/FFZ 404 спамил ERROR и дёргал сеть на каждое сообщение (репорт 2026-12-24); двоеточия GG исключают коллизии кодов с BTTV/7TV/FFZ |
 | `cache.rs::EmoteCache` | двухуровневый кеш (память LRU + диск, TTL) | CPU/RAM-оптимизация — `docs/emotes.md` |
 | `images.rs` | дисковый кеш картинок; дедупликация одновременных загрузок (`Started`/`Pending`); негативный кеш упавших URL с экспоненциальным backoff 60 c → 10 мин (Task 6) и потолком 1024 записей — при переполнении сперва чистятся истёкшие окна (равнозначны отсутствию), затем ближайшие к истечению; лимит тела 16 МБ чанками (Task 7); eviction диска 512 МБ по mtime LRU (Task 9); **ретрай транзиентных сбоев на месте** (обрыв соединения/тела, 5xx — VK CDN рвёт keep-alive; репорт 2026-12-24: один сбой уводил бейджи в негативный кеш на минуту) | упавший URL не дёргает сеть каждый кадр; сломанный CDN не всплеснет RAM и не раздуёт карту неудач; сетевой моргает — ретрай, не негативный кеш |
 | `tokenize.rs::EmoteDictionary → segment_with_native` | текст → сегменты с смайлами (позиции); аннотация с URL-масштабами (VK small/medium/large) → `Emote` со всеми масштабами, без URL — CDN-шаблон Twitch (1.0–3.0) | рендер подставляет `img()`; строка берёт `url(2)`, тултип — `best_url` |
@@ -166,7 +176,8 @@ src/
 
 | Элемент | Что делает | Почему так |
 |---------|-----------|------------|
-| `models.rs::OverlayStyle` | стиль страницы: шрифт (10 пресетов), размер, тема, акценты, порядок, лимит, авто-скрытие, масштаб смайлов, бейджи, анимация, фон чата, `app_theme` | согласованный набор v1; санитизация зажимает значения с WARN — файл не роняет запуск |
+| `models.rs::OverlayStyle` | стиль страницы: шрифт (10 пресетов), размер, тема, акценты, порядок, лимит, авто-скрытие, `hide_bots` (паритет с приложением, план goodgame-chat C1), масштаб смайлов, бейджи, анимация, фон чата, `app_theme` | согласованный набор v1; санитизация зажимает значения с WARN — файл не роняет запуск |
+| `models.rs::OverlayReply` + `reply` в `OverlayMessage` | цитата ответа в payload (зеркало `ReplyContext`): автор/текст/удалён + готовая локаль «Сообщение удалено» + `parent_id` для клик-скролла | реплаи уже были в `ChatMessageView` (VK), но `from_view` их терял — пользователь: «в чате есть реплай, а в OBS-чате нет» (план C2) |
 | `models.rs::ThemePalette` (builtin_dark/light) | палитра страницы: background/foreground/muted/border/accent | приоритет — палитра темы приложения (`app_theme`), фолбэк — встроенные схемы |
 | `prefs.rs` | `overlay.json` толерантно (нет файла/битый JSON → дефолты); `preset_name` — последний пресет | паттерн `ui/preferences.rs`: предпочтения пользователя не роняют запуск |
 | `presets.rs` | 4 встроенных пресета (dark-classic/light/neon/compact) + каталог пользователя; bootstrap копирует только отсутствующие | паттерн `ui/theme.rs`: правки пользователя обновления не затирают |
@@ -243,10 +254,10 @@ src/
 | `view_models.rs::chat_row_visible` | видимость строки в чате (запрос 2026-12-24 «не показывать бота»): при `hide_bots` (chat.json) строки авторов с «bot» в логине/имени прячутся; система/эхо остаются | чистая функция поверх `is_bot_author` |
 | `view_models.rs::channel_tabs` / `status_dot` / `DotTone` | видимые вкладки («Все» + не-Offline платформы); точка статуса: Connecting→yellow, Online→green, Disconnecting→red, Offline→None | маппинг в цвета темы — в рендере; чистые функции под тестами (2026-12-23) |
 | `view_models.rs::dedupe_history` / `HistoryEntry` / `is_bot_author` | история карточки зрителя: одинаковый текст одного автора (после trim) → запись ×N (свежий экземпляр); бот — регистронезависимый «bot» в логине/имени | боты постят одну строку десятки раз (запрос 2026-12-23); основной чат не трогается — дубли там реальные события |
-| `preferences.rs::ChatPrefs/ChatTextSize` | настройки чата (`chat.json`): размер текста (Small/Normal/Large); битый JSON → дефолты + WARN | файл может отсутствовать/битым быть — запуск не роняем |
+| `preferences.rs::ChatPrefs` | настройки чата (`chat.json`): фильтр ботов («bot» в нике); битый JSON → дефолты + WARN. Стилевое — в редакторе оверлея, размер текста окна чата зафиксирован (`CHAT_TEXT_PX` = 16) | файл может отсутствовать/битым быть — запуск не роняем |
 | `preferences.rs::ChatPrefsGlobal` | GPUI-глобал настроек (Entity) | отдельный глобал, не поле AppState: ARCHITECTURE запрещает тиражировать state→ui |
 | `preferences.rs::update_global/chat_render_prefs` | мутация + сохранение + refresh окон; снимок (ники упоминаний, размер) для render | мутации только `entity.update`; render — чистая функция от снапшотов |
-| `settings.rs::SettingsView` | темы, **размер текста чата**, диагностика (экспорт логов + **переключатель логирования** — reload фильтра на лету, `logging.json`), контакты и донаты (Issues/Telegram/Boosty/DonatePay/MemAlerts; секция «Twitch API» скрыта — решение 2026-12-19, ждёт OAuth на платформах) | токен читается только из `twitch.json` при старте; окно 500×680 по центру главного, скролл всей страницы |
+| `settings.rs::SettingsView` | темы, **фильтр ботов чата**, диагностика (экспорт логов + **переключатель логирования** — reload фильтра на лету, `logging.json`), контакты и донаты (Issues/Telegram/Boosty/DonatePay/MemAlerts; секция «Twitch API» скрыта — решение 2026-12-19, ждёт OAuth на платформах) | токен читается только из `twitch.json` при старте; окно 500×680 по центру главного, скролл всей страницы |
 | `theme.rs` | `available_themes`/`apply_theme` из `ThemeRegistry` | каталог `themes/` — 21 набор, правки на лету |
 
 ## Куда расти (без ломки описанного)

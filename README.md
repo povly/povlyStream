@@ -1,10 +1,10 @@
 # povly-stream
 
-> A multichat for streamers: Twitch, YouTube, Kick and VK Video Live in one desktop window.
+> A multichat for streamers: Twitch, YouTube, Kick, VK Video Live and GoodGame in one desktop window.
 
 English | [Русский](README.ru.md)
 
-A desktop app for streamers: watch chats from four platforms in one window, with native emotes (BTTV / 7TV / FFZ) and a Twitch viewer dossier. Watching needs **no tokens or accounts**; sending messages is a future authorization phase. Free and open source.
+A desktop app for streamers: watch chats from five platforms in one window, with native emotes (BTTV / 7TV / FFZ / GoodGame) and a Twitch viewer dossier. Watching needs **no tokens or accounts**; sending messages is a future authorization phase. Free and open source.
 
 [![Download for Windows](https://img.shields.io/badge/%E2%AC%87%20Download-Windows-0078D4?logo=windows&logoColor=white)](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-windows-amd64-setup.exe) [![Download for macOS](https://img.shields.io/badge/%E2%AC%87%20Download-macOS-111111?logo=apple&logoColor=white)](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-macos-arm64-app.zip) [![Get for Linux](https://img.shields.io/badge/%E2%AC%87%20Get-Linux-f9bc00?logo=linux&logoColor=black)](https://github.com/povly/povlyStream/releases/latest/download/povly-stream-linux-amd64.deb) **[All downloads →](https://github.com/povly/povlyStream/releases/latest)**
 
@@ -71,7 +71,7 @@ Every release comes in four speeds, like CachyOS packages:
 
 ## ✨ What you get
 
-- **Four platforms, one window** — Twitch, YouTube, Kick, VK Video Live; merge them all or filter by platform with the tabs (green/yellow dots show what's connected).
+- **Five platforms, one window** — Twitch, YouTube, Kick, VK Video Live, GoodGame; merge them all or filter by platform with the tabs (green/yellow dots show what's connected).
 - **Native emotes** — BTTV / 7TV / FFZ and platform emotes right in the text, with a fast two-level cache.
 - **OBS overlay** — put your chat on the scene: built-in local server, style editor with live preview, presets and app themes. Browser Source → done.
 - **Twitch viewer dossier** — click a nick: profile, recent messages and "suspicious" statuses from EventSub. Bot spam in history collapses into a single line with a ×N counter.
@@ -80,7 +80,7 @@ Every release comes in four speeds, like CachyOS packages:
 - **English and Russian** — toggle in the title bar.
 - **Self-updating** — the app checks for new versions and offers a one-click update (verified by sha256).
 
-Details per platform: Twitch (IRC, author colors, badge images, message deletions), YouTube (live chat via innertube, superchats/stickers/memberships), Kick (Centrifugo WS, gifts/rewards/pins), VK Video Live (Centrifugo v2).
+Details per platform: Twitch (IRC, author colors, badge images, message deletions), YouTube (live chat via innertube, superchats/stickers/memberships), Kick (Centrifugo WS, gifts/rewards/pins), VK Video Live (Centrifugo v2), GoodGame (chat WS v2, guest read-only, native emotes).
 
 ## 🔄 Updates
 
@@ -123,7 +123,7 @@ Requirements: Rust (edition 2024), Vulkan drivers (GPUI). Dev-profile build — 
 
 - **Rust** (edition 2024), one process: UI + chat actors in a tokio runtime.
 - **gpui-kit / GPUI** — the UI engine of the Zed editor, vendored with patches.
-- **Platform adapters**: `twitch-irc` (IRC), YouTube innertube (no token), Kick and VK Video Live over Centrifugo WebSockets — each behind a `ChatTransport` port, so adding a platform touches no core code.
+- **Platform adapters**: `twitch-irc` (IRC), YouTube innertube (no token), Kick and VK Video Live over Centrifugo WebSockets, GoodGame chat WS v2 (guest) — each behind a `ChatTransport` port, so adding a platform touches no core code.
 - **Emotes**: BTTV / 7TV / FFZ adapters behind an `EmoteProvider` port, a memory + disk cache, and message tokenization done once at arrival.
 
 A deeper tour — [docs/how-it-works.md](docs/how-it-works.md).
