@@ -1,0 +1,22 @@
+{
+	"type": "message",
+	"data": {
+		"channel_id": "221231",
+		"user_id": 777,
+		"user_name": "StatusViewer",
+		"user_rights": 0,
+		"premium": 0,
+		"premiums": [
+			"221231"
+		],
+		"paymentsAll": {
+			"221231": 2
+		},
+		"staff": 0,
+		"color": "",
+		"icon": "top1",
+		"message_id": 999,
+		"timestamp": 1798201900,
+		"text": "мои бейджи"
+	}
+}

@@ -10,11 +10,12 @@ use rust_i18n::t;
 
 impl Platform {
 	/// Все платформы мультичата (порядок = порядок вкладок).
-	pub const ALL: [Platform; 4] = [
+	pub const ALL: [Platform; 5] = [
 		Platform::Twitch,
 		Platform::YouTube,
 		Platform::Kick,
 		Platform::VkLive,
+		Platform::GoodGame,
 	];
 
 	/// Индекс платформы в `ALL` (для массивов состояния).
@@ -32,6 +33,9 @@ impl Platform {
 			Platform::YouTube => 0xFF0033,
 			Platform::Kick => 0x53FC18,
 			Platform::VkLive => 0x0077FF,
+			// Фирменный стальной синий GG (favicon/тема сайта; ресёрч §4):
+			// отличим от VK 0x0077FF и Twitch 0x9146FF.
+			Platform::GoodGame => 0x3F5F8F,
 		}
 	}
 
@@ -44,6 +48,7 @@ impl Platform {
 			Platform::YouTube => "icons/platform/youtube.svg",
 			Platform::Kick => "icons/platform/kick.svg",
 			Platform::VkLive => "icons/platform/vk.svg",
+			Platform::GoodGame => "icons/platform/goodgame.svg",
 		}
 	}
 
@@ -54,6 +59,7 @@ impl Platform {
 			Platform::YouTube => t!("platform.placeholder.youtube").to_string(),
 			Platform::Kick => t!("platform.placeholder.kick").to_string(),
 			Platform::VkLive => t!("platform.placeholder.vk").to_string(),
+			Platform::GoodGame => t!("platform.placeholder.goodgame").to_string(),
 		}
 	}
 }

@@ -32,6 +32,8 @@ pub struct SavedConnections {
 	pub kick: Option<String>,
 	#[serde(default, rename = "vk_live")]
 	pub vk_live: Option<String>,
+	#[serde(default)]
+	pub goodgame: Option<String>,
 }
 
 impl SavedConnections {
@@ -42,6 +44,7 @@ impl SavedConnections {
 			Platform::YouTube => self.youtube.as_deref(),
 			Platform::Kick => self.kick.as_deref(),
 			Platform::VkLive => self.vk_live.as_deref(),
+			Platform::GoodGame => self.goodgame.as_deref(),
 		}
 	}
 
@@ -52,6 +55,7 @@ impl SavedConnections {
 			Platform::YouTube => self.youtube = Some(channel),
 			Platform::Kick => self.kick = Some(channel),
 			Platform::VkLive => self.vk_live = Some(channel),
+			Platform::GoodGame => self.goodgame = Some(channel),
 		}
 	}
 }
@@ -148,10 +152,8 @@ mod tests {
 
 	/// Уникальный временный файл на тест: параллельные тесты не спорят.
 	fn temp_connections_path(tag: &str) -> PathBuf {
-		let dir = std::env::temp_dir().join(format!(
-			"povly-connections-test-{}",
-			std::process::id()
-		));
+		let dir =
+			std::env::temp_dir().join(format!("povly-connections-test-{}", std::process::id()));
 		std::fs::create_dir_all(&dir).expect("временный каталог создан");
 		dir.join(format!("{tag}.json"))
 	}
@@ -202,10 +204,18 @@ mod tests {
 		save_channel_at(&path, Platform::Kick, "  grpzdc  ");
 		let loaded = read_from(&path);
 		assert_eq!(loaded.channel(Platform::Twitch), Some("old_streamer"));
-		assert_eq!(loaded.channel(Platform::Kick), Some("grpzdc"), "trim по краям");
+		assert_eq!(
+			loaded.channel(Platform::Kick),
+			Some("grpzdc"),
+			"trim по краям"
+		);
 
 		save_channel_at(&path, Platform::YouTube, "   ");
-		assert_eq!(read_from(&path).channel(Platform::YouTube), None, "пустой канал не пишется");
+		assert_eq!(
+			read_from(&path).channel(Platform::YouTube),
+			None,
+			"пустой канал не пишется"
+		);
 		let _ = std::fs::remove_file(&path);
 	}
 }

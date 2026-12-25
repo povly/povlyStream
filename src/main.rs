@@ -9,6 +9,7 @@ mod app;
 mod assets;
 mod chat;
 mod emotes;
+mod goodgame;
 mod infrastructure;
 mod kick;
 mod overlay;

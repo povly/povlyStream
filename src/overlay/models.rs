@@ -462,6 +462,7 @@ pub fn platform_slug(platform: Platform) -> &'static str {
 		Platform::YouTube => "youtube",
 		Platform::Kick => "kick",
 		Platform::VkLive => "vk",
+		Platform::GoodGame => "goodgame",
 	}
 }
 
@@ -846,7 +847,7 @@ mod tests {
 			platform: Platform::Twitch,
 			channel: "povly".to_owned(),
 			author: "Зритель".to_owned(),
-			author_login: "viewer".to_owned(),
+			author_login: "[REDACTED]".to_owned(),
 			author_id: Some("42".to_owned()),
 			color: Some("#FF0000".to_owned()),
 			text: "Привет Kappa".to_owned(),

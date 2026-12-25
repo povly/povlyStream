@@ -53,6 +53,7 @@ html, body {
 .msg[data-platform='youtube'] { --msg-accent: #FF0033; }
 .msg[data-platform='kick'] { --msg-accent: #53FC18; }
 .msg[data-platform='vk'] { --msg-accent: #0077FF; }
+.msg[data-platform='goodgame'] { --msg-accent: #3F5F8F; }
 #chat.mono .msg { --msg-accent: var(--ov-muted); }
 
 /* Обычное сообщение — плоская строка, без фона и рамок (как в

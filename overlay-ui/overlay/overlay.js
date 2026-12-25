@@ -49,14 +49,14 @@
 	// гугла»): SystemUi/Arial системные — CDN не трогаем; для остальных
 	// лениво вставляем <link> выбранного семейства (веса 400/700).
 	const GOOGLE_FONTS = {
-		Roboto: 'Roboto:wght@400;700',
-		OpenSans: 'Open+Sans:wght@400;700',
-		Inter: 'Inter:wght@400;700',
-		Montserrat: 'Montserrat:wght@400;700',
-		'JetBrains Mono': 'JetBrains+Mono:wght@400;700',
-		Unbounded: 'Unbounded:wght@400;700',
-		Nunito: 'Nunito:wght@400;700',
-		Oswald: 'Oswald:wght@400;700',
+		Roboto: '[REDACTED]@400;700',
+		OpenSans: 'Open+[REDACTED]@400;700',
+		Inter: '[REDACTED]@400;700',
+		Montserrat: '[REDACTED]@400;700',
+		'JetBrains Mono': 'JetBrains+[REDACTED]@400;700',
+		Unbounded: '[REDACTED]@400;700',
+		Nunito: '[REDACTED]@400;700',
+		Oswald: '[REDACTED]@400;700',
 	};
 	const loadedFonts = new Set();
 	function ensureFont(family) {
@@ -94,6 +94,7 @@
 		youtube: '#FF0033',
 		kick: '#53FC18',
 		vk: '#0077FF',
+	goodgame: '#3F5F8F',
 	};
 
 	let palette = null; // палитра темы приложения (если выбрана)

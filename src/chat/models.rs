@@ -36,6 +36,7 @@ pub enum Platform {
 	YouTube,
 	Kick,
 	VkLive,
+	GoodGame,
 }
 
 impl Platform {
@@ -46,6 +47,7 @@ impl Platform {
 			Self::YouTube => "YouTube",
 			Self::Kick => "Kick",
 			Self::VkLive => "VkLive",
+			Self::GoodGame => "GoodGame",
 		}
 	}
 
@@ -59,6 +61,7 @@ impl Platform {
 			"youtube" | "yt" => Ok(Self::YouTube),
 			"kick" => Ok(Self::Kick),
 			"vklive" | "vk" | "vkplay" | "vk video" => Ok(Self::VkLive),
+			"goodgame" | "gg" => Ok(Self::GoodGame),
 			other => Err(MessageError::UnknownPlatform(other.to_owned())),
 		}
 	}
@@ -638,9 +641,18 @@ mod tests {
 			.with_url("https://images.live.vkvideo.ru/smile/x/icon/size/small")
 			.with_url_at(2, "https://images.live.vkvideo.ru/smile/x/icon/size/medium")
 			.with_url_at(3, "https://images.live.vkvideo.ru/smile/x/icon/size/large");
-		assert_eq!(emote.url_at(1), Some("https://images.live.vkvideo.ru/smile/x/icon/size/small"));
-		assert_eq!(emote.url_at(2), Some("https://images.live.vkvideo.ru/smile/x/icon/size/medium"));
-		assert_eq!(emote.url_at(3), Some("https://images.live.vkvideo.ru/smile/x/icon/size/large"));
+		assert_eq!(
+			emote.url_at(1),
+			Some("https://images.live.vkvideo.ru/smile/x/icon/size/small")
+		);
+		assert_eq!(
+			emote.url_at(2),
+			Some("https://images.live.vkvideo.ru/smile/x/icon/size/medium")
+		);
+		assert_eq!(
+			emote.url_at(3),
+			Some("https://images.live.vkvideo.ru/smile/x/icon/size/large")
+		);
 		assert_eq!(emote.url_at(4), None, "масштаб не задан — None");
 	}
 

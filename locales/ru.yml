@@ -6,6 +6,7 @@ platform:
     youtube: "ID видео или @хэндл"
     kick: "slug канала"
     vk: "имя канала"
+    goodgame: "имя канала"
   state:
     offline: "офлайн"
     connecting: "подключение…"

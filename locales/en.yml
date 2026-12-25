@@ -6,6 +6,7 @@ platform:
     youtube: "video ID or @handle"
     kick: "channel slug"
     vk: "channel name"
+    goodgame: "channel name"
   state:
     offline: "offline"
     connecting: "connecting…"

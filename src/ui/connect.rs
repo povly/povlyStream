@@ -64,9 +64,8 @@ impl Render for ConnectView {
 		// 1. Ленивые инпуты: InputState требует window, который есть только здесь.
 		for (idx, platform) in Platform::ALL.iter().enumerate() {
 			if self.channel_inputs[idx].is_none() {
-				let input = cx.new(|cx| {
-					InputState::new(window, cx).placeholder(platform.placeholder())
-				});
+				let input =
+					cx.new(|cx| InputState::new(window, cx).placeholder(platform.placeholder()));
 				// Репорт 2026-12-24: ник пропадал при повторном открытии окна —
 				// предзаполняем сохранённым каналом (connections.json).
 				if let Some(channel) = self.saved.channel(*platform) {
@@ -519,6 +518,10 @@ fn transport_factory(platform: Platform, _channel: &str) -> TransportFactory {
 		Platform::VkLive => {
 			tracing::debug!("[app.ui] фабрика: Centrifugo-транспорт VK");
 			Box::new(|| Box::new(crate::vk::transport::VkChatTransport::new()))
+		}
+		Platform::GoodGame => {
+			tracing::debug!("[app.ui] фабрика: WS-транспорт GoodGame (гость)");
+			Box::new(|| Box::new(crate::goodgame::transport::GoodGameChatTransport::new()))
 		}
 	}
 }

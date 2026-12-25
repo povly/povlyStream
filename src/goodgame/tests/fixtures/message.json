@@ -1,0 +1,27 @@
+{
+	"type": "message",
+	"data": {
+		"channel_id": "221231",
+		"user_id": 1733464,
+		"user_name": "bems_",
+		"user_rights": 0,
+		"premium": 1,
+		"premiums": [
+			"0"
+		],
+		"resubs": {
+			"0": 2
+		},
+		"staff": 0,
+		"color": "premium",
+		"icon": "ggplus",
+		"role": "",
+		"mobile": 0,
+		"payments": 0,
+		"gg_plus_tier": 4,
+		"isStatus": 0,
+		"message_id": 1798201897326,
+		"timestamp": 1798201896,
+		"text": "ну по факту"
+	}
+}

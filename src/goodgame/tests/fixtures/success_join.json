@@ -1,0 +1,17 @@
+{
+	"type": "success_join",
+	"data": {
+		"channel_id": "221231",
+		"channel_key": "KinoZALL",
+		"channel_name": "Кинозал",
+		"room_type": "stream",
+		"clients_in_channel": 119,
+		"users_in_channel": 55,
+		"user_id": 0,
+		"name": "",
+		"access_rights": 0,
+		"premium": false,
+		"is_banned": false,
+		"smile_only_mode": false
+	}
+}
