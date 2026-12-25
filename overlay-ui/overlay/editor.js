@@ -40,6 +40,7 @@
 			maxVisible: 'Лимит видимых',
 			hide: 'Скрывать сообщения через',
 			sec: 'сек',
+			'bots.hide': 'Скрывать ботов',
 			emoteScale: 'Масштаб смайлов',
 			platIcons: 'Иконки платформ',
 			demo: 'Демо-сообщения (пока чат не подключён)',
@@ -80,6 +81,7 @@
 			maxVisible: 'Visible limit',
 			hide: 'Hide messages after',
 			sec: 'sec',
+			'bots.hide': 'Hide bots',
 			emoteScale: 'Emote scale',
 			platIcons: 'Platform icons',
 			demo: 'Demo messages (until real chat)',
@@ -144,6 +146,7 @@
 		style.hide_after_sec = $('hide_enabled').checked
 			? (Number($('hide_after_sec').value) || null)
 			: null;
+		style.hide_bots = $('hide_bots').checked;
 		style.chat_bg = $('chat_bg_transparent').checked ? '' : $('chat_bg').value;
 		// Тема: имя варианта приложения — в app_theme; в theme (enum
 		// Dark/Light) — только база-фолбэк, иначе сервер не разберёт.
@@ -169,6 +172,7 @@
 		$('show_platform_badges').checked = !!style.show_platform_badges;
 		$('demo_messages').checked = style.demo !== false;
 		$('animation').value = style.animation || 'Fade';
+		$('hide_bots').checked = !!style.hide_bots;
 		const hide = style.hide_after_sec != null;
 		$('hide_enabled').checked = hide;
 		$('hide_after_sec').value = hide ? style.hide_after_sec : 20;

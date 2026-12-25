@@ -44,8 +44,6 @@ pub enum OverlayError {
 	Io(#[from] std::io::Error),
 	#[error("json error: {0}")]
 	Json(#[from] serde_json::Error),
-	#[error("не удалось занять адрес {0}")]
-	ServerBind(String),
 }
 
 /// Шрифт оверлея: только web-safe стеки (Plan Task 7: кастомные файлы
@@ -69,39 +67,6 @@ pub enum FontPreset {
 	Unbounded,
 	Nunito,
 	Oswald,
-}
-
-impl FontPreset {
-	/// CSS-значение `font-family`: выбранный стек + универсальный
-	/// фолбэк. Страница подставляет через CSS-переменную.
-	pub fn css_stack(self) -> &'static str {
-		match self {
-			Self::SystemUi => "system-ui, -apple-system, 'Segoe UI', sans-serif",
-			Self::Arial => "Arial, 'Helvetica Neue', sans-serif",
-			Self::Roboto => "'Roboto', 'Segoe UI', sans-serif",
-			Self::OpenSans => "'Open Sans', 'Segoe UI', sans-serif",
-			Self::Inter => "'Inter', 'Segoe UI', sans-serif",
-			Self::Montserrat => "'Montserrat', 'Segoe UI', sans-serif",
-			Self::JetBrainsMono => "'JetBrains Mono', 'Fira Code', monospace",
-			Self::Unbounded => "'Unbounded', 'Montserrat', sans-serif",
-			Self::Nunito => "'Nunito', 'Segoe UI', sans-serif",
-			Self::Oswald => "'Oswald', 'Arial Narrow', sans-serif",
-		}
-	}
-
-	/// Все значения по порядку — перебор в редакторе стилей.
-	pub const ALL: [FontPreset; 10] = [
-		Self::SystemUi,
-		Self::Arial,
-		Self::Roboto,
-		Self::OpenSans,
-		Self::Inter,
-		Self::Montserrat,
-		Self::JetBrainsMono,
-		Self::Unbounded,
-		Self::Nunito,
-		Self::Oswald,
-	];
 }
 
 /// Цветовая схема страницы: тёмная или светлая. Дефолт — тёмная
@@ -135,6 +100,40 @@ impl<'de> Deserialize<'de> for OverlayTheme {
 			}
 		}
 	}
+}
+
+impl FontPreset {
+	/// CSS-стек и полный список — перебор в тестах (боевой перебор
+	/// шрифтов живит JS-зеркало редактора, `editor.js`).
+	#[cfg(test)]
+	pub(crate) fn css_stack(self) -> &'static str {
+		match self {
+			Self::SystemUi => "system-ui, -apple-system, 'Segoe UI', sans-serif",
+			Self::Arial => "Arial, 'Helvetica Neue', sans-serif",
+			Self::Roboto => "'Roboto', 'Segoe UI', sans-serif",
+			Self::OpenSans => "'Open Sans', 'Segoe UI', sans-serif",
+			Self::Inter => "Inter, 'Inter', sans-serif",
+			Self::Montserrat => "'Montserrat', 'Segoe UI', sans-serif",
+			Self::JetBrainsMono => "'JetBrains Mono', 'Fira Code', monospace",
+			Self::Unbounded => "'Unbounded', 'Montserrat', sans-serif",
+			Self::Nunito => "'Nunito', 'Segoe UI', sans-serif",
+			Self::Oswald => "'Oswald', 'Arial Narrow', sans-serif",
+		}
+	}
+
+	#[cfg(test)]
+	pub(crate) const ALL: [FontPreset; 10] = [
+		Self::SystemUi,
+		Self::Arial,
+		Self::Roboto,
+		Self::OpenSans,
+		Self::Inter,
+		Self::Montserrat,
+		Self::JetBrainsMono,
+		Self::Unbounded,
+		Self::Nunito,
+		Self::Oswald,
+	];
 }
 
 /// Акцент сообщений: цвета платформ (`Platform::color`) или нейтральный
@@ -205,6 +204,11 @@ pub struct OverlayStyle {
 	/// сообщения не пропадали»; включается в редакторе.
 	#[serde(default = "default_hide_after")]
 	pub hide_after_sec: Option<u16>,
+	/// Скрывать сообщения ботов (паритет с `ChatPrefs.hide_bots`
+	/// приложения, план goodgame-chat C1): строки авторов с «bot» в
+	/// нике не рендерятся. Дефолт — выключено.
+	#[serde(default)]
+	pub hide_bots: bool,
 	/// Масштаб картинок смайлов 1x..4x (берётся ближайший доступный URL
 	/// провайдера). Дефолт 2x — резкость без лишнего трафика.
 	#[serde(default = "default_emote_scale")]
@@ -283,6 +287,7 @@ impl Default for OverlayStyle {
 			direction: MessageDirection::default(),
 			max_visible: default_max_visible(),
 			hide_after_sec: default_hide_after(),
+			hide_bots: false,
 			emote_scale: default_emote_scale(),
 			show_platform_badges: default_true(),
 			demo: default_true(),
@@ -502,10 +507,27 @@ pub struct OverlayMessage {
 	pub system: bool,
 	pub accent: bool,
 	pub message_id: Option<String>,
+	/// Цитата ответа; `None` — обычное сообщение (не реплай).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub reply: Option<OverlayReply>,
 	pub badges: Vec<OverlayBadge>,
 	pub superchat: Option<OverlaySuperchat>,
 	pub highlights: Vec<OverlayHighlight>,
 	pub segments: Vec<OverlaySegment>,
+}
+
+/// Цитата ответа в payload (план goodgame-chat C2): зеркалирует
+/// `ReplyContext` доменной вьюхи. Подпись удалённого приходит
+/// готовой локалью (`deleted_label`, язык приложения — как у
+/// highlight-плашек); `parent_id` — клик-скролл к родителю.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlayReply {
+	pub author: String,
+	pub text: String,
+	pub deleted: bool,
+	pub deleted_label: String,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub parent_id: Option<String>,
 }
 
 /// Бейдж автора: слаг типа (фолбэк-иконка страницы без картинки) +
@@ -539,8 +561,17 @@ pub struct OverlayHighlight {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum OverlaySegment {
-	Text { text: String },
-	Emote { code: String, url: String },
+	/// Текстовый кусок; `mention` — сегмент содержит упоминание своего
+	/// канала (план goodgame-chat C4; от старых payload'ей — default false).
+	Text {
+		text: String,
+		#[serde(default)]
+		mention: bool,
+	},
+	Emote {
+		code: String,
+		url: String,
+	},
 }
 
 /// Статус канала: активные чаты и их связь (страница ведёт карту).
@@ -551,11 +582,58 @@ pub struct OverlayStatus {
 	pub online: bool,
 }
 
+/// Разбивка текстового сегмента по упоминаниям (план goodgame-chat
+/// C4): токены-слова, совпавшие с ником (`is_mention_token`), выделяются
+/// в отдельные части `mention: true` — JS рисует их акцентом, как в
+/// приложении. Пробелы/регистр сохраняются; без ников — одна часть.
+pub(crate) fn split_mention_text(text: &str, nicks: &[String]) -> Vec<(String, bool)> {
+	if nicks.is_empty() || text.trim().is_empty() {
+		return vec![(text.to_owned(), false)];
+	}
+	// Границы слов: не-пробельные прогоны (char_indices — юникод).
+	let mut word_bounds: Vec<(usize, usize)> = Vec::new();
+	let mut start: Option<usize> = None;
+	for (i, ch) in text.char_indices() {
+		if ch.is_whitespace() {
+			if let Some(s) = start.take() {
+				word_bounds.push((s, i));
+			}
+		} else if start.is_none() {
+			start = Some(i);
+		}
+	}
+	if let Some(s) = start {
+		word_bounds.push((s, text.len()));
+	}
+
+	let mut parts: Vec<(String, bool)> = Vec::new();
+	let mut last_end = 0usize;
+	for (s, e) in word_bounds {
+		if nicks
+			.iter()
+			.any(|nick| crate::chat::mentions::is_mention_token(&text[s..e], nick))
+		{
+			if s > last_end {
+				parts.push((text[last_end..s].to_owned(), false));
+			}
+			parts.push((text[s..e].to_owned(), true));
+			last_end = e;
+		}
+	}
+	if parts.is_empty() {
+		return vec![(text.to_owned(), false)];
+	}
+	if last_end < text.len() {
+		parts.push((text[last_end..].to_owned(), false));
+	}
+	parts
+}
+
 impl OverlayMessage {
 	/// Маппинг доменной вьюхи в payload. `emote_scale` — масштаб из
 	/// стиля: URL провайдера этого масштаба, нет — ближайший больший
 	/// (`best_url`), пустая строка не отдаётся.
-	pub fn from_view(view: &ChatMessageView, emote_scale: u8) -> Self {
+	pub fn from_view(view: &ChatMessageView, emote_scale: u8, mention_nicks: &[String]) -> Self {
 		tracing::debug!(
 			platform = view.platform.label(),
 			segments = view.segments.len(),
@@ -576,6 +654,13 @@ impl OverlayMessage {
 			system: view.system,
 			accent: view.accent,
 			message_id: view.message_id.clone(),
+			reply: view.reply.as_ref().map(|reply| OverlayReply {
+				author: reply.author.clone(),
+				text: reply.text.clone(),
+				deleted: reply.deleted,
+				deleted_label: rust_i18n::t!("chat.reply.deleted").to_string(),
+				parent_id: reply.parent_id.clone(),
+			}),
 			badges: view
 				.badges
 				.iter()
@@ -625,16 +710,22 @@ impl OverlayMessage {
 			segments: view
 				.segments
 				.iter()
-				.map(|segment| match segment {
-					MessageSegment::Text(text) => OverlaySegment::Text { text: text.clone() },
-					MessageSegment::Emote(emote) => OverlaySegment::Emote {
+				.flat_map(|segment| match segment {
+					MessageSegment::Text(text) => split_mention_text(text, mention_nicks)
+						.into_iter()
+						.map(|(part, mention)| OverlaySegment::Text {
+							text: part,
+							mention,
+						})
+						.collect::<Vec<_>>(),
+					MessageSegment::Emote(emote) => vec![OverlaySegment::Emote {
 						code: emote.code().to_owned(),
 						url: emote
 							.url(emote_scale)
 							.or_else(|| emote.best_url())
 							.unwrap_or_default()
 							.to_owned(),
-					},
+					}],
 				})
 				.collect(),
 		}
@@ -727,6 +818,7 @@ mod tests {
 			preset_name: "Тест".to_owned(),
 			style: OverlayStyle {
 				font_family: FontPreset::Inter,
+				hide_bots: false,
 				font_size_px: 40,
 				theme: OverlayTheme::Light,
 				accent_mode: AccentMode::Monochrome,
@@ -847,7 +939,7 @@ mod tests {
 			platform: Platform::Twitch,
 			channel: "povly".to_owned(),
 			author: "Зритель".to_owned(),
-			author_login: "[REDACTED]".to_owned(),
+			author_login: "viewer".to_owned(),
 			author_id: Some("42".to_owned()),
 			color: Some("#FF0000".to_owned()),
 			text: "Привет Kappa".to_owned(),
@@ -885,7 +977,7 @@ mod tests {
 	fn payload_maps_view_and_picks_emote_scale() {
 		// from_view: слаг платформы, масштаб смайла из стиля, бейдж,
 		// суперчат и хайлайты в плоских строках для страницы.
-		let msg = OverlayMessage::from_view(&demo_view(), 1);
+		let msg = OverlayMessage::from_view(&demo_view(), 1, &[]);
 		assert_eq!(msg.platform, "twitch");
 		assert_eq!(msg.channel, "povly");
 		assert_eq!(msg.message_id.as_deref(), Some("tw-1"));
@@ -894,7 +986,7 @@ mod tests {
 		};
 		assert_eq!(code, "Kappa");
 		assert_eq!(url, "https://7tv.example/1.webp", "масштаб из стиля (1x)");
-		let scaled = OverlayMessage::from_view(&demo_view(), 2);
+		let scaled = OverlayMessage::from_view(&demo_view(), 2, &[]);
 		let OverlaySegment::Emote { url, .. } = &scaled.segments[1] else {
 			panic!("второй сегмент — смайл");
 		};
@@ -916,7 +1008,7 @@ mod tests {
 	fn push_wire_uses_type_discriminator() {
 		// Страница роутит обработку по `type` в JSON-конверте.
 		let wire = serde_json::to_value(OverlayPush::Message {
-			message: OverlayMessage::from_view(&demo_view(), 2),
+			message: OverlayMessage::from_view(&demo_view(), 2, &[]),
 		})
 		.expect("сериализация");
 		assert_eq!(wire["type"], "message");
@@ -946,8 +1038,127 @@ mod tests {
 		assert_eq!(wire["type"], "style");
 		// Сегменты несут дискриминатор для JS-рендера.
 		let payload =
-			serde_json::to_value(OverlayMessage::from_view(&demo_view(), 2)).expect("payload");
+			serde_json::to_value(OverlayMessage::from_view(&demo_view(), 2, &[])).expect("payload");
 		assert_eq!(payload["segments"][0]["type"], "text");
 		assert_eq!(payload["segments"][1]["type"], "emote");
+	}
+
+	#[test]
+	fn hide_bots_survives_json_roundtrip() {
+		// План C1: тумблер ботов переживает сериализацию overlay.json,
+		// отсутствие поля в старом конфиге — дефолт false.
+		let mut prefs = OverlayPrefs::default();
+		prefs.style.hide_bots = true;
+		let json = serde_json::to_string(&prefs).expect("prefs сериализован");
+		let loaded: OverlayPrefs = serde_json::from_str(&json).expect("prefs разобран");
+		assert!(loaded.style.hide_bots, "hide_bots пережил roundtrip");
+
+		let old: OverlayPrefs =
+			serde_json::from_str(r#"{"port": 8791}"#).expect("конфиг без поля разобран");
+		assert!(!old.style.hide_bots, "нет поля → дефолт false");
+	}
+
+	/// Вьюха с реплаем для тестов маппинга (доменное поле ChatMessageView).
+	fn view_with_reply(reply: Option<crate::chat::models::ReplyContext>) -> ChatMessageView {
+		let segments = vec![MessageSegment::Text("ответ на сообщение".to_owned())];
+		ChatMessageView {
+			id: 1,
+			platform: Platform::VkLive,
+			channel: "povly".to_owned(),
+			author: "ОтвечаЮщий".to_owned(),
+			author_login: String::new(),
+			author_id: None,
+			color: None,
+			text: "ответ на сообщение".to_owned(),
+			native_emotes: Vec::new(),
+			segments,
+			time: "12:00".to_owned(),
+			system: false,
+			accent: false,
+			message_id: Some("vk-2".to_owned()),
+			badges: Vec::new(),
+			superchat: None,
+			highlights: Vec::new(),
+			reply,
+		}
+	}
+
+	#[test]
+	fn reply_maps_to_payload_with_localized_deleted_label() {
+		// План C2: доменный ReplyContext → payload; подпись удалённого —
+		// готовой локалью (язык приложения), parent_id проходит насквозь.
+		let reply = crate::chat::models::ReplyContext::new("ВкЛайвГость", "текст родителя", false)
+			.with_parent_id("vk-1");
+		let payload = OverlayMessage::from_view(&view_with_reply(Some(reply)), 1, &[]);
+		let reply = payload.reply.expect("реплай замаплен");
+		assert_eq!(reply.author, "ВкЛайвГость");
+		assert_eq!(reply.text, "текст родителя");
+		assert!(!reply.deleted);
+		assert_eq!(reply.parent_id.as_deref(), Some("vk-1"));
+
+		let deleted = crate::chat::models::ReplyContext::new("КтоТо", "", true);
+		let payload = OverlayMessage::from_view(&view_with_reply(Some(deleted)), 1, &[]);
+		let reply = payload.reply.expect("удалённый реплай замаплен");
+		assert!(reply.deleted);
+		assert!(!reply.deleted_label.is_empty(), "локализованная подпись");
+	}
+
+	#[test]
+	fn non_reply_message_has_no_reply_in_payload() {
+		let payload = OverlayMessage::from_view(&view_with_reply(None), 1, &[]);
+		assert!(payload.reply.is_none());
+		let json = serde_json::to_value(&payload).expect("payload сериализован");
+		assert!(json.get("reply").is_none(), "None реплай не сериализуется");
+	}
+
+	#[test]
+	fn split_mention_text_extracts_tokens_with_punctuation() {
+		// План C4: @ник с пунктуацией → отдельная часть mention=true;
+		// пробелы и «не-ники» остаются как есть.
+		let nicks = vec!["povly".to_owned()];
+		let parts = super::split_mention_text("привет @povly, как дела", &nicks);
+		// Как в приложении: подсвечивается токен целиком (с пунктуацией) —
+		// is_mention_token срезает её только для сравнения.
+		assert_eq!(
+			parts,
+			vec![
+				("привет ".to_owned(), false),
+				("@povly,".to_owned(), true),
+				(" как дела".to_owned(), false),
+			]
+		);
+
+		// Пустые ники — одна часть без разметки.
+		assert_eq!(
+			super::split_mention_text("@povly", &[]),
+			vec![("@povly".to_owned(), false)]
+		);
+		// Ни разу не совпало — исходный текст одним куском.
+		assert_eq!(
+			super::split_mention_text("обычный текст", &nicks),
+			vec![("обычный текст".to_owned(), false)]
+		);
+	}
+
+	#[test]
+	fn mention_tokens_marked_in_payload_segments() {
+		// План C4: from_view размечает сегменты-упоминания по никам.
+		let mut view = view_with_reply(None);
+		view.text = "привет @povly!".to_owned();
+		view.segments = vec![MessageSegment::Text("привет @povly!".to_owned())];
+		let nicks = vec!["povly".to_owned()];
+		let payload = OverlayMessage::from_view(&view, 1, &nicks);
+		let marked: Vec<bool> = payload
+			.segments
+			.iter()
+			.filter_map(|segment| match segment {
+				OverlaySegment::Text { mention, .. } => Some(*mention),
+				_ => None,
+			})
+			.collect();
+		assert!(
+			marked.contains(&true),
+			"есть сегмент с упоминанием: {marked:?}"
+		);
 	}
 }

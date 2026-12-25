@@ -31,23 +31,11 @@ impl Tab {
 	}
 }
 
-/// Упоминание ли это зрителя (запрос 2026-12-22): токен `@nick`,
-/// возможно с висячей пунктуацией (`,.` и т.п.), сравнение без
-/// регистра. Пустой ник — никогда не упоминание (чтобы пустая
-/// настройка не подсвечивала весь чат). Чистая функция — тесты ниже.
-pub fn is_mention_token(token: &str, nick: &str) -> bool {
-	let nick = nick.trim();
-	if nick.is_empty() {
-		return false;
-	}
-	let mut word = token.trim_matches(|c: char| c.is_whitespace() || c.is_ascii_punctuation());
-	if let Some(stripped) = word.strip_prefix('@') {
-		word = stripped;
-	}
-	// После среза пунктуации токен может опустеть («@», «!») —
-	// пустое слово ником быть не может.
-	!word.is_empty() && word.eq_ignore_ascii_case(nick)
-}
+/// Упоминание ли это зрителя — предикат переехал в ядро
+/// `chat::mentions` (план goodgame-chat C4: оверлею нужен тот же
+/// предикат, а overlay не зависит от ui). Реэкспорт сохраняет вызовы
+/// `ui::view_models::is_mention_token` без правок.
+pub use crate::chat::mentions::is_mention_token;
 
 /// Принадлежит ли сообщение этому зрителю (карточка, Task 19): по user id
 /// (точно), до узнавания id — по логину без регистра. Системные строки
@@ -234,7 +222,11 @@ mod tests {
 		let with_bots = visible_indices(&snapshot, Tab::All, false);
 		assert_eq!(with_bots, vec![0, 1, 2], "выключено — все строки");
 		let without_bots = visible_indices(&snapshot, Tab::All, true);
-		assert_eq!(without_bots, vec![0, 2], "бот скрыт, индексы — позиции снапшота");
+		assert_eq!(
+			without_bots,
+			vec![0, 2],
+			"бот скрыт, индексы — позиции снапшота"
+		);
 		let youtube = visible_indices(&snapshot, Tab::Channel(Platform::YouTube), true);
 		assert_eq!(youtube, vec![2], "вкладка + боты вместе");
 	}
@@ -364,39 +356,6 @@ mod tests {
 			"viewer42"
 		));
 		assert!(!message_belongs_to_viewer(&row("", None), None, ""));
-	}
-
-	#[test]
-	fn mention_token_matches_nick_case_insensitive() {
-		// Запрос 2026-12-22: @упоминания зрителя — без регистра, с @ или без.
-		use super::is_mention_token;
-
-		assert!(is_mention_token("@povly", "povly"));
-		assert!(is_mention_token("@PovLy", "povly"), "регистр не важен");
-		assert!(is_mention_token("povly", "povly"), "токен без @ — тоже ник");
-	}
-
-	#[test]
-	fn mention_token_trims_trailing_punctuation() {
-		// Запрос 2026-12-22: висячая пунктуация не ломает совпадение.
-		use super::is_mention_token;
-
-		assert!(is_mention_token("@povly,", "povly"), "запятая после ника");
-		assert!(is_mention_token("@povly!", "povly"), "восклицательный знак");
-		assert!(is_mention_token("@povly.", "povly"), "точка после ника");
-	}
-
-	#[test]
-	fn mention_token_rejects_partial_and_empty_nick() {
-		// Запрос 2026-12-22: частичное совпадение — не упоминание;
-		// пустой/пробельный ник выключает подсветку полностью.
-		use super::is_mention_token;
-
-		assert!(!is_mention_token("@povlyfan", "povly"), "подстрока ника");
-		assert!(!is_mention_token("@", "povly"), "голый @");
-		assert!(!is_mention_token("@povly", ""), "пустой ник");
-		assert!(!is_mention_token("@povly", "   "), "пробельный ник");
-		assert!(!is_mention_token("не_ник", "povly"), "обычное слово");
 	}
 
 	#[test]

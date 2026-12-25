@@ -213,3 +213,27 @@ html, body {
 /* Авто-скрытие (опция стиля): таймер ставит .hiding, DOM чистит
    transitionend + страховка по таймеру. */
 .msg.hiding { opacity: 0; transition: opacity 500ms ease-out; }
+/* Реплай-цитата (план goodgame-chat C2): приглушённая строка над телом,
+   как в веб-чате VK / chat_panel приложения. */
+.reply-quote {
+	display: block;
+	font-size: 0.85em;
+	color: var(--ov-muted, #9a9db2);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	max-width: 100%;
+}
+.reply-quote.deleted { font-style: italic; opacity: 0.8; }
+.reply-quote.clickable { cursor: pointer; }
+.reply-quote.clickable:hover { text-decoration: underline; }
+
+/* Подсветка родителя после клика по цитате (зеркало reply_flash приложения). */
+@keyframes reply-flash-bg {
+	0%, 60% { background: rgba(145, 70, 255, 0.28); }
+	100% { background: transparent; }
+}
+.msg.reply-flash { animation: reply-flash-bg 1.6s ease-out; }
+
+/* Упоминание своего канала (план goodgame-chat C4) — акцент, как в приложении. */
+.body .mention { color: var(--ov-accent, #9146FF); font-weight: 600; }

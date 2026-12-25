@@ -133,6 +133,11 @@ pub(crate) struct ServerState {
 	history: Mutex<VecDeque<Arc<ChatMessageView>>>,
 	/// Карта активных связей `(платформа, канал) → online`.
 	statuses: Mutex<HashMap<(crate::chat::models::Platform, String), bool>>,
+	/// Логины подключённых Twitch-каналов — ключи упоминаний для
+	/// разметки сегментов payload (план goodgame-chat C4; паритет
+	/// `ChatRenderPrefs.mention_nicks` приложения). Обновляется в
+	/// `run_pump` из Status-событий.
+	mention_nicks: Mutex<Vec<String>>,
 	/// Вход шины событий от UI-pump (Task 5); keepalive-приёмник —
 	/// чтобы `send` не давал Err до старта pump-задачи (тесты).
 	event_tx: broadcast::Sender<OverlayEvent>,
@@ -164,6 +169,7 @@ impl ServerState {
 			palette_cache: Mutex::new(HashMap::new()),
 			history: Mutex::new(VecDeque::new()),
 			statuses: Mutex::new(HashMap::new()),
+			mention_nicks: Mutex::new(Vec::new()),
 			event_tx,
 			_event_keepalive: keepalive,
 			http: reqwest::Client::new(),
@@ -185,6 +191,7 @@ impl ServerState {
 				event = event_rx.recv() => match event {
 					Ok(OverlayEvent::Message(view)) => {
 						let scale = self.prefs.lock().unwrap().style.emote_scale;
+						let mention_nicks = self.mention_nicks.lock().unwrap().clone();
 						{
 							let mut history = self.history.lock().unwrap();
 							history.push_back(Arc::clone(&view));
@@ -193,7 +200,7 @@ impl ServerState {
 							}
 						}
 						let _ = self.push_tx.send(OverlayPush::Message {
-							message: OverlayMessage::from_view(&view, scale),
+							message: OverlayMessage::from_view(&view, scale, &mention_nicks),
 						});
 					}
 					Ok(OverlayEvent::Status {
@@ -336,6 +343,7 @@ async fn ws_conn(state: Arc<ServerState>, mut socket: WebSocket) {
 		let prefs = state.prefs.lock().unwrap();
 		(prefs.style.clone(), prefs.style.emote_scale)
 	};
+	let mention_nicks = state.mention_nicks.lock().unwrap().clone();
 	let init = OverlayPush::Init {
 		palette: Some(palette_for(&state, &style)),
 		style,
@@ -344,7 +352,7 @@ async fn ws_conn(state: Arc<ServerState>, mut socket: WebSocket) {
 			.lock()
 			.unwrap()
 			.iter()
-			.map(|view| OverlayMessage::from_view(view, scale))
+			.map(|view| OverlayMessage::from_view(view, scale, &mention_nicks))
 			.collect(),
 		statuses: state
 			.statuses

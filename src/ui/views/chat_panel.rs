@@ -8,10 +8,10 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use futures::FutureExt as _;
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::*;
-use futures::FutureExt as _;
 use rust_i18n::t;
 
 use crate::app::{EmoteGlobal, TokioGlobal};
@@ -25,6 +25,10 @@ use crate::state::SuperChatChip;
 use crate::ui::main::BaseRender;
 use crate::ui::view_models::Tab;
 use gpui_kit::component::theme::ThemeColor;
+
+/// Колбэк клика по реплай-цитате: (parent_id, window, app) →
+/// скролл к родителю и подсветка (зеркало reply_flash).
+type QuoteClickFn = Rc<dyn Fn(Option<&str>, &mut Window, &mut App)>;
 
 /// Цвета панели, снятые с активной темы (`cx.theme().colors`) —
 /// панель не ходит в тему сама, чтобы оставаться чистой функцией.
@@ -86,9 +90,7 @@ pub fn messages_list(
 	// счётчик строк скроллера синхронизируется по ней же в ui/main —
 	// рассинхрон фильтров = паника индексов (репорт 2026-12-24).
 	let indices: Rc<Vec<usize>> = Rc::new(crate::ui::view_models::visible_indices(
-		&snapshot,
-		tab,
-		hide_bots,
+		&snapshot, tab, hide_bots,
 	));
 
 	if indices.is_empty() {
@@ -149,58 +151,60 @@ pub fn messages_list(
 	// Клик по цитате (запрос 2026-12-24): скролл к родительскому
 	// сообщению и подсветка на 2 с. Родителя нет в истории (старше 3000
 	// или до старта приложения) — тихо ничего не делаем.
-	let on_quote_click: Rc<dyn Fn(Option<&str>, &mut Window, &mut App)> = {
+	let on_quote_click: QuoteClickFn = {
 		let snapshot = Rc::clone(&snapshot);
 		let indices = Rc::clone(&indices);
 		let scroller = scroller.clone();
 		let root = root.clone();
-		Rc::new(move |parent_id: Option<&str>, _window: &mut Window, cx: &mut App| {
-			let Some(parent_id) = parent_id else {
-				return;
-			};
-			// Родитель ищем с конца: чаще всего недавний.
-			let Some(target_ix) = snapshot
-				.iter()
-				.rposition(|m| m.message_id.as_deref() == Some(parent_id))
-			else {
-				return;
-			};
-			let Some(row) = indices.iter().position(|&ix| ix == target_ix) else {
-				return;
-			};
-			let view_id = snapshot[target_ix].id;
-			scroller.update(cx, |s, s_cx| {
-				s.scroll_to_item(row, s_cx);
-			});
-			let Some(root) = root.upgrade() else {
-				return;
-			};
-			// Подсветка строки на 2 с: поколение не даёт старому таймеру
-			// снять подсветку нового клика. (`gen` — зарезервированное
-			// слово edition 2024, потому `generation`.)
-			let generation = root.read(cx).reply_flash_gen.wrapping_add(1);
-			root.update(cx, |r, rcx| {
-				r.reply_flash = Some(view_id);
-				r.reply_flash_gen = generation;
-				rcx.notify();
-			});
-			cx.spawn(async move |cx| {
-				let timer = cx
-					.update(|app| {
-						app.background_executor()
-							.timer(std::time::Duration::from_secs(2))
-					})
-					.fuse();
-				timer.await;
-				let _ = root.update(cx, |r, rcx| {
-					if r.reply_flash_gen == generation {
-						r.reply_flash = None;
-						rcx.notify();
-					}
+		Rc::new(
+			move |parent_id: Option<&str>, _window: &mut Window, cx: &mut App| {
+				let Some(parent_id) = parent_id else {
+					return;
+				};
+				// Родитель ищем с конца: чаще всего недавний.
+				let Some(target_ix) = snapshot
+					.iter()
+					.rposition(|m| m.message_id.as_deref() == Some(parent_id))
+				else {
+					return;
+				};
+				let Some(row) = indices.iter().position(|&ix| ix == target_ix) else {
+					return;
+				};
+				let view_id = snapshot[target_ix].id;
+				scroller.update(cx, |s, s_cx| {
+					s.scroll_to_item(row, s_cx);
 				});
-			})
-			.detach();
-		})
+				let Some(root) = root.upgrade() else {
+					return;
+				};
+				// Подсветка строки на 2 с: поколение не даёт старому таймеру
+				// снять подсветку нового клика. (`gen` — зарезервированное
+				// слово edition 2024, потому `generation`.)
+				let generation = root.read(cx).reply_flash_gen.wrapping_add(1);
+				root.update(cx, |r, rcx| {
+					r.reply_flash = Some(view_id);
+					r.reply_flash_gen = generation;
+					rcx.notify();
+				});
+				cx.spawn(async move |cx| {
+					let timer = cx
+						.update(|app| {
+							app.background_executor()
+								.timer(std::time::Duration::from_secs(2))
+						})
+						.fuse();
+					timer.await;
+					root.update(cx, |r, rcx| {
+						if r.reply_flash_gen == generation {
+							r.reply_flash = None;
+							rcx.notify();
+						}
+					});
+				})
+				.detach();
+			},
+		)
 	};
 	MessageScroller::new("messages", scroller.clone(), move |ix, window, cx| {
 		let images = cx.global::<EmoteGlobal>().images.clone();
@@ -241,7 +245,7 @@ fn message_row(
 	cx: &mut App,
 	images: &Arc<ImageCache>,
 	flash: bool,
-	on_quote_click: Option<Rc<dyn Fn(Option<&str>, &mut Window, &mut App)>>,
+	on_quote_click: Option<QuoteClickFn>,
 ) -> Div {
 	let author_color = message
 		.color
@@ -366,9 +370,10 @@ fn message_row(
 	// Цитата ответа (запрос 2026-12-24 «ответ на кого-то как на твиче»):
 	// приглушённая строка над текстом — реплай VK (`parent`); клик —
 	// скролл к родителю + подсветка (запрос 2026-12-24).
-	let quote = message.reply.as_ref().map(|reply| {
-		reply_quote(message.id, reply, colors, on_quote_click.as_ref())
-	});
+	let quote = message
+		.reply
+		.as_ref()
+		.map(|reply| reply_quote(message.id, reply, colors, on_quote_click.as_ref()));
 	let content = div()
 		.flex()
 		.flex_col()
@@ -455,7 +460,7 @@ fn reply_quote(
 	message_id: usize,
 	reply: &ReplyContext,
 	colors: &PanelColors,
-	on_click: Option<&Rc<dyn Fn(Option<&str>, &mut Window, &mut App)>>,
+	on_click: Option<&QuoteClickFn>,
 ) -> AnyElement {
 	let body = if reply.deleted {
 		t!("chat.reply.deleted").to_string()
@@ -1389,10 +1394,7 @@ fn badge_cache_id(url: &str) -> String {
 	// Query (VK `?change_time=…`) не участвует ни в сегментах, ни в хэше.
 	let path = url.split('?').next().unwrap_or(url);
 	let looks_like_uuid = |segment: &str| {
-		segment.len() == 36
-			&& segment
-				.chars()
-				.all(|c| c.is_ascii_hexdigit() || c == '-')
+		segment.len() == 36 && segment.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
 	};
 	if let Some(candidate) = path.rsplit('/').find(|segment| looks_like_uuid(segment)) {
 		return candidate.to_owned();
@@ -1436,6 +1438,10 @@ mod tests {
 	use super::badge_cache_id;
 	use gpui_kit::{Hsla, rgb};
 	use rust_i18n::t;
+
+	/// Колбэк клика по реплай-цитате: (parent_id, window, app) →
+	/// скролл к родителю и подсветка (зеркало reply_flash).
+	type QuoteClickFn = super::QuoteClickFn;
 
 	#[test]
 	fn subscriber_role_title_uses_months_over_version() {

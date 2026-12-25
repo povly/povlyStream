@@ -49,14 +49,14 @@
 	// гугла»): SystemUi/Arial системные — CDN не трогаем; для остальных
 	// лениво вставляем <link> выбранного семейства (веса 400/700).
 	const GOOGLE_FONTS = {
-		Roboto: '[REDACTED]@400;700',
-		OpenSans: 'Open+[REDACTED]@400;700',
-		Inter: '[REDACTED]@400;700',
-		Montserrat: '[REDACTED]@400;700',
-		'JetBrains Mono': 'JetBrains+[REDACTED]@400;700',
-		Unbounded: '[REDACTED]@400;700',
-		Nunito: '[REDACTED]@400;700',
-		Oswald: '[REDACTED]@400;700',
+		Roboto: 'Roboto:wght@400;700',
+		OpenSans: 'Open+Sans:wght@400;700',
+		Inter: 'Inter:wght@400;700',
+		Montserrat: 'Montserrat:wght@400;700',
+		'JetBrains Mono': 'JetBrains+Mono:wght@400;700',
+		Unbounded: 'Unbounded:wght@400;700',
+		Nunito: 'Nunito:wght@400;700',
+		Oswald: 'Oswald:wght@400;700',
 	};
 	const loadedFonts = new Set();
 	function ensureFont(family) {
@@ -205,7 +205,17 @@
 		prune();
 	}
 
+	let hiddenBots = 0;
 	function renderMessage(payload) {
+		// «Не показывать бота» (паритет с настройкой приложения, план C1):
+		// та же эвристика — «bot» в нике; системные строки не фильтруем.
+		if (style.hide_bots && !payload.system && (payload.author || '').toLowerCase().includes('bot')) {
+			hiddenBots++;
+			if (hiddenBots === 1 || hiddenBots % 25 === 0) {
+				console.debug('[overlay] скрыто сообщений ботов:', hiddenBots);
+			}
+			return;
+		}
 		payload._born = payload._born || Date.now();
 		rendered.push(payload);
 		buildRow(payload);
@@ -299,10 +309,33 @@
 			} else {
 				const span = document.createElement('span');
 				span.textContent = seg.text;
+				if (seg.mention) span.className = 'mention';
 				body.appendChild(span);
 			}
 		}
 		content.appendChild(body);
+
+		// Реплай-цитата над текстом (план C2, как в приложении);
+		// клик по ней скроллит к родителю и подсвечивает его.
+		if (payload.reply) {
+			const r = payload.reply;
+			const q = document.createElement('span');
+			q.className = 'reply-quote' + (r.deleted ? ' deleted' : (r.parent_id ? ' clickable' : ''));
+			q.textContent = r.deleted
+				? (r.deleted_label || 'Сообщение удалено')
+				: '@' + (r.author || '') + ': ' + (r.text || '');
+			if (r.parent_id && !r.deleted) {
+				q.addEventListener('click', () => {
+					const parent = chatEl.querySelector('[data-message-id="' + CSS.escape(r.parent_id) + '"]');
+					if (parent) {
+						parent.scrollIntoView({ block: 'center', behavior: 'smooth' });
+						parent.classList.add('reply-flash');
+						setTimeout(() => parent.classList.remove('reply-flash'), 1600);
+					}
+				});
+			}
+			content.insertBefore(q, body);
+		}
 		el.appendChild(content);
 
 		// Плашки хайлайтов — flex-сосед контента справа сверху
@@ -334,6 +367,23 @@
 			const oldest = live.shift();
 			hideNow(oldest);
 		}
+	}
+
+	// Удаление по platform-message-id: и из DOM, и из rendered
+	// (перерисовка по смене стиля не воскрешает удалённое).
+	function dropById(messageId) {
+		if (!messageId) return;
+		let removed = 0;
+		for (let i = rendered.length - 1; i >= 0; i--) {
+			if (rendered[i].message_id === messageId) {
+				rendered.splice(i, 1);
+				removed++;
+			}
+		}
+		for (const el of [...chatEl.children]) {
+			if (el.dataset.messageId === messageId) hideNow(el);
+		}
+		if (removed) console.debug('[overlay] удалено строк:', removed);
 	}
 
 	function hideNow(el) {
@@ -396,6 +446,11 @@
 			case 'status':
 				// v1: статусы не рисуем; кадр игнорируем (карта активных
 				// каналов пригодится фильтру в будущих версиях).
+				break;
+			case 'delete':
+				// Удаление модератором (Twitch CLEARMSG, Kick) — строка
+				// уходит с экрана, паритет с приложением (план C3).
+				dropById(push.message_id);
 				break;
 			default:
 				break;
@@ -471,7 +526,14 @@
 				emoteSeg(2), emoteSeg(3), emoteSeg(4),
 			],
 		}));
-		renderMessage(base('vk', 'ВкЛайвГость', 'Монохромный режим проверяется выбором в редакторе', {}));
+		renderMessage(base('vk', 'ВкЛайвГость', 'Монохромный режим проверяется выбором в редакторе', { message_id: 'demo-vk-mono' }));
+		renderMessage(base('vk', 'ОтвечаЮщий', 'А это ответ — клик по цитате скроллит к родителю и подсвечивает его', {
+			message_id: 'demo-vk-reply',
+			reply: { author: 'ВкЛайвГость', text: 'Монохромный режим проверяется выбором в редакторе', deleted: false, parent_id: 'demo-vk-mono' },
+		}));
+		renderMessage(base('twitch', 'ЦитатаУдалена', 'обычное сообщение', {
+			reply: { author: 'КтоТоТам', text: '', deleted: true, deleted_label: 'Сообщение удалено' },
+		}));
 		renderMessage(Object.assign(base('youtube', 'ЩедрыйЗритель', 'Держи суперчат!'), {
 			superchat: { amount: '500 ₽', color: 0xFF0033 },
 		}));
