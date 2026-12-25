@@ -320,6 +320,99 @@ fn map_native_emotes(raw_text: &str, emotes: &[twitch_irc::message::Emote]) -> V
 		.collect()
 }
 
+/// Giphy-гифки в сообщениях (7TV/Giphy, план goodgame-chat D): 7TV
+/// отправляет в чат обычную ссылку Giphy и рисует её гифкой у себя —
+/// по IRC до нас доходит только текст. Выделяем ссылку в `NativeEmote`
+/// с прямым URL (`media.giphy.com/media/<id>/giphy.gif`, живая проба —
+/// 200 image/gif; детали и форматы — `docs/research/twitch-giphy-messages.md`).
+/// Рендер gif уже поддержан (вендор-патч gpui / `<img>` оверлея).
+fn annotate_giphy_gifs(raw_text: &str, mut native: Vec<NativeEmote>) -> Vec<NativeEmote> {
+	const GIFS_MARK: &str = "giphy.com/gifs/";
+	const MEDIA_MARK: &str = ".giphy.com/media/";
+	let shift = raw_text.chars().take_while(|c| c.is_whitespace()).count();
+	let trimmed_len = raw_text.trim().chars().count();
+
+	let lower = raw_text.to_ascii_lowercase();
+	let mut hits: Vec<(usize, usize, String)> = Vec::new(); // (byte_start, byte_end, id)
+	for (mark, is_media) in [(GIFS_MARK, false), (MEDIA_MARK, true)] {
+		let mut from = 0;
+		while let Some(rel) = lower[from..].find(mark) {
+			let mark_start = from + rel;
+			// Начало ссылки: назад до whitespace (захватываем схему/хост).
+			let url_start = raw_text[..mark_start]
+				.char_indices()
+				.rev()
+				.find(|(_, c)| c.is_whitespace())
+				.map(|(i, _)| i + 1)
+				.unwrap_or(0);
+			// Конец ссылки: вперёд до whitespace; хвостовая пунктуация — срез.
+			let mut url_end = raw_text[mark_start..]
+				.find(|c: char| c.is_whitespace())
+				.map(|rel| mark_start + rel)
+				.unwrap_or(raw_text.len());
+			while url_end > url_start
+				&& raw_text[..url_end]
+					.chars()
+					.last()
+					.is_some_and(|c| c.is_ascii_punctuation())
+			{
+				url_end -= 1;
+			}
+			let token = &raw_text[url_start..url_end];
+			// id: media — сегмент после "/media/" до "/"; gifs — после
+			// "gifs/" до "/", затем хвост после последнего '-'.
+			let id = if is_media {
+				token
+					.split("/media/")
+					.nth(1)
+					.and_then(|rest| rest.split(['/', '?']).next())
+					.unwrap_or("")
+			} else {
+				token
+					.split("gifs/")
+					.nth(1)
+					.unwrap_or("")
+					.split(['/', '?'])
+					.next()
+					.unwrap_or("")
+					.rsplit('-')
+					.next()
+					.unwrap_or("")
+			};
+			if !id.is_empty() {
+				hits.push((url_start, url_end, id.to_owned()));
+			}
+			from = mark_start + mark.len();
+		}
+	}
+	// Порядок + дедуп пересекающихся (одна ссылка может совпасть обоими
+	// маркерами — media-ссылка содержит только media-маркер, но страховка
+	// от дублей не помешает).
+	hits.sort_by_key(|(s, _, _)| *s);
+	hits.dedup_by(|a, b| a.0 == b.0);
+	for (byte_start, byte_end, id) in hits {
+		let start = raw_text[..byte_start].chars().count().saturating_sub(shift);
+		let end = (raw_text[..byte_end].chars().count()).min(trimmed_len);
+		let direct = format!("https://media.giphy.com/media/{id}/giphy.gif");
+		match NativeEmote::new("GIF", start, end.max(start + 1)).map(|emote| emote.with_url(direct))
+		{
+			Ok(emote) => {
+				tracing::debug!(
+					id = %emote.id,
+					start = emote.start,
+					end = emote.end,
+					"[twitch.transport] giphy-гифка аннотирована"
+				);
+				native.push(emote);
+			}
+			Err(err) => {
+				tracing::debug!("[twitch.transport] giphy-аннотация пропущена: {err}");
+			}
+		}
+	}
+	native
+}
+
 /// `TwitchUserBasics` + бейджи + цвет → доменный `Author`.
 fn author_from_twitch(
 	user: &TwitchUserBasics,
@@ -345,7 +438,10 @@ fn server_message_to_event(msg: ServerMessage) -> Option<ChatEvent> {
 			// бейджей — бейджи двигаются в author_from_twitch.
 			let highlights = map_highlights(&m.source, m.bits);
 			let author = author_from_twitch(&m.sender, m.badges, &m.badge_info, m.name_color);
-			let native = map_native_emotes(&m.message_text, &m.emotes);
+			let native = annotate_giphy_gifs(
+				&m.message_text,
+				map_native_emotes(&m.message_text, &m.emotes),
+			);
 			let channel_id = m.channel_id.clone();
 			// Task 17: id сообщения — ключ CLEARMSG-удалений.
 			let message_id = Some(m.message_id.clone());
@@ -889,5 +985,75 @@ mod tests {
 	fn message_error_is_displayable() {
 		let err = MessageError::TooLong(501);
 		assert!(err.to_string().contains("501"));
+	}
+	#[test]
+	fn giphy_page_url_with_slug_annotates_trailing_id() {
+		// Формат страницы: /gifs/<slug>-<id> — id после последнего дефиса;
+		// диапазон покрывает всю ссылку, включая схему.
+		let text = "смотри https://giphy.com/gifs/8-bit-love-pac-man-hkqefnFjn2MWVl6xvq ржака";
+		let native = annotate_giphy_gifs(text, Vec::new());
+		assert_eq!(native.len(), 1, "одна ссылка — одна аннотация");
+		let emote = &native[0];
+		assert_eq!(emote.id, "GIF");
+		let url = emote.urls.get(&1).expect("прямой URL");
+		assert_eq!(
+			url,
+			"https://media.giphy.com/media/hkqefnFjn2MWVl6xvq/giphy.gif"
+		);
+		let url_text = "https://giphy.com/gifs/8-bit-love-pac-man-hkqefnFjn2MWVl6xvq";
+		assert_eq!(emote.start, "смотри ".chars().count());
+		assert_eq!(emote.end, emote.start + url_text.chars().count());
+	}
+
+	#[test]
+	fn giphy_media_url_annotates_full_token() {
+		// media-хост с query — id после /media/, токен до whitespace целиком.
+		let text = "https://media3.giphy.com/media/hkqefnFjn2MWVl6xvq/giphy.gif?cid=abc ржака";
+		let native = annotate_giphy_gifs(text, Vec::new());
+		assert_eq!(native.len(), 1);
+		assert_eq!(
+			native[0].urls.get(&1).expect("url"),
+			"https://media.giphy.com/media/hkqefnFjn2MWVl6xvq/giphy.gif"
+		);
+		let token_len = "https://media3.giphy.com/media/hkqefnFjn2MWVl6xvq/giphy.gif?cid=abc"
+			.chars()
+			.count();
+		assert_eq!(native[0].start, 0);
+		assert_eq!(native[0].end, token_len);
+	}
+
+	#[test]
+	fn giphy_bare_id_and_leading_whitespace() {
+		// Голый id без slug-а; ведущие пробелы сдвигаются (паритет
+		// map_native_emotes: домен обрезает края).
+		let text = "   https://giphy.com/gifs/hkqefnFjn2MWVl6xvq";
+		let native = annotate_giphy_gifs(text, Vec::new());
+		assert_eq!(native.len(), 1);
+		assert_eq!(native[0].start, 0, "сдвиг на ведущие пробелы");
+		assert_eq!(
+			native[0]
+				.urls
+				.get(&1)
+				.expect("url")
+				.contains("hkqefnFjn2MWVl6xvq"),
+			true
+		);
+	}
+
+	#[test]
+	fn non_giphy_message_is_untouched() {
+		assert!(annotate_giphy_gifs("просто текст", Vec::new()).is_empty());
+		assert!(annotate_giphy_gifs("https://example.com/gifs/abc", Vec::new()).is_empty());
+		assert!(annotate_giphy_gifs("", Vec::new()).is_empty());
+	}
+
+	#[test]
+	fn giphy_whole_message_is_the_gif() {
+		// «бывает в сообщении просто гифка» — текст целиком ссылка.
+		let text = "https://giphy.com/gifs/hkqefnFjn2MWVl6xvq";
+		let native = annotate_giphy_gifs(text, Vec::new());
+		assert_eq!(native.len(), 1);
+		assert_eq!(native[0].start, 0);
+		assert_eq!(native[0].end, text.chars().count());
 	}
 }
