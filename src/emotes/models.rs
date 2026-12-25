@@ -52,6 +52,10 @@ pub enum Provider {
 	Bttv,
 	SevenTv,
 	Ffz,
+	/// Родные смайлы GoodGame: `global.json` (общие + канальные),
+	/// png/gif по полям img/img_big/img_gif (план goodgame-chat,
+	/// Task B1). Ключ канального набора — числовой channel_id GG.
+	GoodGame,
 	/// Платформенные эмодзи с прямым URL (YouTube runs, Kick emotes) —
 	/// без REST-провайдера; URL приходит в аннотации сообщения
 	/// (решение пользователя 2026-12-18: «смайлики в сообщениях»).
@@ -66,6 +70,7 @@ impl Provider {
 			Self::Bttv => "bttv",
 			Self::SevenTv => "7tv",
 			Self::Ffz => "ffz",
+			Self::GoodGame => "goodgame",
 			Self::Native => "native",
 		}
 	}
@@ -73,7 +78,7 @@ impl Provider {
 
 /// Область набора смайлов: глобальный провайдерский или канальный.
 /// Ключ канала — Twitch user id: по нему адресуют канальные наборы
-/// все три провайдера (см. `docs/integrations.md` §6).
+/// все три провайдера (см. `docs/integrations.md` §7).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum EmoteScope {
 	Global,

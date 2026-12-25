@@ -13,7 +13,7 @@ use crate::chat::models::{
 use crate::emotes::tokenize::{EmoteDictionary, MessageSegment, segment_with_native};
 use crate::twitch::eventsub::SuspiciousStatus;
 use crate::ui::platforms::{LinkState, Platform};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -141,6 +141,10 @@ pub struct AppState {
 	/// Каналы, чей user id узнан впервые и ещё не загружен (drain-очередь
 	/// для pump'а, Task 15.7).
 	pending_channel_ids: Vec<String>,
+	/// Каналы GoodGame, чей числовой channel_id уже в очереди канальных
+	/// наборов (план goodgame-chat, Task B1; дедуп, чтобы не спамить
+	/// очередь на каждом сообщении).
+	gg_channel_ids: HashSet<String>,
 	/// Статусы «подозрительных» зрителей Twitch из EventSub (Task 18):
 	/// флаги Twitch (low-trust, ban evasion, bans в связанных каналах).
 	/// Ключ — Twitch user id; заполняется pump'ом EventSub-задачи.
@@ -169,6 +173,7 @@ impl AppState {
 			pruned_total: 0,
 			twitch_channel_ids: HashMap::new(),
 			pending_channel_ids: Vec::new(),
+			gg_channel_ids: HashSet::new(),
 			suspicious: HashMap::new(),
 			badge_sets_global: Vec::new(),
 			badge_sets_channel: HashMap::new(),
@@ -555,6 +560,20 @@ impl AppState {
 							"[app.state] канал в очереди канальных наборов"
 						);
 					}
+				}
+
+				// GoodGame: числовой channel_id из кадра — в очередь канальных
+				// наборов (GG-смайлы, план goodgame-chat B1). BTTV/7TV/FFZ по
+				// этому ключу получат 404 → пустой набор (штатный путь).
+				if m.platform() == Platform::GoodGame
+					&& let Some(channel_id) = m.channel_id()
+					&& self.gg_channel_ids.insert(channel_id.to_owned())
+				{
+					self.pending_channel_ids.push(channel_id.to_owned());
+					tracing::debug!(
+						channel_id,
+						"[app.state] GG-канал в очереди канальных наборов"
+					);
 				}
 
 				// Task 18: картинки бейджей автора — резолв против кеша

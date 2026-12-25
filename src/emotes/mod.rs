@@ -1,13 +1,14 @@
 //! Модуль кастомных смайлов: доменные модели, порт провайдера,
 //! двухуровневый кеш (память + диск) и токенизация сообщений.
 //!
-//! Провайдеры (BTTV/7TV/FFZ) реализуют трейт [`EmoteProvider`];
+//! Провайдеры (BTTV/7TV/FFZ/GoodGame) реализуют трейт [`EmoteProvider`];
 //! UI-рендер работает только с моделями, [`EmoteCache`] и словарём
 //! [`EmoteDictionary`] — без HTTP-деталей конкретных API.
 
 pub mod bttv;
 pub mod cache;
 pub mod ffz;
+pub mod goodgame;
 pub mod images;
 pub mod models;
 pub mod provider;

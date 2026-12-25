@@ -16,6 +16,7 @@ use crate::chat::hub::{Backoff, ChatHub};
 use crate::emotes::bttv::BttvProvider;
 use crate::emotes::cache::EmoteCache;
 use crate::emotes::ffz::FfzProvider;
+use crate::emotes::goodgame::GoodGameProvider;
 use crate::emotes::images::ImageCache;
 use crate::emotes::provider::EmoteProvider;
 use crate::emotes::seventv::SevenTvProvider;
@@ -96,6 +97,7 @@ fn emote_global(http: &reqwest::Client) -> EmoteGlobal {
 		Arc::new(BttvProvider::with_client(http.clone())),
 		Arc::new(SevenTvProvider::with_client(http.clone())),
 		Arc::new(FfzProvider::with_client(http.clone())),
+		Arc::new(GoodGameProvider::with_client(http.clone())),
 	];
 	tracing::debug!(
 		count = providers.len(),

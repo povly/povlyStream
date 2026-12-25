@@ -41,9 +41,18 @@ struct MemoryEntry {
 	set: EmoteSet,
 }
 
-/// Конверт дискового формата: набор + время загрузки (unix, секунды).
+/// Версия дискового формата. Поднимается при изменении **содержимого**
+/// наборов, чтобы старые записи отбрасывались, а не обслуживались
+/// (2026-12-25 → v2: коды смайлов GoodGame обёрнуты в двоеточия
+/// «:имя:» — записи v1 с голыми кодами рисовали «: смайлик :»).
+const DISK_FORMAT: u32 = 2;
+
+/// Конверт дискового формата: версия + время загрузки (unix, секунды) + набор.
 #[derive(Serialize, Deserialize)]
 struct CachedSet {
+	/// Отсутствует в записях v1 — default даёт 0, не равный DISK_FORMAT → промах.
+	#[serde(default)]
+	format: u32,
 	fetched_at_unix: u64,
 	set: EmoteSet,
 }
@@ -187,6 +196,7 @@ impl EmoteCache {
 		};
 		let path = self.set_path(root, provider, set.scope());
 		let cached = CachedSet {
+			format: DISK_FORMAT,
 			fetched_at_unix: unix_now(),
 			set: set.clone(),
 		};
@@ -330,11 +340,26 @@ impl EmoteCache {
 				tracing::warn!(
 					path = %path.display(),
 					%err,
-					"[emotes.cache] повреждённый файл кеша — пропущен"
+					"[emotes.cache] повреждённый/чужой-формат файл кеша — пропущен и удалён"
 				);
+				// Кеш перегенерируемый: битый файл (обрыв записи, чужой
+				// формат, запись v1 без конверта) — мусор, а не данные.
+				let _ = fs::remove_file(&path);
 				return None;
 			}
 		};
+
+		if cached.format != DISK_FORMAT {
+			// Запись старого формата (v1 и ниже) — содержимое наборов могло
+			// измениться: считаем промахом и убираем файл, чтобы мусор не копился.
+			tracing::debug!(
+				path = %path.display(),
+				format = cached.format,
+				"[emotes.cache] устаревший формат записи — отброшен"
+			);
+			let _ = fs::remove_file(&path);
+			return None;
+		}
 
 		if unix_now().saturating_sub(cached.fetched_at_unix) >= self.ttl.as_secs() {
 			tracing::debug!(path = %path.display(), "[emotes.cache] дисковая запись устарела");
@@ -490,6 +515,29 @@ mod tests {
 
 		assert!(cache.get(Provider::Bttv, &EmoteScope::Global).is_none());
 		assert!(!expected_path(&root, Provider::Bttv, &EmoteScope::Global).exists());
+
+		let _ = fs::remove_dir_all(&root);
+	}
+
+	#[test]
+	fn old_format_disk_entry_is_a_miss() {
+		// Запись v1 (без конверта-версии, голый EmoteSet) — содержимое
+		// наборов могло измениться: промах + файл убран (план goodgame-chat:
+		// коды GG сменились на «:имя:» — старый кеш рисовал «: смайлик :»).
+		let root = temp_root("old-format");
+		let path = expected_path(&root, Provider::GoodGame, &EmoteScope::Global);
+		if let Some(parent) = path.parent() {
+			fs::create_dir_all(parent).expect("каталог кеша создан");
+		}
+		let legacy = serde_json::to_string(&test_set()).expect("v1-набор сериализован");
+		fs::write(&path, legacy).expect("v1-файл записан");
+
+		let cache = EmoteCache::new().with_root(root.clone());
+		assert!(
+			cache.get(Provider::GoodGame, &EmoteScope::Global).is_none(),
+			"запись без версии формата — промах"
+		);
+		assert!(!path.exists(), "устаревший файл удалён");
 
 		let _ = fs::remove_dir_all(&root);
 	}
