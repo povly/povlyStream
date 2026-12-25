@@ -80,7 +80,7 @@ povly-stream/
 | Документ | Путь | Описание |
 |----------|------|----------|
 | README | `README.md` | Лендинг: что это, сборка/запуск, `RUST_LOG`, токены, ссылки на доки |
-| Ресёрч API | `docs/research/` | заметки исследований: чужие чат-API (Twitch GQL, Kick, VK) |
+| Ресёрч API | `docs/research/` | заметки исследований: чужие чат-API (Twitch GQL, Kick, VK); обзор донат/OBS/бот-интеграций (`integrations-survey.md`) |
 | Интеграции | `docs/integrations.md` | API платформ (Twitch/YouTube/Kick/VK), смайлы, пакеты |
 | Смайлы | `docs/emotes.md` | Архитектура модуля смайлов, вендор-патчи gpui, CPU/RAM-оптимизации |
 | Справочник gpui-kit | `docs/gpui-kit.md` | API и возможности gpui-kit (сверено с 1.0.0) |
@@ -99,6 +99,7 @@ povly-stream/
 | `AGENTS.md` | Этот файл — структурная карта проекта для агентов |
 | `.ai-factory/DESCRIPTION.md` | Описание стека, паттернов и состояния проекта |
 | `.ai-factory/ARCHITECTURE.md` | Архитектурные правила: Structured Modules, границы модулей и зависимости |
+| `.ai-factory/ROADMAP.md` | Идеи и планы будущих фаз: интеграции (токены, бот, баллы, донаты, OBS) + read-only-бэклог |
 | `.ai-factory/rules/base.md` | Базовые конвенции кода проекта |
 
 ## Правила для агентов
