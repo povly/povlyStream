@@ -23,7 +23,6 @@ use gpui_kit::component::{
 use gpui_kit::*;
 use rust_i18n::t;
 
-use crate::app::TokioGlobal;
 use crate::infrastructure::updater;
 use crate::overlay::server::{OverlayGlobal, ServerStatus};
 use crate::ui::theme;
@@ -109,7 +108,7 @@ impl Render for SettingsView {
 			None => {
 				let entity = cx.new(|cx| InputState::new(window, cx));
 				entity.update(cx, |state, cx| {
-					state.set_value(&overlay_port.to_string(), window, cx)
+					state.set_value(overlay_port.to_string(), window, cx)
 				});
 				self.overlay_port_input = Some(entity.clone());
 				entity
@@ -359,7 +358,10 @@ impl Render for SettingsView {
 						),
 					)
 				} else {
-					(NotificationType::Warning, t!("settings.logging.rust_log_override"))
+					(
+						NotificationType::Warning,
+						t!("settings.logging.rust_log_override"),
+					)
 				};
 				window.push_notification((kind, message), cx);
 				// Switch управляемый: перерисовать с новым состоянием.
@@ -391,7 +393,7 @@ impl Render for SettingsView {
 		];
 		let mut contacts_list = div().flex().flex_col().gap_px();
 		for (index, (label, url)) in contacts.iter().enumerate() {
-			let label = (*label).to_owned();
+			let label = label.to_string();
 			let url = (*url).to_owned();
 			contacts_list = contacts_list.child(
 				div()
@@ -411,38 +413,10 @@ impl Render for SettingsView {
 			);
 		}
 
-		// Настройки чата (запрос 2026-12-22): размер текста сообщений.
+		// Настройки чата: фильтр ботов. Стилевое (шрифты/размер/тема) —
+		// в редакторе оверлея; дублировать не нужно (решение 2026-12-25).
 		// Ник для упоминаний не настраивается (фидбек 2026-12-22) —
 		// выводится автоматически из подключённых Twitch-каналов.
-		let current_size = cx
-			.global::<crate::ui::preferences::ChatPrefsGlobal>()
-			.prefs
-			.read(cx)
-			.text_size;
-		let mut chat_size_row = div().flex().flex_row().gap_1().items_center();
-		for size in crate::ui::preferences::ChatTextSize::ALL {
-			let size_label = match size {
-				crate::ui::preferences::ChatTextSize::Small => t!("settings.chat.size.small"),
-				crate::ui::preferences::ChatTextSize::Normal => t!("settings.chat.size.normal"),
-				crate::ui::preferences::ChatTextSize::Large => t!("settings.chat.size.large"),
-			};
-			// Активный размер помечаем галочкой в тексте — контраст
-			// кнопок не трогаем (тема сама различает primary/secondary).
-			let label = if size == current_size {
-				format!("✓ {size_label}")
-			} else {
-				size_label.to_string()
-			};
-			chat_size_row = chat_size_row.child(
-				Button::new(format!("chat-size-{:?}", size))
-					.label(label)
-					.on_click(move |_, _, cx| {
-						crate::ui::preferences::update_global(cx, |prefs| {
-							prefs.text_size = size;
-						});
-					}),
-			);
-		}
 		// Скрывать ботов (запрос 2026-12-24): строки авторов с «bot» в
 		// логине/имени прячутся целиком (chat.json, применяется сразу).
 		let hide_bots = cx
@@ -450,34 +424,29 @@ impl Render for SettingsView {
 			.prefs
 			.read(cx)
 			.hide_bots;
-		let hide_bots_switch = Switch::new("chat-hide-bots")
-			.checked(hide_bots)
-			.on_click(move |checked, _, cx| {
-				tracing::info!("[ui.settings] скрывать ботов: {checked}");
-				crate::ui::preferences::update_global(cx, |prefs| {
-					prefs.hide_bots = *checked;
+		let hide_bots_switch =
+			Switch::new("chat-hide-bots")
+				.checked(hide_bots)
+				.on_click(move |checked, _, cx| {
+					tracing::info!("[ui.settings] скрывать ботов: {checked}");
+					crate::ui::preferences::update_global(cx, |prefs| {
+						prefs.hide_bots = *checked;
+					});
 				});
-			});
 
-		let chat_section = div()
-			.flex()
-			.flex_col()
-			.gap_1()
-			.child(div().text_color(muted).child(t!("settings.chat.text_size")))
-			.child(chat_size_row)
-			.child(
-				div()
-					.flex()
-					.flex_row()
-					.items_center()
-					.gap_2()
-					.child(hide_bots_switch)
-					.child(
-						div()
-							.text_color(muted)
-							.child(t!("settings.chat.hide_bots_hint")),
-					),
-			);
+		let chat_section = div().flex().flex_col().gap_1().child(
+			div()
+				.flex()
+				.flex_row()
+				.items_center()
+				.gap_2()
+				.child(hide_bots_switch)
+				.child(
+					div()
+						.text_color(muted)
+						.child(t!("settings.chat.hide_bots_hint")),
+				),
+		);
 
 		// Обновления (infrastructure/updater.rs): проверка по кнопке и
 		// установка с учётом способа установки — portable: самообновление,
@@ -688,7 +657,7 @@ impl Render for SettingsView {
 													NotificationType::Success,
 													t!("settings.updater.package_manager_done"),
 												);
-												let _ = cx.update(|app| {
+												cx.update(|app| {
 													view.update(app, |s, s_cx| {
 														s.update_busy = false;
 														s.latest_version = None;
@@ -732,7 +701,7 @@ impl Render for SettingsView {
 														));
 													}
 												}
-												let _ = cx.update(|app| {
+												cx.update(|app| {
 													view.update(app, |s, s_cx| {
 														s.update_busy = false;
 														s_cx.notify();
@@ -749,7 +718,7 @@ impl Render for SettingsView {
 														err = join_err
 													),
 												);
-												let _ = cx.update(|app| {
+												cx.update(|app| {
 													view.update(app, |s, s_cx| {
 														s.update_busy = false;
 														s_cx.notify();
@@ -795,7 +764,7 @@ impl Render for SettingsView {
 										NotificationType::Error,
 										t!("settings.updater.failed", err = err),
 									);
-									let _ = cx.update(|app| {
+									cx.update(|app| {
 										view.update(app, |s, s_cx| {
 											s.update_busy = false;
 											s_cx.notify();
@@ -813,7 +782,7 @@ impl Render for SettingsView {
 										NotificationType::Error,
 										t!("settings.updater.download_task_aborted"),
 									);
-									let _ = cx.update(|app| {
+									cx.update(|app| {
 										view.update(app, |s, s_cx| {
 											s.update_busy = false;
 											s_cx.notify();
@@ -836,7 +805,7 @@ impl Render for SettingsView {
 											NotificationType::Success,
 											t!("settings.updater.installer_started"),
 										);
-										let _ = cx.update(|app| app.quit());
+										cx.update(|app| app.quit());
 									}
 									_ => {
 										notify_window(
@@ -845,7 +814,7 @@ impl Render for SettingsView {
 											NotificationType::Error,
 											t!("settings.updater.installer_failed"),
 										);
-										let _ = cx.update(|app| {
+										cx.update(|app| {
 											view.update(app, |s, s_cx| {
 												s.update_busy = false;
 												s_cx.notify();
@@ -869,7 +838,7 @@ impl Render for SettingsView {
 											NotificationType::Success,
 											t!("settings.updater.installed_restart"),
 										);
-										let _ = cx.update(|app| app.quit());
+										cx.update(|app| app.quit());
 									}
 									Ok(Err(err)) => {
 										tracing::warn!(
@@ -881,7 +850,7 @@ impl Render for SettingsView {
 											NotificationType::Error,
 											t!("settings.updater.install_failed", err = err),
 										);
-										let _ = cx.update(|app| {
+										cx.update(|app| {
 											view.update(app, |s, s_cx| {
 												s.update_busy = false;
 												s_cx.notify();
@@ -895,7 +864,7 @@ impl Render for SettingsView {
 											NotificationType::Error,
 											t!("settings.updater.install_task_aborted", err = err),
 										);
-										let _ = cx.update(|app| {
+										cx.update(|app| {
 											view.update(app, |s, s_cx| {
 												s.update_busy = false;
 												s_cx.notify();
@@ -1001,9 +970,7 @@ impl Render for SettingsView {
 									.gap_2()
 									.child(logging_switch)
 									.child(
-										div()
-											.text_color(muted)
-											.child(t!("settings.logging.hint")),
+										div().text_color(muted).child(t!("settings.logging.hint")),
 									),
 							)
 							.child(

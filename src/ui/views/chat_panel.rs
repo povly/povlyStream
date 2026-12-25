@@ -612,7 +612,7 @@ pub(crate) fn message_body(
 		// gpui — φ ≈ 1.618 × кегль, строки казались раздутыми; 1.0 —
 		// плотно, но хвосты букв (р, у, д) не наезжают на соседнюю строку.
 		.line_height(relative(1.0))
-		.text_size(px(chat_prefs.text_px))
+		.text_size(px(crate::ui::preferences::CHAT_TEXT_PX))
 		.text_color(colors.foreground);
 
 	// В сообщении есть чир (bits > 0, запрос 2026-12-22): токены

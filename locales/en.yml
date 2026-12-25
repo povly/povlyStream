@@ -175,11 +175,6 @@ settings:
   theme:
     dark_switch: "Dark theme"
   chat:
-    text_size: "Message text size"
-    size:
-      small: "Small"
-      normal: "Normal"
-      large: "Large"
     hide_bots_hint: "Hide bots in chat (nightbot, streamelements etc. — «bot» in nick)"
   overlay:
     status_listening: "✅ Running: http://127.0.0.1:%{port}"

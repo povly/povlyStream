@@ -175,11 +175,6 @@ settings:
   theme:
     dark_switch: "Тёмная тема"
   chat:
-    text_size: "Размер текста сообщений"
-    size:
-      small: "Маленький"
-      normal: "Обычный"
-      large: "Крупный"
     hide_bots_hint: "Скрывать ботов в чате (nightbot, streamelements и т.п. — «bot» в нике)"
   overlay:
     status_listening: "✅ Работает: http://127.0.0.1:%{port}"
@@ -195,7 +190,7 @@ settings:
     port_invalid: "Порт должен быть числом 1024–65535"
     editor_hint: "В OBS добавь источник «Браузер» с этим адресом"
   section:
-    chat: "Чат — упоминания и размер текста (сохраняется в chat.json)"
+    chat: "Чат — упоминания и фильтр ботов (сохраняется в chat.json)"
     overlay: "OBS-оверлей — чат на сцену (overlay.json: порт, редактор)"
     themes: "Тема оформления — наборы из каталога конфига (povly-stream/themes)"
     updates: "Обновления — текущая версия %{version} (проверка при старте и по кнопке)"
