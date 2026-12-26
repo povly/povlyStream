@@ -94,7 +94,8 @@ pub fn init() {
 			let applied = unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, threshold_bytes) };
 			// Установка порога также отключает dynamic adjustment (man mallopt).
 			let _ = unsafe { libc::mallopt(libc::M_TOP_PAD, TOP_PAD_KB * 1024) };
-			tracing::info!("[malloc] mmap-порог {kb} КБ ({threshold_bytes} Б), top-pad {} КБ (динамический порог glibc отключён, applied={applied})", TOP_PAD_KB * 1024);
+			let top_pad_bytes = TOP_PAD_KB * 1024;
+			tracing::info!("[malloc] mmap-порог {kb} КБ ({threshold_bytes} Б), top-pad {TOP_PAD_KB} КБ ({top_pad_bytes} Б) (динамический порог glibc отключён, applied={applied})");
 		}
 		None => tracing::info!("[malloc] mmap-порог не тронут — динамическое поведение glibc (POVLY_MMAP_THRESHOLD_KB=0)"),
 	}
