@@ -58,6 +58,10 @@ rust-i18n = "4"
 # страницы Browser Source. Bind только 127.0.0.1; ws — фид сообщений.
 axum = { version = "0.8", features = ["ws"] }
 
+# Ф5.4 (M4): mallopt(M_ARENA_MAX) + malloc_trim — glibc-вызовы (man 3 mallopt).
+# Гейт gnu: musl этих символов не имеет, Windows/macOS не затрагивает.
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+libc = "0.2"
 
 [build-dependencies]
 # Windows: иконка + VERSIONINFO в exe (build.rs → packaging/windows/*.rc).

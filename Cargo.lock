@@ -5379,6 +5379,7 @@ dependencies = [
  "gpui-kit",
  "gpui_http_client",
  "http",
+ "libc",
  "log",
  "mimalloc",
  "native-tls",

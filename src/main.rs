@@ -30,6 +30,11 @@ fn main() {
 
 	crate::ui::locale::restore();
 	infrastructure::logging::init();
+	// Ф5.4 (M4): Linux/glibc — лимит арен (M_ARENA_MAX, дефолт 2,
+	// override POVLY_MALLOC_ARENA_MAX) и malloc_trim раз в минуту.
+	// До спавна воркеров gpui/tokio: mallopt действует на будущие арены.
+	#[cfg(all(target_os = "linux", target_env = "gnu"))]
+	infrastructure::malloc_tune::init();
 	tracing::info!(
 		"[app.init] запуск povly-stream v{}",
 		env!("CARGO_PKG_VERSION")
