@@ -303,6 +303,94 @@ impl AppState {
 		self.pruned_total
 	}
 
+	/// JSON-снимок состояния для отладки (Ф9.1): журнал сообщений и
+	/// метаданные — пользователь присылает файл из «Настроек →
+	/// Диагностика», когда «не те данные». Сборка через `json!` БЕЗ
+	/// derive Serialize: дамп — одноразовый путь, ripple derive по
+	/// моделям чата не нужен. Секретов в state нет (токены живут в
+	/// конфигах, не здесь) — файл безопасно отправлять для разбора.
+	pub fn debug_dump(&self) -> serde_json::Value {
+		let journal: Vec<serde_json::Value> = self
+			.snapshot
+			.iter()
+			.map(|message| {
+				serde_json::json!({
+					"id": message.id,
+					"platform": message.platform.label(),
+					"channel": message.channel,
+					"author_login": message.author_login,
+					"author_display": message.author,
+					"author_id": message.author_id.as_deref(),
+					"color": message.color.as_deref(),
+					"text": message.text,
+					"message_id": message.message_id.as_deref(),
+					"badges": message
+						.badges
+						.iter()
+						.map(|badge| {
+							serde_json::json!({
+								"kind": badge.kind.to_string(),
+								"image_url":
+									badge.image.as_ref().map(|image| image.url.as_str()),
+								"image_title":
+									badge.image.as_ref().map(|image| image.title.as_str()),
+								"version": badge.version,
+								"months": badge.months,
+							})
+						})
+						.collect::<Vec<_>>(),
+					"highlights": message
+						.highlights
+						.iter()
+						.map(Self::highlight_tag)
+						.collect::<Vec<_>>(),
+					"has_reply": message.reply.is_some(),
+					"reply_nick": message
+						.reply
+						.as_ref()
+						.map(|reply| reply.author.as_str()),
+					"native_emotes_count": message.native_emotes.len(),
+				})
+			})
+			.collect();
+
+		// Статусы связей по всем платформам (метки — как в UI) и счётчики
+		// метаданных: урезанная история и карта suspicious важны для
+		// разборов «почему строка пропала».
+		let links: serde_json::Map<String, serde_json::Value> = Platform::ALL
+			.iter()
+			.copied()
+			.map(|platform| {
+				(
+					platform.label().to_owned(),
+					serde_json::Value::String(self.links[platform.index()].label()),
+				)
+			})
+			.collect();
+
+		serde_json::json!({
+			"journal": journal,
+			"total": self.snapshot.len(),
+			"pruned_total": self.pruned_total,
+			"links": links,
+			"suspicious_count": self.suspicious.len(),
+			"generated_at": std::time::SystemTime::now()
+				.duration_since(std::time::UNIX_EPOCH)
+				.map_or(0, |d| d.as_secs()),
+		})
+	}
+
+	/// Стабильные теги highlight'ов для дампа (Ф9.1): машинные строки,
+	/// не локализованные плашки чата — дамп grep'ает разработчик.
+	fn highlight_tag(highlight: &MessageHighlight) -> String {
+		match highlight {
+			MessageHighlight::FirstMessage => "first_message".to_owned(),
+			MessageHighlight::ReturningChatter => "returning_chatter".to_owned(),
+			MessageHighlight::Cheer { bits } => format!("cheer:{bits}"),
+			MessageHighlight::Reward => "reward".to_owned(),
+		}
+	}
+
 	/// Строка суперчата (Task 20): автор, плашка суммы с цветом уровня
 	/// и текст сообщения. Структура идёт отдельным полем вью `superchat`:
 	/// рендер строит плашку вместо серой системной строки.
@@ -1045,6 +1133,60 @@ mod tests {
 		assert_eq!(old[0].text, "первое", "старый снапшот не мутируется");
 		assert_eq!(app_state.snapshot.len(), 2, "свежий снапшот растёт");
 		assert_eq!(app_state.snapshot[1].text, "второе");
+	}
+
+	#[test]
+	fn debug_dump_contains_journal_and_meta() {
+		// Ф9.3: дамп собирается из фактической структуры ChatMessageView —
+		// у Kick-строки с бейджами все поля на месте, метаданные согласованы
+		// с журналом (total, pruned_total, статусы связей).
+		let mut app_state = AppState::new();
+		let author = Author {
+			id: "42".to_owned(),
+			login: "subuser".to_owned(),
+			display: "SubUser".to_owned(),
+			badges: vec![sub_badge("12")],
+			color: None,
+		};
+		app_state.apply(ChatEvent::Message(
+			ChatMessage::new(Platform::Kick, "xqc", author, "привет")
+				.unwrap()
+				.with_highlights(vec![MessageHighlight::FirstMessage]),
+		));
+		app_state.apply(ChatEvent::Message(
+			ChatMessage::new(
+				Platform::Twitch,
+				"povly",
+				Author {
+					id: "7".to_owned(),
+					login: "viewer".to_owned(),
+					display: String::new(),
+					badges: Vec::new(),
+					color: None,
+				},
+				"и тебе",
+			)
+			.unwrap(),
+		));
+
+		let dump = app_state.debug_dump();
+		let journal = dump["journal"].as_array().expect("журнал в дампе");
+		assert_eq!(journal.len(), 2, "оба сообщения в дампе");
+		let first = &journal[0];
+		assert_eq!(first["platform"], "Kick", "платформа — метка");
+		assert_eq!(first["text"], "привет", "текст целиком");
+		let badges = first["badges"].as_array().expect("бейджи в дампе");
+		assert!(!badges.is_empty(), "бейджи автора не пусты");
+		assert_eq!(badges[0]["kind"], "subscriber", "тип бейджа — Display");
+		assert_eq!(first["highlights"][0], "first_message", "тег highlight'а");
+		assert_eq!(dump["total"], 2, "метаданные: всего строк");
+		assert_eq!(dump["pruned_total"], 0, "метаданные: урезано с головы");
+		assert!(
+			dump["links"]
+				.as_object()
+				.is_some_and(|links| links.values().all(|state| state.is_string())),
+			"статусы всех платформ — строки"
+		);
 	}
 
 	fn sub_badge(version: &str) -> crate::chat::models::Badge {

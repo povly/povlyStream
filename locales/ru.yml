@@ -221,6 +221,9 @@ settings:
     journal: "Сообщений в журнале: %{value}"
     mb: "%{value} МБ"
     na: "н/д"
+    export_state: "Экспорт состояния (debug)"
+    export_state_done: "Состояние экспортировано: %{path}"
+    export_state_failed: "Не удалось экспортировать состояние: %{err}"
   contacts:
     issues: "GitHub Issues — сообщить о проблеме"
     telegram: "Telegram — связаться с автором"

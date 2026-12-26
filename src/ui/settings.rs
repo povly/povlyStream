@@ -337,6 +337,70 @@ impl Render for SettingsView {
 				},
 			);
 
+		// Экспорт состояния (Ф9.2): JSON-снимок журнала и статусов в
+		// `<data>/povly-stream/dumps/state-<unixstamp>.json` — файл
+		// присылается для разбора, когда «не те данные». Поведение
+		// приложения не меняется: кнопка ТОЛЬКО пишет файл, никаких
+		// автоматических дампов. Каталог данных недоступен — WARN и
+		// клик ничего не делает (gpui-kit Button без disabled-состояния,
+		// паттерн «молча выйти» — как пустой канал в connect.rs).
+		let export_state_button = Button::new("export-state")
+			.label(t!("settings.diagnostics.export_state"))
+			.on_click(move |_, window, cx| {
+				let Some(data_dir) = crate::infrastructure::paths::data_dir() else {
+					tracing::warn!(
+						"[diagnostics] экспорт состояния не удался: каталог данных недоступен"
+					);
+					return;
+				};
+				let Some(global) = cx.try_global::<crate::state::StateGlobal>() else {
+					tracing::warn!(
+						"[diagnostics] экспорт состояния не удался: состояние недоступно"
+					);
+					return;
+				};
+				let dump = global.state.read(cx).debug_dump();
+				let dumps_dir = data_dir.join("dumps");
+				let stamp = std::time::SystemTime::now()
+					.duration_since(std::time::UNIX_EPOCH)
+					.map_or(0, |d| d.as_secs());
+				let path = dumps_dir.join(format!("state-{stamp}.json"));
+				let json = serde_json::to_string_pretty(&dump).unwrap_or_else(|_| dump.to_string());
+				let written =
+					std::fs::create_dir_all(&dumps_dir).and_then(|()| std::fs::write(&path, json));
+				match written {
+					Ok(()) => {
+						tracing::info!(
+							path = %path.display(),
+							"[diagnostics] состояние экспортировано в файл"
+						);
+						window.push_notification(
+							(
+								NotificationType::Success,
+								t!(
+									"settings.diagnostics.export_state_done",
+									path = path.display()
+								),
+							),
+							cx,
+						);
+					}
+					Err(err) => {
+						tracing::warn!(
+							path = %path.display(),
+							"[diagnostics] экспорт состояния не удался: {err}"
+						);
+						window.push_notification(
+							(
+								NotificationType::Error,
+								t!("settings.diagnostics.export_state_failed", err = err),
+							),
+							cx,
+						);
+					}
+				}
+			});
+
 		// Переключатель логирования (запрос 2026-12-24: «логи — только при
 		// разборе багов»): уровень меняется на лету (reload-фильтр), без
 		// перезапуска; `RUST_LOG` перекрывает свитч — тогда уведомление.
@@ -1026,6 +1090,7 @@ impl Render for SettingsView {
 									),
 							)
 							.child(diagnostics_rows)
+							.child(export_state_button)
 							.child(
 								div()
 									.text_color(muted)

@@ -196,6 +196,11 @@ UI-кнопка → hub.connect(key, factory)        hub.disconnect(key)        
   (`chat.json`). Смена лимита — `preferences::apply_cache_budgets`: бюджет
   декодированных кадров движка перекрывается на лету
   (`gpui_kit::set_image_cache_budget_bytes`), дисковый кеш подрезается по mtime.
+- **Экспорт состояния (debug)**: кнопка в разделе «Диагностика» пишет JSON-снимок
+  `AppState::debug_dump()` (журнал сообщений с бейджами/хайлайтами/реплаями +
+  статусы связей и счётчики) в `<data>/povly-stream/dumps/state-<unixstamp>.json` —
+  файл присылается для разбора, когда «не те данные»; только по клику, никаких
+  автоматических дампов.
 - **Helix-токен (досье)**: секция ввода скрыта (решение 2026-12-19);
   учётные данные читаются при старте из `<config>/povly-stream/twitch.json`.
   Значение **никогда не логируется**; сохранение — `HelixGlobal::set_credentials` +
