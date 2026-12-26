@@ -962,7 +962,8 @@ mod tests {
 					url: "https://badges.example/sub.png".to_owned(),
 					title: "Sub".to_owned(),
 				}),
-			}],
+			}]
+			.into(),
 			superchat: Some(SuperChatChip {
 				amount: "5 ₽".to_owned(),
 				color: 0xFF0033,
@@ -1079,7 +1080,7 @@ mod tests {
 			system: false,
 			accent: false,
 			message_id: Some("vk-2".to_owned()),
-			badges: Vec::new(),
+			badges: Vec::new().into(),
 			superchat: None,
 			highlights: Vec::new(),
 			reply,

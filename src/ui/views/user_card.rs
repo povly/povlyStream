@@ -230,6 +230,10 @@ impl Render for UserCardView {
 		// не строк: карточка открывается на каждый клик по нику (запрос
 		// 2026-12-19: история со смайлами и ссылками — полные сообщения,
 		// рендер через общий message_body чата).
+		// Снапшот истории на момент рендера — БЕЗ cx.observe (Ф3.10,
+		// осознанный выбор): карточка открывается кликом по нику и
+		// показывает статичную историю; подписка дёргала бы карточку
+		// на каждое сообщение чата. Обновление — при следующем рендере.
 		let history: Vec<std::sync::Arc<crate::state::ChatMessageView>> = {
 			let state = self.state.read(cx);
 			state
@@ -244,15 +248,16 @@ impl Render for UserCardView {
 		let images = cx.global::<crate::app::EmoteGlobal>().images.clone();
 
 		// Бейджи зрителя (Task 18): из последнего его сообщения — иконки
-		// с картинками, где набор разрешён; Twitch-only.
-		let viewer_badges: Vec<Badge> = if self.platform == Platform::Twitch {
+		// с картинками, где набор разрешён; Twitch-only. Arc-клон — без
+		// копирования Vec на кадр (Ф3.10).
+		let viewer_badges: std::sync::Arc<Vec<Badge>> = if self.platform == Platform::Twitch {
 			history
 				.iter()
 				.find(|m| !m.badges.is_empty())
-				.map(|m| m.badges.clone())
+				.map(|m| std::sync::Arc::clone(&m.badges))
 				.unwrap_or_default()
 		} else {
-			Vec::new()
+			std::sync::Arc::default()
 		};
 		let badges_row = if viewer_badges.is_empty() {
 			None

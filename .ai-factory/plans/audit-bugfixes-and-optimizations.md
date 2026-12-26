@@ -146,7 +146,7 @@ Meaning preservation: PASS — находки аудита перенесены 
 - [x] **Ф3.8.** images.rs:367-385 — запись гифки в spawn_blocking/tokio::fs.
 - [x] **Ф3.9.** emotes bttv/ffz/7tv: ретраи загрузки наборов (паттерн
   ImageCache::download, 3 попытки) — после Ф4.1 (общий http_util).
-- [ ] **Ф3.10.** user_card: подписка на state (cx.observe) либо явный
+- [x] **Ф3.10.** user_card: подписка на state (cx.observe) либо явный
   снапшот с комментарием; badges.clone() → Arc.
 - [ ] **Ф3.11.** settings.rs:808,841 — установка после закрытия окна:
   уведомление через главное окно (поведение согласовать с пользователем

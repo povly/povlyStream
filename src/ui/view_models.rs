@@ -193,7 +193,7 @@ mod tests {
 			system: false,
 			accent: false,
 			message_id: None,
-			badges: Vec::new(),
+			badges: Vec::new().into(),
 			superchat: None,
 			highlights: Vec::new(),
 			reply: None,

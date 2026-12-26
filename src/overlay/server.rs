@@ -867,7 +867,7 @@ mod tests {
 			system: false,
 			accent: false,
 			message_id: Some("tw-1".to_owned()),
-			badges: Vec::new(),
+			badges: Vec::new().into(),
 			superchat: None,
 			highlights: Vec::new(),
 			reply: None,

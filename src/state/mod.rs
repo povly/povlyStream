@@ -70,7 +70,10 @@ pub struct ChatMessageView {
 	pub message_id: Option<String>,
 	/// Бейджи автора с картинками/тултипами, разрешёнными по кешу
 	/// наборов платформы (Task 18); пусто у системных сообщений.
-	pub badges: Vec<Badge>,
+	/// Arc<Vec> — карточка зрителя берёт их без клона Vec на кадр
+	/// (Ф3.10), а ленивый резолв картинок истории пишет через
+	/// Arc::make_mut (внутренняя мутация при шаринге — клон).
+	pub badges: std::sync::Arc<Vec<Badge>>,
 	/// Плашка суперчата (Task 20): сумма + цвет уровня; `None` — обычная
 	/// или системная строка.
 	pub superchat: Option<SuperChatChip>,
@@ -287,7 +290,7 @@ impl AppState {
 			time: ChatMessageView::now_hhmm(),
 			system,
 			accent,
-			badges,
+			badges: badges.into(),
 			superchat: None,
 			highlights,
 			message_id,
@@ -340,7 +343,7 @@ impl AppState {
 			system: false,
 			accent: true,
 			message_id: None,
-			badges: Vec::new(),
+			badges: Vec::new().into(),
 			superchat: Some(SuperChatChip { amount, color }),
 			highlights: Vec::new(),
 			reply: None,
@@ -500,8 +503,11 @@ impl AppState {
 		let resolved = fixes.len();
 		let journal = Rc::make_mut(&mut self.snapshot);
 		for fix in fixes {
-			Arc::make_mut(&mut journal[fix.message_ix]).badges[fix.badge_ix].image =
-				Some(fix.image);
+			// Ф3.10: бейджи во вьюхе за Arc<Vec> — внутренняя мутация
+			// через make_mut (шаринг клонируется только при конфликте).
+			let view = Arc::make_mut(&mut journal[fix.message_ix]);
+			let badges = Arc::make_mut(&mut view.badges);
+			badges[fix.badge_ix].image = Some(fix.image);
 		}
 		tracing::debug!(resolved, "[app.state] бейджи истории разрешены");
 	}
@@ -817,7 +823,7 @@ mod tests {
 			id: "1".to_owned(),
 			login: "viewer".to_owned(),
 			display: String::new(),
-			badges: Vec::new(),
+			badges: Vec::new().into(),
 			color: None,
 		};
 		app_state.apply(ChatEvent::Message(
@@ -914,7 +920,7 @@ mod tests {
 			id: "42".to_owned(),
 			login: "viewer".to_owned(),
 			display: "Viewer".to_owned(),
-			badges: Vec::new(),
+			badges: Vec::new().into(),
 			color: None,
 		};
 
@@ -1025,7 +1031,7 @@ mod tests {
 			id: "1".to_owned(),
 			login: "viewer".to_owned(),
 			display: String::new(),
-			badges: Vec::new(),
+			badges: Vec::new().into(),
 			color: None,
 		};
 		app_state.apply(ChatEvent::Message(
