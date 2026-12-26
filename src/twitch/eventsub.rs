@@ -58,7 +58,8 @@ type WsStream = futures::stream::SplitStream<
 /// проверено 2026-12-11). keepalive 30с — пульс заметить рано.
 const EVENTSUB_URL: &str = "wss://eventsub.wss.twitch.tv/ws?keepalive_timeout_seconds=30";
 /// Базовый URL Helix (POST подписок).
-const HELIX_BASE: &str = "https://api.twitch.tv/helix";
+// Ф4.8: единая константа — реэкспорт из helix.rs.
+use crate::twitch::helix::HELIX_BASE;
 /// Тип подписки: сообщение помеченного зрителя (несёт `shared_ban_channel_ids`).
 const TYPE_MESSAGE: &str = "channel.suspicious_user.message";
 /// Тип подписки: смена статуса зрителя.

@@ -32,6 +32,7 @@ use crate::chat::models::{
 	ReplyContext,
 };
 use crate::chat::transport::{ChatTransport, TransportError};
+use crate::infrastructure::ws::{FrameOrTimeout, next_frame_with_watchdog};
 
 /// REST-база публичного API VK Видео Live.
 const API_BASE: &str = "https://api.live.vkvideo.ru/v1";
@@ -67,33 +68,6 @@ const INACTIVITY_TIMEOUT: Duration = Duration::from_secs(90);
 /// Таймаут одного кадра в хендшейке (B3): молчащий сервер больше не
 /// вешает подключение навсегда (образец — kick).
 const HANDSHAKE_FRAME_TIMEOUT: Duration = Duration::from_secs(15);
-
-/// Исход чтения кадра с watchdog (Task 3).
-enum FrameOrTimeout {
-	Frame(Result<WsMessage, tokio_tungstenite::tungstenite::Error>),
-	/// Поток закрыт сервером.
-	Closed,
-	/// Тишина дольше порога — соединение мёртвое.
-	Timeout,
-}
-
-/// Чтение следующего кадра WS с watchdog неактивности (Task 3):
-/// тишина дольше timeout — не блокируемся навсегда.
-async fn next_frame_with_watchdog<S>(stream: &mut S, timeout: Duration) -> FrameOrTimeout
-where
-	S: futures::Stream<Item = Result<WsMessage, tokio_tungstenite::tungstenite::Error>> + Unpin,
-{
-	match tokio::time::timeout(timeout, stream.next()).await {
-		Ok(Some(frame)) => FrameOrTimeout::Frame(frame),
-		Ok(None) => FrameOrTimeout::Closed,
-		Err(_elapsed) => {
-			tracing::warn!(
-				"[vk.transport] нет кадров {timeout:?} — watchdog неактивности, обрываем связь"
-			);
-			FrameOrTimeout::Timeout
-		}
-	}
-}
 
 /// Подключённое состояние.
 struct Connected {
@@ -1000,15 +974,37 @@ fn map_message(data: &VkMessageData, slug: &str) -> Result<ChatEvent, String> {
 		return Err("приватное сообщение — пропущено".to_owned());
 	}
 	let (text, emotes) = render_blocks(&data.data);
-	let mut message = ChatMessage::new(Platform::VkLive, slug, data.author.author(), &text)
-		.map_err(|err| format!("модель отбраковала сообщение: {err}"))?;
+	finish_message(
+		slug,
+		data.author.author(),
+		&text,
+		emotes,
+		data.id.map(|id| id.to_string()),
+		data.parent.as_ref().and_then(map_reply_v1),
+		"сообщение",
+	)
+}
+
+/// Общий хвост мапперов v1/v8 (Ф4.8): сборка `ChatMessage` с
+/// платформенным id, реплаем и смайлами.
+fn finish_message(
+	slug: &str,
+	author: Author,
+	text: &str,
+	emotes: Vec<NativeEmote>,
+	id: Option<String>,
+	reply: Option<ReplyContext>,
+	label: &str,
+) -> Result<ChatEvent, String> {
+	let mut message = ChatMessage::new(Platform::VkLive, slug, author, text)
+		.map_err(|err| format!("модель отбраковала {label}: {err}"))?;
 	// Платформенный id (репорт 2026-12-24): клик по цитате находит
-	// родителя в истории; удалений у VK нет — сCLEARMSG не конфликтует.
-	if let Some(id) = data.id {
-		message = message.with_id(id.to_string());
+	// родителя в истории; удалений у VK нет — с CLEARMSG не конфликтует.
+	if let Some(id) = id {
+		message = message.with_id(id);
 	}
 	// Ответ на сообщение (запрос 2026-12-24): цитата родителя над текстом.
-	if let Some(reply) = data.parent.as_ref().and_then(map_reply_v1) {
+	if let Some(reply) = reply {
 		message = message.with_reply(Some(reply));
 	}
 	if !emotes.is_empty() {
@@ -1265,21 +1261,15 @@ fn map_message_v8(data: &VkMessageV8Data, slug: &str) -> Result<ChatEvent, Strin
 			badges: Vec::new(),
 			color: None,
 		});
-	let mut chat_message = ChatMessage::new(Platform::VkLive, slug, author, &text)
-		.map_err(|err| format!("модель отбраковала v8-сообщение: {err}"))?;
-	// Платформенный id (репорт 2026-12-24): клик по цитате находит
-	// родителя в истории.
-	if let Some(id) = message.id.clone() {
-		chat_message = chat_message.with_id(id);
-	}
-	// Ответ на сообщение (запрос 2026-12-24): цитата родителя над текстом.
-	if let Some(reply) = message.parent.as_ref().and_then(map_reply_v8) {
-		chat_message = chat_message.with_reply(Some(reply));
-	}
-	if !emotes.is_empty() {
-		chat_message = chat_message.with_native_emotes(emotes);
-	}
-	Ok(ChatEvent::Message(chat_message))
+	finish_message(
+		slug,
+		author,
+		&text,
+		emotes,
+		message.id.clone(),
+		message.parent.as_ref().and_then(map_reply_v8),
+		"v8-сообщение",
+	)
 }
 /// Статус стрима (`stream_online_status`, Task 14): live + зрители.
 /// Payload прямо в event или в вложенном data (контракт VK расширяется)
@@ -1375,24 +1365,29 @@ impl ChatTransport for VkChatTransport {
 
 			// Task 3: watchdog неактивности — тишина дольше порога считается
 			// мёртвым соединением; обрыв вернёт None → хаб переподключит с backoff.
-			let message =
-				match next_frame_with_watchdog(&mut state.stream, INACTIVITY_TIMEOUT).await {
-					FrameOrTimeout::Frame(Ok(message)) => message,
-					FrameOrTimeout::Frame(Err(err)) => {
-						tracing::error!("[vk.transport] обрыв WS: {err}");
-						self.connected = None;
-						return None;
-					}
-					FrameOrTimeout::Closed => {
-						tracing::warn!("[vk.transport] поток WS закрыт");
-						self.connected = None;
-						return None;
-					}
-					FrameOrTimeout::Timeout => {
-						self.connected = None;
-						return None;
-					}
-				};
+			let message = match next_frame_with_watchdog(
+				&mut state.stream,
+				INACTIVITY_TIMEOUT,
+				"vk.transport",
+			)
+			.await
+			{
+				FrameOrTimeout::Frame(Ok(message)) => message,
+				FrameOrTimeout::Frame(Err(err)) => {
+					tracing::error!("[vk.transport] обрыв WS: {err}");
+					self.connected = None;
+					return None;
+				}
+				FrameOrTimeout::Closed => {
+					tracing::warn!("[vk.transport] поток WS закрыт");
+					self.connected = None;
+					return None;
+				}
+				FrameOrTimeout::Timeout => {
+					self.connected = None;
+					return None;
+				}
+			};
 			let WsMessage::Text(text) = message else {
 				continue;
 			};
@@ -2216,7 +2211,7 @@ mod tests {
 			futures::stream::pending::<Result<WsMessage, tokio_tungstenite::tungstenite::Error>>();
 		let started = std::time::Instant::now();
 		assert!(matches!(
-			next_frame_with_watchdog(&mut stream, Duration::from_millis(50)).await,
+			next_frame_with_watchdog(&mut stream, Duration::from_millis(50), "vk.transport").await,
 			FrameOrTimeout::Timeout
 		));
 		assert!(started.elapsed() >= Duration::from_millis(45));
@@ -2227,11 +2222,11 @@ mod tests {
 		// Живой поток: кадры проходят, закрытие — Closed, не Timeout.
 		let mut stream = futures::stream::iter(vec![Ok(WsMessage::text("{}"))]);
 		assert!(matches!(
-			next_frame_with_watchdog(&mut stream, Duration::from_secs(1)).await,
+			next_frame_with_watchdog(&mut stream, Duration::from_secs(1), "vk.transport").await,
 			FrameOrTimeout::Frame(_)
 		));
 		assert!(matches!(
-			next_frame_with_watchdog(&mut stream, Duration::from_secs(1)).await,
+			next_frame_with_watchdog(&mut stream, Duration::from_secs(1), "vk.transport").await,
 			FrameOrTimeout::Closed
 		));
 	}

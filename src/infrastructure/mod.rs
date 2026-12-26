@@ -11,5 +11,6 @@ pub mod paths;
 pub mod process;
 pub mod update_check;
 pub mod updater;
+pub(crate) mod ws;
 
 pub use process::{no_window, no_window_tokio};

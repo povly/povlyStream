@@ -28,7 +28,8 @@ use thiserror::Error;
 use crate::chat::models::{BadgeSet, BadgeVersion};
 
 /// Базовый URL Helix REST API.
-const HELIX_BASE: &str = "https://api.twitch.tv/helix";
+/// Базовый URL Helix — единый для helix.rs и eventsub.rs (Ф4.8).
+pub(crate) const HELIX_BASE: &str = "https://api.twitch.tv/helix";
 /// Имя файла учётных данных внутри `<config_dir>/povly-stream/`.
 const CREDENTIALS_FILE: &str = "twitch.json";
 /// Максимум идентификаторов в одном запросе (доки Helix: `users` — до

@@ -173,7 +173,7 @@ Meaning preservation: PASS — находки аудита перенесены 
   connect.rs передают клон; kick → KickRealtimeApi::with_client,
   goodgame → GoodGameApi::with_client, vk/youtube — with_client.
   TlsConnector кешируемый (kick/transport.rs:973).
-- [ ] **Ф4.8.** Мелочи: HELIX_BASE ×2 → один; watchdog-хелпер GG↔EventSub;
+- [x] **Ф4.8.** Мелочи: HELIX_BASE ×2 → один; watchdog-хелпер GG↔EventSub;
   vk render_v8_blocks (999 vs 1136); chat_panel.rs:576 — убрать дубль
   doc-комментария; задвоенный #[cfg(test)] kick/transport.rs:1601.
 

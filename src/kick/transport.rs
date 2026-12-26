@@ -1580,7 +1580,6 @@ async fn refresh_token(state: &mut Connected) -> bool {
 }
 
 #[cfg(test)]
-#[cfg(test)]
 mod tests {
 	use super::*;
 	use crate::chat::models::BadgeKind;

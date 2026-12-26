@@ -34,6 +34,7 @@ use crate::chat::models::{Author, Badge, BadgeImage, BadgeKind, ChatEvent, ChatM
 use crate::chat::transport::{ChatTransport, TransportError};
 use crate::goodgame::api::{GoodGameApi, GoodGameError};
 use crate::goodgame::models::{Frame, GgJoinData, GgMessageData};
+use crate::infrastructure::ws::{FrameOrTimeout, next_frame_with_watchdog};
 
 /// WS-эндпоинт чата GoodGame (v2; v1 `chat.goodgame.ru/chat/websocket` — deprecated).
 const WS_URL: &str = "wss://chat-1.goodgame.ru/chat2/";
@@ -60,32 +61,6 @@ type WsSink = futures::stream::SplitSink<
 type WsStream = futures::stream::SplitStream<
 	tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
 >;
-
-/// Исход чтения кадра с watchdog.
-enum FrameOrTimeout {
-	Frame(Result<WsMessage, tokio_tungstenite::tungstenite::Error>),
-	/// Поток закрыт сервером.
-	Closed,
-	/// Тишина дольше порога — соединение мёртвое.
-	Timeout,
-}
-
-/// Чтение следующего кадра WS с watchdog неактивности.
-async fn next_frame_with_watchdog<S>(stream: &mut S, timeout: Duration) -> FrameOrTimeout
-where
-	S: futures::Stream<Item = Result<WsMessage, tokio_tungstenite::tungstenite::Error>> + Unpin,
-{
-	match tokio::time::timeout(timeout, stream.next()).await {
-		Ok(Some(frame)) => FrameOrTimeout::Frame(frame),
-		Ok(None) => FrameOrTimeout::Closed,
-		Err(_elapsed) => {
-			tracing::warn!(
-				"[gg.transport] нет кадров {timeout:?} — watchdog неактивности, обрываем связь"
-			);
-			FrameOrTimeout::Timeout
-		}
-	}
-}
 
 /// Подключённое состояние.
 struct Connected {
@@ -602,7 +577,9 @@ impl ChatTransport for GoodGameChatTransport {
 			// H7: клоны key/channel_key сняты с каждого WS-кадра —
 			// borrow в ветках, owned-строка только где действительно
 			// нужна (System-событие).
-			match next_frame_with_watchdog(&mut state.stream, INACTIVITY_TIMEOUT).await {
+			match next_frame_with_watchdog(&mut state.stream, INACTIVITY_TIMEOUT, "gg.transport")
+				.await
+			{
 				FrameOrTimeout::Frame(Ok(WsMessage::Text(text))) => {
 					let Some(parsed) = Frame::parse(&text) else {
 						tracing::debug!("[gg.transport] мусорный кадр — скип");
