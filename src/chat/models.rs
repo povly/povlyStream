@@ -243,17 +243,14 @@ pub(crate) fn badge_cache_id(url: &str) -> String {
 	if let Some(candidate) = path.rsplit('/').find(|segment| looks_like_uuid(segment)) {
 		return candidate.to_owned();
 	}
-	// Прежнее поведение для форматов без uuid: предпоследний сегмент.
-	let candidate = path.rsplit('/').nth(1).unwrap_or(path);
-	let filename_safe = !candidate.is_empty()
-		&& candidate
-			.chars()
-			.all(|c| c.is_ascii_alphanumeric() || c == '-');
-	if filename_safe {
-		candidate.to_owned()
-	} else {
-		format!("badge-{:x}", fnv1a(url))
-	}
+	// Ф4.8-репорт → фикс 2026-12-26: фолбэк «предпоследний сегмент»
+	// давал коллизии — Kick `…/chat/badges/56_<uuid>.png` схлопывался в
+	// «badges», сабы `…/conversion/original-fullsize.png` — в
+	// «conversion»: все уровневые/саб-бейджи делили ОДИН кеш-файл и
+	// перед ником рисовалась картинка первого скачанного бейджа (при
+	// ховере — прямой URL, поэтому там было правильно). Теперь — хэш
+	// URL: уникально и детерминированно.
+	format!("badge-{:x}", fnv1a(url))
 }
 
 /// FNV-1a 64: стабильный хэш для имён файлов кеша.
