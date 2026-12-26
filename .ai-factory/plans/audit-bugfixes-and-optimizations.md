@@ -205,7 +205,7 @@ Meaning preservation: PASS — находки аудита перенесены 
 
 ### Ф6. Документация (обязательный чекпоинт)
 
-- [ ] **Ф6.1.** /aif-docs: docs/src-reference.md — новые infrastructure/
+- [x] **Ф6.1.** /aif-docs: docs/src-reference.md — новые infrastructure/
   paths.rs, http.rs, config.rs; изменённые конструкторы (with_client-пути);
   AGENTS.md — строка infrastructure в дереве; при новых фичах настроек —
   app-guide.md. Синхрон-правила AGENTS.md соблюдены.

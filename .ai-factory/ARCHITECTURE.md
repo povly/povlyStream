@@ -9,7 +9,7 @@
 ## Обоснование выбора
 
 - **Тип проекта:** десктоп-приложение мультичат (gpui-kit + tokio), каркас → ранняя зрелость
-- **Стек:** Rust 2024, gpui-kit 1.1.0 (движок gpui 0.3.0 и платформы gpui_platform_linux/windows 0.3.0 вендорятся с патчами), twitch-irc 6.2.0, reqwest (rustls), tokio-tungstenite 0.30, axum 0.8 (сервер OBS-оверлея)
+- **Стек:** Rust 2024, gpui-kit 1.1.0 (движок gpui 0.3.0 и платформы gpui_platform_linux/windows 0.3.0 вендорятся с патчами), twitch-irc 6.2.0, reqwest 0.13 (`rustls-no-provider`, TLS-провайдер — rustls/ring), tokio-tungstenite 0.30, axum 0.8 (сервер OBS-оверлея); аллокатор mimalloc — опциональная фича
 - **Ключевой фактор:** команда ~1 человек, домен растёт «платформами» → новые платформы добавляются новым адаптером без касания ядра и UI; эволюция к Explicit Architecture по мере усложнения домена
 
 ## Структура папок (реальная)
@@ -27,13 +27,18 @@ src/
 │   ├── models.rs                  # Emote, EmoteSet, Provider, EmoteScope, EmoteError
 │   ├── provider.rs                # порт EmoteProvider
 │   ├── bttv.rs / ffz.rs / seventv.rs  # адаптеры провайдеров (HTTP-контракты API)
-│   ├── cache.rs                   # двухуровневый кеш: память + диск (dirs::cache_dir)
+│   ├── http_util.rs               # общие GET-хелперы провайдеров (ретраи транзиентных сбоев)
+│   ├── cache.rs                   # двухуровневый кеш: память + диск (infrastructure::paths::cache_dir)
 │   ├── tokenize.rs                # словарь и сегментация сообщений (Text/Emote)
-│   └── images.rs                  # загрузка картинок (anyhow)
+│   └── images.rs                  # дисковый кеш картинок: загрузка + дедуп in-flight (InFlightGuard)
 ├── state/                         # AppState (GPUI Entity): сообщения, статусы связей, словарь смайлов
 ├── infrastructure/                # кросс-модульная инфраструктура:
 │   ├── logging.rs                 #   tracing + мост log→tracing (gpui пишет через log)
 │   ├── http_client.rs             #   мост gpui→reqwest (единый HTTP-клиент для UI-картинок)
+│   ├── http.rs                    #   общие UA/таймауты + client_builder (единые HTTP-клиенты)
+│   ├── paths.rs                   #   APP_ID + каталоги конфига/кеша/данных (единая точка)
+│   ├── config.rs                  #   толерантное чтение + атомарная запись JSON-конфигов
+│   ├── ws.rs                      #   watchdog-чтение кадров WS (vk/goodgame)
 │   ├── opener.rs                  #   открытие ссылок в системном браузере
 │   ├── update_check.rs / updater.rs #   проверка и установка обновлений
 │   └── process.rs                 #   спавн дочерних процессов без консольных окон (CREATE_NO_WINDOW, no-op вне Windows)
@@ -88,7 +93,7 @@ src/
 3. **Rich-модели.** Бизнес-правила и ошибки (`thiserror`: `TransportError`, `HubError`, `EmoteError`) живут в моделях/модулях; хаб и задачи — только оркестрация.
 4. **Render не блокируется.** Сеть и тяжёлый парсинг — в tokio-задачах; состояние — GPUI `Entity`, мутации только через `entity.update`; pre-токенизация сообщений при поступлении.
 5. **Минимальный контракт порта.** Жизненные события синтезирует хаб, MVP-ограничения (`send → Unsupported` до авторизации) фиксируются в типах ошибок, а не раздуванием трейта.
-6. **Инфраструктура минимальна.** `infrastructure/` (логирование, HTTP-мост) маленькая и кросс-модульная; доменные типы туда не сваливать.
+6. **Инфраструктура минимальна.** `infrastructure/` (логирование, HTTP-мост, пути, JSON-конфиги, WS-хелперы) маленькая и кросс-модульная; доменные типы туда не сваливать.
 
 ## Примеры кода
 

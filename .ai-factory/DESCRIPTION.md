@@ -18,7 +18,7 @@
 | GoodGame | чат WS v2 (`wss://chat-1.goodgame.ru/chat2/`, гость) + REST-резолв канала + `global.json` смайлы | — |
 | YouTube | innertube live_chat без токена | — |
 | VK Видео Live | Centrifugo v2, анонимное чтение | — |
-| HTTP-клиент | reqwest (rustls) + мост gpui→reqwest (`http_client`, alias `gpui_http_client`) | 0.13 / 0.3 |
+| HTTP-клиент | reqwest (`rustls-no-provider`) + rustls ring (TLS-провайдер задан явно, tls12) + мост gpui→reqwest (`http_client`, alias `gpui_http_client`); общие клиенты — `HttpGlobal { app, browser }` | 0.13 / 0.23 / 0.3 |
 | WebSocket | tokio-tungstenite: rustls (EventSub Twitch), native-tls/OpenSSL (Kick realtime), серверная сторона — оверлей | 0.30 |
 | HTTP-сервер | axum (ws) — OBS-оверлей: /overlay, /editor, /ws, бейджи-прокси | 0.8 |
 | Сериализация | serde / serde_json | 1.0 |
@@ -26,7 +26,8 @@
 | Кеш путей | dirs (`cache_dir` для кеша смайлов) | 7.0 |
 | Ресурсы | rust-embed (`assets/` в бинарнике); темы — файлами (поставка + каталог пользователя) | 8.14 |
 | Логирование | tracing + tracing-subscriber + мост log→tracing (tracing-log) | 0.1 / 0.3 / 0.2 |
-| Асинхронность | tokio (rt-multi-thread, macros, sync, time, process) | 1.54 |
+| Асинхронность | tokio (rt-multi-thread, macros, sync, time, process); воркеры — `POVLY_TOKIO_WORKERS` или clamp(ядра, 2..=4) | 1.54 |
+| Аллокатор | mimalloc — опциональная фича `mimalloc` (сборка по умолчанию — std) | 3.7.3 |
 | Ошибки | thiserror (домен) + anyhow (инфраструктура) | 2.0 / 1.0 |
 | Windows-ресурсы | embed-resource (`build.rs` → `packaging/windows/povly-stream.rc`: иконка + VERSIONINFO) | 3.0 |
 | Сборка | Cargo; релизы — GitHub Actions (`release.yml`: 3 ОС × x86-64 v1–v4; каналы — `package-managers.yml`; PGO — `pgo.yml`) | — |
@@ -41,7 +42,7 @@ povly-stream/
 │   ├── chat/             # ядро чата (фича): модели, порт ChatTransport, хаб
 │   ├── emotes/           # смайлы BTTV/7TV/FFZ/GoodGame: модели, порт EmoteProvider, кеш (память+диск)
 │   ├── overlay/          # OBS-оверлей: HTTP+WS-сервер (axum), редактор, пресеты тем
-│   ├── infrastructure/   # кросс-модульная инфраструктура: логирование, HTTP-мост gpui→reqwest, открытие ссылок, обновления
+│   ├── infrastructure/   # кросс-модульная инфраструктура: логирование, HTTP-мост gpui→reqwest, общие пути (paths), сборка HTTP-клиентов (http), JSON-конфиги (config), WS-хелперы (ws), открытие ссылок, обновления
 │   ├── kick/             # адаптер Kick: публичный API канала + Centrifugo-транспорт чата (гостевой JWT)
 │   ├── state/            # AppState: сообщения + статусы подключений (GPUI Entity)
 │   ├── twitch/           # адаптер Twitch: IRC (twitch-irc), Helix REST, EventSub WS
