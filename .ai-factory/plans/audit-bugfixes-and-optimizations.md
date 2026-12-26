@@ -207,6 +207,15 @@ Meaning preservation: PASS — находки аудита перенесены 
   МБ за вечер; man mallopt: установка порога отключает dynamic
   adjustment; mallopt принимает БАЙТЫ). Override
   `POVLY_MMAP_THRESHOLD_KB=0`. Сбои — в лог, не паника.
+- [x] **Ф5.7.** Кап декода анимаций: вендор-патч decode_animated_frames
+  (vendor/gpui, gpui-decode-cap.diff) — суммарные байты кадров гифки
+  ≤ 20 МиБ (канон Chatterino maxBytesRam), дальше graceful truncation
+  (анимация играет префикс); override POVLY_IMAGE_DECODE_CAP_MB.
+  Ресёрч: Chatterino PR #3915 (154→88 МБ), Flutter ImageCache,
+  gpui#291 (header-капы без total-капа, lazy отложен upstream).
+  Решение (2026-12-27): реализовано — источник штормов +350 МБ/40 с
+  устранён структурно; slack для тяжёлых гифок — 0-й кадр всегда
+  сохраняется, даже если один превышает кап.
 - [x] **Ф5.5 (M2, ЭКСПЕРИМЕНТ).** mimalloc за feature-флагом
   #[global_allocator]; A/B замер RSS Windows/Linux (heaptrack/VMMap);
   сливать только при подтверждённом выигрыше.

@@ -183,12 +183,25 @@ live-аллокаций). Варианты: периодический `malloc_t
   23 (MALLOC_ARENA_MAX=2 ограничивает число арен, не размер; glibc
   при росте сессии сама вернула 97→23 МБ), нерасфасованные anon
   74+38 МБ — кандидат wgpu/NVIDIA host-pools (Ф10.1).
-- Пометка к вердикту mimalloc: 857 МБ мерились при THP=[always] —
-  сегменты mimalloc тоже под THP-инфляцией; перемер при madvise —
-  перед окончательным погребением. Конфигурация честного A/B:
-  `MIMALLOC_PURGE_DELAY=0` (−30% peak RSS по кейсу ccusage#2406) +
-  `MIMALLOC_RESET_DECOMMITS=1` (MADV_DONTNEED вместо MADV_FREE —
-  честный RSS без фантома; mimalloc#776, rodhat).
+- Пометка к вердикту mimalloc: 857 МБ мерились при THP=[always] и
+  без mimalloc-тюнинга — честный A/B (2026-12-27, v3.7.3):
+  `MIMALLOC_ALLOW_THP=0` (дефолт Linux в 3.7 — 2 МиБ минимальный
+  purge ради THP, чистая RSS-инфляция при нашем prctl-off) +
+  `MIMALLOC_ARENA_MAX_OBJECT_SIZE=1M` (буферы 1–8 МиБ мимо арен:
+  −17…−37% RSS по ccusage#2406) + `PURGE_DELAY` в 3.7 дефолт 10 мс
+  (дренаж почти мгновенный), `RESET_DECOMMITS=1` дефолт (DONTNEED).
+  Проверка эффективности: `MIMALLOC_VERBOSE=1`.
+- Аллокаторная матрица (ресёрч-агент, 2026-12-27): наш glibc-набор
+  (арены=2 + фикс. mmap-порог + trim) = продакшн-фронтир (Bazel
+  #34010: 1279→741 МБ серверу на 4 аренах; trim у них event-driven
+  после GC-фазы, не периодический — идея на будущее). jemalloc arm:
+  tikv-jemallocator 0.8.0 (12/2026, активен), паттерн uv/ruff:
+  `_RJEM_MALLOC_CONF=narenas:2,dirty_decay_ms:5000,muzzy_decay_ms:5000,
+  background_thread:true,abort_conf:true` — плавный дрейн штормов
+  вместо пилы; bwa-mem3: multi-МиБ буферы вообще мимо аллокатора
+  (пул + MADV_NOHUGEPAGE). История Zed: mimalloc дефолт (01/2024)
+  → откат (04/2024) после репортов; jemalloc-PR не влит; дефолт
+  Zed = system allocator — мы шли их следом и ушли дальше тюнингом.
 - Рост живой сессии идёт ступенями ~+20 МБ с плато (кадры гифок,
   атлас, драйверные пулы), не линейная утечка.
 
@@ -202,6 +215,28 @@ live-аллокаций). Варианты: периодический `malloc_t
   приложение (Ф5.4, `src/infrastructure/malloc_tune.rs`): THP
   глушится prctl'ом для процесса, арены лимитятся mallopt'ом,
   `malloc_trim(0)` раз в 60 с — на любом дистре/машине, без рута.
+- Ф5.7 (2026-12-27): реализован **кап декода анимаций** —
+  вендор-патч `decode_animated_frames` (vendor/gpui, патч
+  gpui-decode-cap.diff): суммарные байты кадров одной гифки ≤ 20 МиБ
+  (канон Chatterino maxBytesRam, 2022–2026), дальше — graceful
+  truncation (анимация играет префикс кадров).Override
+  `POVLY_IMAGE_DECODE_CAP_MB=0`. Ресёрч-база: Chatterino gate+expiry
+  (PR #3915: 154→88 МБ), Flutter ImageCache (1000/100 МиБ LRU),
+  upstream gpui#291 (512 МиБ кадр / 128 МиБ still — header-капы без
+  total-капа, lazy decode отложен). Наш шторм +350 МБ за 40 с — это
+  eager-декод всех кадров всеми воркерами; кап режет источник.
+- gpui/Zed upstream (ресёрч агент, 2026-12-27): zed#67563 + PR
+  #67659 — точный наш механизм «атлас не отдаёт 64-МиБ Vulkan-блоки
+  на Linux»; фикс = per-tile LRU (64 МиБ inactive), scan-resistant
+  eviction анимаций, Weak<RenderImage> авто-реп, и **non-blocking
+  reclaim polling** (on_submitted_work_done + device.poll до
+  QueueEmpty) — БЕЗ него драйвер держит блоки. В нашем vendored
+  0.3.0 атлас-эвикции и reclaim-polling НЕТ (выпущено до фикса);
+  наш image_cache-patch evict вызывает cx.drop_image, но блоки
+  может удерживать драйвер — кандидат на вендор-патч №6 (порт
+  reclaim polling, ~40 строк). Также upstream: mimalloc был дефолтом
+  Zed (янв 2024) → откат (апр 2024) после репортов; jemalloc opt-in
+  PR #42049 не влит; дефолт Zed = system allocator, как у нас.
 - Ф5.4.2 (2026-12-27): найден механизм №3 — **динамический
   mmap-порог glibc**: после освобождения крупного блока порог
   поднимается (128 КБ → до 32 МБ), и последующие крупные буферы
