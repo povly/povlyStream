@@ -134,7 +134,7 @@ Meaning preservation: PASS — находки аудита перенесены 
   updater.rs:225.
 - [ ] **Ф3.3.** Перевести 10+ копий read-паттерна (tolerant JSON + warn +
   дефолт) на read_json; NotFound — тихо, прочие ошибки — WARN.
-- [ ] **Ф3.4.** state.rs:151,507 — cap `suspicious` HashMap (~1000,
+- [x] **Ф3.4.** state.rs:151,507 — cap `suspicious` HashMap (~1000,
   вытеснение при вставке). Тест: 1001 запись → размер ≤ cap.
 - [ ] **Ф3.5.** logging.rs:108 — AtomicBool-кеш is_enabled; ротация
   save_logs (удалять старше N дней, паттерн evict_disk).
@@ -143,8 +143,8 @@ Meaning preservation: PASS — находки аудита перенесены 
   при старте без правок санитайзера.
 - [x] **Ф3.7.** goodgame/transport.rs:604 — Err на send(Pong) →
   connected=None, return None (нет 90-с зомби).
-- [ ] **Ф3.8.** images.rs:367-385 — запись гифки в spawn_blocking/tokio::fs.
-- [ ] **Ф3.9.** emotes bttv/ffz/7tv: ретраи загрузки наборов (паттерн
+- [x] **Ф3.8.** images.rs:367-385 — запись гифки в spawn_blocking/tokio::fs.
+- [x] **Ф3.9.** emotes bttv/ffz/7tv: ретраи загрузки наборов (паттерн
   ImageCache::download, 3 попытки) — после Ф4.1 (общий http_util).
 - [ ] **Ф3.10.** user_card: подписка на state (cx.observe) либо явный
   снапшот с комментарием; badges.clone() → Arc.
