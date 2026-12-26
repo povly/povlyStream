@@ -1,0 +1,185 @@
+# Ресёрч: оптимизации размера и памяти (2026-12-26)
+
+> Дополнение к `docs/optimizations.md` (там — PGO/LTO/x86-64/BOLT и CPU-пути).
+> Здесь собрано то, чего в том документе нет: размер бинаря, память (RSS),
+> чистка зависимостей, аллокатор, токио-рантайм. Источники: разбор
+> `Cargo.lock` + секций релизного бинаря (47 МБ, x86-64 v1), веб-ресёрч
+> (aws-lc-rs #745, Zed PR #42049, slint #190, min-sized-rust, UPX-дискуссии).
+
+## 0. Инвентарь «уже сделано» (не предлагать повторно)
+
+- Виртуализация чата: `MessageScroller` (только видимые + overdraw), Rc-снапшот без клонов — ✅
+- История capped: `MAX_HISTORY = 3000` с drain-подрезкой — ✅
+- LRU декодированных картинок gpui: 96 МБ с выгрузкой GPU-текстур (vendor-патч) — ✅
+- GIF по wall-clock, один wake-таймер на картинку — ✅
+- Один общий `reqwest::Client` (пул соединений один) — ✅
+- `lto = "thin"`, `codegen-units = 1`, `strip = "symbols"`, `windows_subsystem` — ✅
+- Дисковый кеш смайлов 512 МБ с evict — ✅
+- spawn_blocking для дисковых операций — ✅
+
+## 1. Размер бинаря (сейчас 47 МБ)
+
+Замер секций: `.text` 34.5 МБ, `.rodata` 6 МБ, unwind-таблицы
+(`.eh_frame` + `.gcc_except_table` + hdr) ≈ 4.3 МБ, `.rela.dyn` 1.9 МБ.
+
+### S1. TLS-провайдер: aws-lc-rs → ring (−3–4 МБ) — P0
+
+ПОПРАВЛЕНО по cargo tree --target x86_64-unknown-linux-gnu -e normal:
+в десктопном бинаре **один** криптопровайдер — aws-lc-rs v1.20 (rustls 0.23
+дефолт) ← reqwest 0.13.5 + tokio-tungstenite + tungstenite. ring НЕ в бинаре.
+(Ранний вывод «оба провайдера» — артефакт target-agnostic Cargo.lock.)
+
+aws-lc-rs добавляет ~4 МБ против ring (issue aws/aws-lc-rs#745; эксперимент
+faern/showcase-aws-lc-binary-size: «aws-lc-rs more than doubles the binary
+vs ring»), плюс aws-lc-sys — самый медленный C-крейт в сборке.
+
+Рецепт (pin provider):
+reqwest = { ..., features = ["json", "rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+// ранняя инициализация в app::run():
+rustls::crypto::ring::default_provider().install_default().expect("ring provider");
+twitch-irc мешать не будет: его __rustls-aws-lc-rs живёт в фичах
+refreshing-token-rustls-*/transport-tcp-rustls-*, мы их не включаем
+(наш набор — дефолтные transport-tcp + transport-tcp-native-tls).
+
+### S2. (СНЯТО) Дубликат reqwest — wasm-only, в бинаре его нет
+
+cargo tree --target linux: reqwest@0.12.28 «nothing to print». В Cargo.lock
+он сидит как wasm-зависимость gpui-kit-assets (union по всем целям сборки).
+На десктоп не компилируется и на размер не влияет. Действий не требуется.
+
+### S3. (СНЯТО) quinn/QUIC — не в Linux-бинаре
+
+cargo tree --target linux: quinn «nothing to print». Записи в lock —
+union-артефакт. Действий не требуется.
+
+### S4. Дубликат tokio-tungstenite 0.29 + 0.30 (−0.5–1 МБ) — P2
+
+twitch-irc 6.2 тянет tungstenite 0.29 (без TLS), у нас 0.30 (rustls+native-tls).
+Лечится только vendor-патчем twitch-irc — низкий приоритет.
+
+### S5. axum: обрезать default-features — P2 (−0.1–0.3 МБ)
+
+default тянет form/matched-path/original-uri/tower-log/tracing. Нужно только:
+```toml
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }
+```
+
+### S6. Эксперименты кодогена — P2 (по методике из optimizations.md §P2.3)
+
+- `lto = true` (fat) vs thin: типично +1–2% меньше и чуть быстрее, сборка дольше;
+- `opt-level = 2` vs 3: иногда −5–10% размера при ~равной скорости — мерить на бенчах P1.1;
+- `opt-level = "s"/"z"` для GUI-приложения — обычно регрессия скорости, не делать без бенчей.
+
+### Чего НЕ делать
+
+- **UPX/packers** — Microsoft прямо не рекомендует; высокая доля false-positive у Defender/AV
+  (upx#884, MS Q&A 2026), а у нас аудитория — стримеры на Windows. Если очень хочется — только
+  с код-подписью, но лучше вообще нет.
+- **panic = "abort"** — экономит ~4.3 МБ unwind-таблиц, но у нас `catch_unwind` в
+  `chat/hub.rs` (изоляция паник транспортов) и в тестах gpui — сломает восстановление.
+- **musl-статик** — несовместим с fontconfig/X11 gpui (уже зафиксировано в optimizations.md).
+- **`-Zbuild-std` / no_std трюки** — ночные тулчейны в релизном CI ради ~МБ не оправданы.
+
+## 2. Память (RSS)
+
+### M1. Аллокатор: mimalloc за feature-флагом — P0-эксперимент
+
+Сейчас — системный аллокатор (glibc malloc / HeapAlloc на Windows).
+gpui глобальный аллокатор не ставит (только в bench-хелпере) — конфликтов нет.
+Zed: годами использовал mimalloc (низкий RSS, «not retain memory»), в 2025-11
+вернули jemalloc как opt-in (PR #42049: «on linux use jemalloc saves a lot of memory»).
+История Zed показывает: это вкусовщина с trade-off'ами → у нас только как
+эксперимент с замерами на обеих ОС:
+```toml
+[features]
+mimalloc = ["dep:mimalloc"]
+[dependencies]
+mimalloc = { version = "0.1", optional = true }
+```
+```rust
+#[cfg(feature = "mimalloc")]
+#[global_allocator]
+static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
+```
+Ожидание: Windows — заметный минус RSS на аллокационно-живых приложениях
+(много мелких строк чата); Linux — меньше фрагментации на длинных сессиях.
+
+### M2. Токио-рантайм: ограничить воркеров — P0 (тривиально)
+
+`src/app/mod.rs:134`: `new_multi_thread()` без `worker_threads` → по числу ядер
+(на 12–16-ядерных стримерских машинах — 12–16 потоков на I/O-light нагрузку).
+Чат-пайплайн — это WS/REST, CPU там почти нет:
+```rust
+let workers = std::env::var("POVLY_TOKIO_WORKERS").ok()
+    .and_then(|v| v.parse().ok())
+    .unwrap_or_else(|| num_cpus::get().clamp(2, 4));
+let runtime = tokio::runtime::Builder::new_multi_thread()
+    .worker_threads(workers)
+    .enable_all()
+    .build()...
+```
+Эффект: меньше стеков/арен и планировочных шумов при работающем OBS.
+
+### M3. Бюджеты кешей — сделать видимыми и настраиваемыми — P1
+
+- 96 МБ декодированных картинок (gpui LRU), 512 МБ диск, 1024 записи метаданных — в коде константами.
+- Вынести в chat.json/settings: `imageCacheMb`, `diskCacheMb` (дефолты прежние).
+- В панель диагностики (settings.rs) добавить живые цифры: RSS процесса,
+  занято под декодированные смайлы, сообщений в журнале, размер дискового кеша.
+
+### M4. Linux: возврат памяти ОС — P2
+
+glibc удерживает RSS после пиков (кейсы wordcraft#7904: RSS в ~2 раза выше
+live-аллокаций). Варианты: периодический `malloc_trim(0)` (libc-вызов по таймеру
+раз в 60 с, только Linux/cfg) или задокументировать `MALLOC_TRIM_THRESHOLD_`.
+Если примем mimalloc — пункт закрывается сам.
+
+## 3. CPU/прочее
+
+### C1. Kick: убрать спавн curl на каждый API-запрос — P1
+
+`src/kick/api.rs` (181, 327) и `realtime.rs` (402) дергают `curl` процессом
+(эмпирика против Cloudflare-отпечатка rustls). Каждый спавн — fork/exec,
+всплеск RSS, парсинг stdout, зависимость от curl в PATH (на Windows — системный).
+Предложение: in-process `reqwest` на **native-tls** (тот же стек, что у WS Kick)
+с curl-подобным минимальным набором заголовков; env-флаг `POVLY_KICK_FORCE_CURL=1`
+как запасной путь. Мерить: 200-рейт на каналах за Cloudflare.
+
+### C2. PGO-тренировка — уже P0 в optimizations.md §3–5
+
+Не дублирую: там главное (рабочий сценарий `POVLY_TRAIN_SECS`, гейт качества
+профиля, один тренинг на все vN). Ресёрч подтверждает: у Zed perf-инфраструктура
+(compare_perf.yml) — тот же принцип «измеряй до оптимизации».
+
+## 4. Артефакты дистрибуции
+
+- tar.gz → tar.zst — уже P2.2 в optimizations.md; AUR/apt/rpm обновлять по одному.
+- Каналы (AUR и пр.) ведёт CI — руками не трогать.
+
+## 5. План внедрения (сводно)
+
+| # | Действие | Ожидаемый эффект | Риск |
+|---|----------|------------------|------|
+| S1 | Единый TLS-провайдер (ring) | −3–5 МБ, быстрее CI | низкий (одна строка init) |
+| M2 | worker_threads clamp 2–4 | −дес. МБ RSS, плавность под OBS | низкий |
+| C1 | Kick без curl-спавнов | отзывчивее API, без fork/exec | средний (Cloudflare!) |
+| M1 | mimalloc за флагом | RSS на Windows | средний, мерить |
+| M3 | Настройки бюджетов кешей | UX + контроль RSS | низкий |
+| M4 | malloc_trim (Linux) | RSS после пиков | низкий |
+| S5 | axum trim | −0.1–0.3 МБ | низкий |
+| S6 | fat-LTO / opt-level 2 | ±1–2 МБ | низкий, мерить |
+| S4 | tungstenite dedupe | −0.5–1 МБ | средний (vendor-патч) |
+
+Замеры: size/ldd до-после, heaptrack (Linux)/VMMap (Windows) для RSS,
+гиперфайн для старта. Одна переменная за раз (методика §7 optimizations.md).
+
+## 6. Источники
+
+- aws/aws-lc-rs#745 — «~4MB binary size increase»; faern/showcase-aws-lc-binary-size
+- MaximeGaudin/slint#190 — паттерн «один crypto provider»
+- zed PR #42049 (jemalloc opt-in, 2025-11) и #7140 (история mimalloc)
+- johnthagen/min-sized-rust; internals.rust-lang.org (opt-level z vs s)
+- upx#884, MS Q&A «Is there risk to using binary compression?»
+- wordcraft#7904 — glibc malloc trim кейс; stackoverflow «glibc malloc trimming»
+- lock-файл и `size -A` релизного бинаря 0.3.0 (замеры 2026-12-26)
