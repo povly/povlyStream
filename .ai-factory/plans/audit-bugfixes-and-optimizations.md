@@ -206,9 +206,12 @@ Meaning preservation: PASS — находки аудита перенесены 
   (2026-12-26): кандидаты — per-core постоянные воркеры Linux-диспетчера
   gpui (Windows — threadpool без постоянных), кормящие арены glibc,
   активные гифки вне бюджета 96 МБ, wgpu/Vulkan-пулы. Решающий A/B
-  (--features mimalloc) и heaptrack — на Linux; чек-лист там же
-  (сравнивать Rss − LazyFree из smaps_rollup: mimalloc отдаёт память
-  через MADV_FREE, и она числится в RSS).
+  (--features mimalloc) проведён (вердикт в Cargo.toml, 2026-12-26):
+  на живой сессии 5 чатов mimalloc — 857 МБ RSS на 40-й секунде против
+  335 у glibc; отклонён, фича выключена. Оговорка: замер по сырому RSS,
+  а mimalloc на Linux отдаёт страницы через MADV_FREE — при сомнениях
+  перемерить с LazyFree-поправкой (smaps_rollup). Дальше по чек-листу:
+  MALLOC_ARENA_MAX=2 на дефолтной сборке, heaptrack.
 - [ ] **Ф5.6 (опционально).** axum default-features trim (http1/json/query/
   tokio/ws); fat-LTO vs thin — только с бенчами.
   Решение (2026-12-26): отложено — опциональный пункт, вынесен за
@@ -328,3 +331,6 @@ Meaning preservation: PASS — находки аудита перенесены 
   патчей → эксперимент на ветке `trial/gpui-fast` → вердикт по критерию
   «CPU −⅓ при паритете RAM и без регрессий smoke»). Запрос пользователя
   2026-12-26: «в план gpui-fast возьмём на следующую сессию».
+  Обновление 2026-12-26 (позже): gpui-fast **приостановлен** («пока
+  забудем», решение пользователя) — фокус: память Linux (арены glibc,
+  чек-лист §2 optimization-roundup-2026-12.md). План эксперимента жив.
