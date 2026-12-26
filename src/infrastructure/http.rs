@@ -3,9 +3,10 @@
 //! UA приложения, `Duration::from_secs(15)` и вызовы
 //! `reqwest::Client::builder()` копировались в ~8 местах (app, helix,
 //! провайдеры смайлов, youtube, vk, goodgame, kick). Билдер теперь один:
-//! [`client_builder()`] задаёт UA приложения и таймаут — вызывающий
-//! добавляет только специфичные настройки и решает, что делать при
-//! ошибке TLS (конвенция инфаллибельных конструкторов, Task 12).
+//! [`client_builder()`] задаёт UA приложения, таймаут и капы пула
+//! соединений (Task 3 «снижение памяти») — вызывающий добавляет только
+//! специфичные настройки и решает, что делать при ошибке TLS
+//! (конвенция инфаллибельных конструкторов, Task 12).
 //!
 //! UA браузера — единая константа для WAF-чувствительных адаптеров
 //! (Kick, VK, GoodGame, YouTube innertube): идентичная строка ранее
@@ -19,6 +20,15 @@ pub const APP_USER_AGENT: &str = concat!("povly-stream/", env!("CARGO_PKG_VERSIO
 
 /// Таймаут REST-запросов по умолчанию (конвенция репозитория: 15 с).
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Кап idle-соединений на хост (Task 3 «снижение памяти»): дефолт
+/// reqwest — `usize::MAX` (безлимит), пулы разрастаются после всплеска
+/// загрузки смайлов. Четырёх хватает для параллельных наборов смайлов.
+pub const POOL_MAX_IDLE_PER_HOST: usize = 4;
+
+/// TTL idle-соединения: 60 с (дефолт reqwest — 90 с): после минуты без
+/// запросов сокет закрывается, процесс не держит мёртвые соединения.
+pub const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// UA браузера для адаптеров, где платформа за WAF/CDN (Kick — Cloudflare,
 /// GoodGame, YouTube innertube): запрос должен выглядеть как из Chrome.
@@ -34,14 +44,22 @@ fn install_tls_provider() {
 	let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
-/// Билдер HTTP-клиента приложения: UA + таймаут уже выставлены.
-/// Пример: `client_builder().build()` / `.user_agent(BROWSER_UA).build()`
-/// (повторный `.user_agent` перекрывает дефолт).
+/// Билдер HTTP-клиента приложения: UA + таймаут + капы пула уже
+/// выставлены. Пример: `client_builder().build()` /
+/// `.user_agent(BROWSER_UA).build()` (повторный `.user_agent`
+/// перекрывает дефолт).
 pub fn client_builder() -> reqwest::ClientBuilder {
 	install_tls_provider();
+	tracing::debug!(
+		pool_max_idle_per_host = POOL_MAX_IDLE_PER_HOST,
+		pool_idle_timeout_s = POOL_IDLE_TIMEOUT.as_secs(),
+		"[infrastructure.http] сборка клиента: UA + таймаут + капы пула"
+	);
 	reqwest::Client::builder()
 		.user_agent(APP_USER_AGENT)
 		.timeout(REQUEST_TIMEOUT)
+		.pool_max_idle_per_host(POOL_MAX_IDLE_PER_HOST)
+		.pool_idle_timeout(POOL_IDLE_TIMEOUT)
 }
 
 #[cfg(test)]
@@ -58,5 +76,23 @@ mod tests {
 	fn browser_ua_is_chrome_like() {
 		assert!(BROWSER_UA.starts_with("Mozilla/5.0"));
 		assert!(BROWSER_UA.contains("Chrome/"));
+	}
+
+	/// Task 3: капы пула применяются к билдеру и не ломают сборку клиента
+	/// (таймаут/пул сосуществуют с UA).
+	#[test]
+	fn client_builder_with_pool_caps_builds() {
+		let client = client_builder().build();
+		assert!(
+			client.is_ok(),
+			"клиент с капами пула должен строиться: {client:?}"
+		);
+	}
+
+	/// Значения из плана memory-optimization (Task 3): 4 idle/хост, 60 с.
+	#[test]
+	fn pool_caps_match_plan() {
+		assert_eq!(POOL_MAX_IDLE_PER_HOST, 4);
+		assert_eq!(POOL_IDLE_TIMEOUT, Duration::from_secs(60));
 	}
 }

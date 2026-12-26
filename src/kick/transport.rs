@@ -1038,13 +1038,17 @@ impl ChatTransport for KickChatTransport {
 				tracing::error!("[kick.connect] TLS-коннектор не создан: {err}");
 				TransportError::Connection(format!("tls: {err}"))
 			})?;
-		let (ws, _) =
-			connect_async_tls_with_config(request, None, false, Some(Connector::NativeTls(tls)))
-				.await
-				.map_err(|err| {
-					tracing::error!("[kick.connect] WS не открылся: {err}");
-					TransportError::Connection(format!("centrifugo: {err}"))
-				})?;
+		let (ws, _) = connect_async_tls_with_config(
+			request,
+			Some(crate::infrastructure::ws::ws_config()),
+			false,
+			Some(Connector::NativeTls(tls)),
+		)
+		.await
+		.map_err(|err| {
+			tracing::error!("[kick.connect] WS не открылся: {err}");
+			TransportError::Connection(format!("centrifugo: {err}"))
+		})?;
 		tracing::info!(url = %url, "[kick.connect] WS открыт (101)");
 		let (mut sink, mut stream) = ws.split();
 

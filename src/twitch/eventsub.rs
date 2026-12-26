@@ -38,7 +38,7 @@ use std::time::Duration;
 use futures::{SinkExt, StreamExt};
 use serde::Deserialize;
 use tokio::sync::mpsc::Sender;
-use tokio_tungstenite::{connect_async, tungstenite::Message as WsMessage};
+use tokio_tungstenite::{connect_async_with_config, tungstenite::Message as WsMessage};
 
 use crate::twitch::helix::{HelixClient, HelixCredentials, HelixError};
 
@@ -123,7 +123,12 @@ async fn connect_ws_with_timeout(
 	url: &str,
 	timeout: Duration,
 ) -> Result<(WsSink, WsStream), EventSubError> {
-	match tokio::time::timeout(timeout, connect_async(url)).await {
+	match tokio::time::timeout(
+		timeout,
+		connect_async_with_config(url, Some(crate::infrastructure::ws::ws_config()), false),
+	)
+	.await
+	{
 		Ok(Ok((ws, _))) => Ok(ws.split()),
 		Ok(Err(err)) => Err(EventSubError::Ws(format!("подключение: {err}"))),
 		Err(_) => {

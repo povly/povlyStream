@@ -26,7 +26,7 @@ use async_trait::async_trait;
 use futures::{SinkExt, StreamExt};
 use serde_json::json;
 use tokio_tungstenite::{
-	connect_async,
+	connect_async_with_config,
 	tungstenite::{Message as WsMessage, client::IntoClientRequest, http::HeaderValue},
 };
 
@@ -278,16 +278,19 @@ impl GoodGameChatTransport {
 			.headers_mut()
 			.insert("User-Agent", HeaderValue::from_static(BROWSER_UA));
 		// B9: подключение под таймаутом — зависание DNS/TLS даёт Err.
-		let (ws, _) = tokio::time::timeout(CONNECT_TIMEOUT, connect_async(request))
-			.await
-			.map_err(|_| {
-				tracing::error!("[gg.connect] таймаут WS-подключения ({CONNECT_TIMEOUT:?})");
-				TransportError::Connection("ws: таймаут подключения".to_owned())
-			})?
-			.map_err(|err| {
-				tracing::error!("[gg.connect] WS не открылся: {err}");
-				TransportError::Connection(format!("ws: {err}"))
-			})?;
+		let (ws, _) = tokio::time::timeout(
+			CONNECT_TIMEOUT,
+			connect_async_with_config(request, Some(crate::infrastructure::ws::ws_config()), false),
+		)
+		.await
+		.map_err(|_| {
+			tracing::error!("[gg.connect] таймаут WS-подключения ({CONNECT_TIMEOUT:?})");
+			TransportError::Connection("ws: таймаут подключения".to_owned())
+		})?
+		.map_err(|err| {
+			tracing::error!("[gg.connect] WS не открылся: {err}");
+			TransportError::Connection(format!("ws: {err}"))
+		})?;
 		Ok(ws.split())
 	}
 }

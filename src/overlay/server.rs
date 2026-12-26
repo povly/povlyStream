@@ -356,7 +356,15 @@ fn mime_for(key: &str) -> &'static str {
 // ─── WebSocket: фид сообщений ───
 
 async fn ws_handler(State(state): State<Arc<ServerState>>, upgrade: WebSocketUpgrade) -> Response {
-	upgrade.on_upgrade(move |socket| ws_conn(state, socket))
+	// Капы входящих сообщений оверлея (Task 2 «снижение памяти»):
+	// дефолты axum/tungstenite — 64 МиБ/сообщение и 16 МиБ/кадр —
+	// избыточны для фида чата. Write-буфер на стороне axum не
+	// настраивается (билдер даёт только max_* на вход); исходящие
+	// у оверлея малы (фид сообщений, пинги).
+	upgrade
+		.max_message_size(crate::infrastructure::ws::WS_MAX_MESSAGE_SIZE)
+		.max_frame_size(crate::infrastructure::ws::WS_MAX_FRAME_SIZE)
+		.on_upgrade(move |socket| ws_conn(state, socket))
 }
 
 /// Жизненный цикл WS-клиента: init-снапшот (стиль + история + статусы),

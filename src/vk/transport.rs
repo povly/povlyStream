@@ -23,7 +23,7 @@ use async_trait::async_trait;
 use futures::{SinkExt, StreamExt};
 use serde::Deserialize;
 use tokio_tungstenite::{
-	connect_async,
+	connect_async_with_config,
 	tungstenite::{Message as WsMessage, client::IntoClientRequest, http::HeaderValue},
 };
 
@@ -287,10 +287,13 @@ impl VkChatTransport {
 		request
 			.headers_mut()
 			.insert("User-Agent", HeaderValue::from_static(BROWSER_UA));
-		let (ws, _) = connect_async(request).await.map_err(|err| {
-			tracing::error!("[vk.connect] WS не открылся: {err}");
-			TransportError::Connection(format!("ws: {err}"))
-		})?;
+		let (ws, _) =
+			connect_async_with_config(request, Some(crate::infrastructure::ws::ws_config()), false)
+				.await
+				.map_err(|err| {
+					tracing::error!("[vk.connect] WS не открылся: {err}");
+					TransportError::Connection(format!("ws: {err}"))
+				})?;
 		let (mut sink, mut stream) = ws.split();
 		let mut pending: VecDeque<serde_json::Value> = VecDeque::new();
 
