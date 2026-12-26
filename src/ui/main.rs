@@ -783,14 +783,23 @@ impl Render for BaseRender {
 
 		// 10. Корень: TitleBar → чат-область на всю ширину (сайдбар удалён,
 		// план platform-connect-modal; запрос пользователя 2026-12-23).
+		// 10. Корень: TitleBar → чат-область на всю ширину (сайдбар удалён,
+		// план platform-connect-modal; запрос пользователя 2026-12-23).
 		let body = div().flex().flex_row().flex_1().min_h_0().child(chat_area);
 
-		div()
-			.flex()
-			.flex_col()
-			.size_full()
-			.child(title_bar)
-			.child(body)
+		// Ф5.3-активация: движковый кеш декодированных кадров — все img
+		// поддерева используют RetainAllImageCache с бюджетом imageCacheMb
+		// (set_image_cache_budget_bytes → evict_over_budget, LRU): кадры
+		// гифок вытесняются за пределом вместо неограниченного роста
+		// (репорт: 555 МБ за 10 минут пяти чатов).
+		gpui::image_cache(gpui::retain_all("chat-frames")).child(
+			div()
+				.flex()
+				.flex_col()
+				.size_full()
+				.child(title_bar)
+				.child(body),
+		)
 	}
 }
 
