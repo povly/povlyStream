@@ -842,18 +842,21 @@ pub(crate) fn map_pinned_deleted(
 	})
 }
 
-/// Лояльная подписка на фид (Task 19): отказ фида не валидит чат —
-/// события этого фида просто не приходят. Ping отвечаем, публикации,
-/// прилетевшие до ack, буферизуем. `true` — ack получен.
-async fn subscribe_lenient(
+/// Подписка на фид хендшейка (Ф4.5: единый ack-цикл вместо четырёх):
+/// обязательная (fatal — отказ валидит подключение) или лояльная —
+/// отказ фида не валидит чат, события этого фида просто не приходят
+/// (Task 19). Ping отвечаем, публикации, прилетевшие до ack,
+/// буферизуем. `true` — ack получен; `false` — лояльный отказ.
+async fn subscribe_feed(
 	sink: &mut WsSink,
 	stream: &mut WsStream,
 	pending: &mut VecDeque<(String, serde_json::Value)>,
 	cmd_id: u64,
 	channel_name: String,
 	tag: &str,
+	fatal: bool,
 ) -> Result<bool, TransportError> {
-	tracing::info!(feed = tag, channel = %channel_name, "[kick.connect] подписка фида");
+	tracing::info!(feed = tag, channel = %channel_name, fatal, "[kick.connect] подписка фида");
 	let subscribe = serde_json::json!({
 		"id": cmd_id,
 		"subscribe": { "channel": channel_name }
@@ -901,6 +904,18 @@ async fn subscribe_lenient(
 					id,
 					kind: CentriReply::Error { code, message },
 				} if id == cmd_id => {
+					if fatal {
+						// Обязательный фид: отказ валидит подключение.
+						tracing::error!(
+							code,
+							%message,
+							feed = tag,
+							"[kick.connect] подписка отклонена"
+						);
+						return Err(TransportError::Connection(format!(
+							"centrifugo subscribe: {code} {message}"
+						)));
+					}
 					tracing::warn!(code, %message, feed = tag, "[kick.connect] фид отклонён — чат живёт");
 					settled = true;
 				}
@@ -1054,69 +1069,20 @@ impl ChatTransport for KickChatTransport {
 				}
 			}
 		}
-		// Подписка на основной фид чата.
-		let next_cmd_id = 2u64;
-		let subscribe = serde_json::json!({
-			"id": next_cmd_id,
-			"subscribe": { "channel": format!("chatrooms.{chatroom_id}{CHAT_FEED_SUFFIX}") }
-		});
-		sink.send(WsMessage::text(subscribe.to_string()))
-			.await
-			.map_err(|err| {
-				tracing::error!("[kick.connect] subscribe не отправился: {err}");
-				TransportError::Connection(format!("centrifugo subscribe: {err}"))
-			})?;
-
-		// Ждём ack подписки (id 2); события буферизуем.
-		loop {
-			let frame = tokio::time::timeout(HANDSHAKE_FRAME_TIMEOUT, stream.next())
-				.await
-				.map_err(|_| {
-					tracing::error!("[kick.connect] таймаут ack подписки");
-					TransportError::Connection("centrifugo: таймаут subscribe".to_owned())
-				})?;
-			let Some(frame) = frame else {
-				return Err(TransportError::Connection(
-					"centrifugo: поток закрыт до ack подписки".to_owned(),
-				));
-			};
-			let WsMessage::Text(text) =
-				frame.map_err(|err| TransportError::Connection(format!("centrifugo: {err}")))?
-			else {
-				continue;
-			};
-
-			let mut acked = false;
-			for parsed in parse_frames(&text) {
-				match parsed.map_err(|err| TransportError::Connection(err.to_string()))? {
-					CentriFrame::Ping => {
-						let _ = sink.send(WsMessage::text("{}")).await;
-					}
-					CentriFrame::Reply {
-						id: 2,
-						kind: CentriReply::SubscribeAck,
-					} => {
-						acked = true;
-					}
-					CentriFrame::Reply {
-						id: 2,
-						kind: CentriReply::Error { code, message },
-					} => {
-						tracing::error!(code, %message, "[kick.connect] подписка отклонена");
-						return Err(TransportError::Connection(format!(
-							"centrifugo subscribe: {code} {message}"
-						)));
-					}
-					CentriFrame::Pub { event, data, .. } => {
-						pending.push_back((event, data));
-					}
-					CentriFrame::Reply { .. } => {}
-				}
-			}
-			if acked {
-				break;
-			}
-		}
+		// Подписка на основной фид чата (обязательный: отказ валидит).
+		// Ф4.5: счётчик команд вместо ручных +1/+2.
+		let mut next_cmd_id = 2u64; // id 1 — connect
+		subscribe_feed(
+			&mut sink,
+			&mut stream,
+			&mut pending,
+			next_cmd_id,
+			format!("chatrooms.{chatroom_id}{CHAT_FEED_SUFFIX}"),
+			"chatrooms",
+			true,
+		)
+		.await?;
+		next_cmd_id += 1;
 
 		tracing::info!(
 			chatroom_id,
@@ -1130,88 +1096,33 @@ impl ChatTransport for KickChatTransport {
 		// не приходит (viewers/live вкладки останутся пустыми).
 		let mut live_feed_subscribed = false;
 		if let Some(channel_id) = channel_id {
-			let subscribe_live = next_cmd_id + 1;
-			let subscribe = serde_json::json!({
-				"id": subscribe_live,
-				"subscribe": { "channel": format!("channel.{channel_id}") }
-			});
-			sink.send(WsMessage::text(subscribe.to_string()))
-				.await
-				.map_err(|err| {
-					tracing::error!("[kick.connect] subscribe channel не отправился: {err}");
-					TransportError::Connection(format!("centrifugo subscribe: {err}"))
-				})?;
-			// Ждём ack (id 3); события буферизуем, ping отвечаем.
-			loop {
-				let frame = tokio::time::timeout(HANDSHAKE_FRAME_TIMEOUT, stream.next())
-					.await
-					.map_err(|_| {
-						tracing::error!("[kick.connect] таймаут ack live-фида");
-						TransportError::Connection("centrifugo: таймаут subscribe".to_owned())
-					})?;
-				let Some(frame) = frame else {
-					return Err(TransportError::Connection(
-						"centrifugo: поток закрыт до ack live-фида".to_owned(),
-					));
-				};
-				let WsMessage::Text(text) = frame
-					.map_err(|err| TransportError::Connection(format!("centrifugo: {err}")))?
-				else {
-					continue;
-				};
-
-				let mut settled = false;
-				let mut acked = false;
-				for parsed in parse_frames(&text) {
-					match parsed.map_err(|err| TransportError::Connection(err.to_string()))? {
-						CentriFrame::Ping => {
-							let _ = sink.send(WsMessage::text("{}")).await;
-						}
-						CentriFrame::Reply {
-							id,
-							kind: CentriReply::SubscribeAck,
-						} if id == subscribe_live => {
-							acked = true;
-							settled = true;
-							tracing::info!(channel_id, "[kick.connect] live-фид подтверждён");
-						}
-						CentriFrame::Reply {
-							id,
-							kind: CentriReply::Error { code, message },
-						} if id == subscribe_live => {
-							tracing::warn!(code, %message, "[kick.connect] live-фид отклонён — чат живёт");
-							settled = true;
-						}
-						CentriFrame::Pub { event, data, .. } => {
-							pending.push_back((event, data));
-						}
-						CentriFrame::Reply { .. } => {}
-					}
-				}
-				if settled {
-					live_feed_subscribed = acked;
-					break;
-				}
-			}
+			live_feed_subscribed = subscribe_feed(
+				&mut sink,
+				&mut stream,
+				&mut pending,
+				next_cmd_id,
+				format!("channel.{channel_id}"),
+				"channel.<id>",
+				false,
+			)
+			.await?;
+			next_cmd_id += 1;
 		}
 
 		// Task 19: фид chatroom_<id> — подаренные сабы, награды (события
 		// зеркалятся между алиасами; читаем каждый тип с одного фида,
 		// docs/research/api-notes.md §Kick). Отказ фида не валидит чат.
-		let chatroom_cmd = if live_feed_subscribed {
-			next_cmd_id + 2
-		} else {
-			next_cmd_id + 1
-		};
-		let chatroom_feed_subscribed = subscribe_lenient(
+		let chatroom_feed_subscribed = subscribe_feed(
 			&mut sink,
 			&mut stream,
 			&mut pending,
-			chatroom_cmd,
+			next_cmd_id,
 			format!("chatroom_{chatroom_id}"),
 			"chatroom_<id>",
+			false,
 		)
 		.await?;
+		next_cmd_id += 1;
 		tracing::info!(
 			chatroom_feed_subscribed,
 			"[kick.connect] фид chatroom_<id> обработан"
@@ -1237,7 +1148,7 @@ impl ChatTransport for KickChatTransport {
 			realtime: self.realtime.clone(),
 			refresh_at: Instant::now() + Duration::from_secs(refresh_in),
 			last_activity: Instant::now(),
-			next_cmd_id: chatroom_cmd + 1,
+			next_cmd_id,
 			pending,
 		});
 		Ok(())

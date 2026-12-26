@@ -162,9 +162,9 @@ Meaning preservation: PASS — находки аудита перенесены 
 - [x] **Ф4.3.** BROWSER_UA: kick/api.rs:20, youtube/bootstrap.rs:24,
   goodgame/api.rs:17 + transport.rs:41 → реэкспорт из infrastructure::http;
   vk X11-UA — задокументировать как осознанный (комментарий), НЕ менять.
-- [ ] **Ф4.4.** Kick: curl_status_body общий хелпер (3 копии хвоста);
+- [x] **Ф4.4.** Kick: curl_status_body общий хелпер (3 копии хвоста);
   channel_ids → get_status_body; TTL-кеш channel_ids (~10 мин, 404-инвалидация).
-- [ ] **Ф4.5.** Kick: ack-циклы ×4 → subscribe_lenient(lenient/fatal);
+- [x] **Ф4.5.** Kick: ack-циклы ×4 → subscribe_lenient(lenient/fatal);
   счётчик команд вместо ручных +1/+2.
 - [ ] **Ф4.6.** UI-дедуп: locale_toggle_button() (3 копии),
   refresh_all_windows() (4), updater::open_releases_page() (6 в settings.rs),
