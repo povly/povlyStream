@@ -96,6 +96,15 @@ strip = "symbols"
 #   - src/elements/image_cache.rs: RetainAllImageCache получил реальный
 #     LRU — бюджет 96 МБ декодированных кадров, выгрузка по возрасту с
 #     освобождением GPU-текстур (cx.drop_image).
+#
+# vendor/gpui (движок, копия gpui-0.3.0) — декод анимаций:
+#   - src/platform.rs: decode_animated_frames — кап суммарных байт
+#     декодированных кадров одной анимации (дефолт 20 МиБ — канон
+#     Chatterino maxBytesRam; override POVLY_IMAGE_DECODE_CAP_MB, 0 —
+#     без капа). Гасит транзиентные пики eager-декода гифок (Ф5.7);
+#     анимация играет по префиксу кадров.
+#   Патчи-диффы: vendor/patches/gpui-decode-cap.diff
+#
 #   Патчи-диффы: vendor/patches/gpui-*.diff
 #
 # vendor/gpui_platform_linux (платформенный слой, копия gpui_platform_linux-0.3.0):
