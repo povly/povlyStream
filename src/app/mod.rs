@@ -150,12 +150,25 @@ pub fn run() {
 			crate::ui::theme::init_themes(cx);
 
 			// 1. Tokio-рантайм: сетевые транспорты живут в нём (ARCHITECTURE.md).
+			// Ф5.2: worker_threads — POVLY_TOKIO_WORKERS (если задан и
+			// вменяем) или clamp(ядра, 2..=4): десктопному чату не нужны
+			// воркеры на каждое ядро, свободные ядра — GPU/рендеру и ОС.
+			let workers = std::env::var("POVLY_TOKIO_WORKERS")
+				.ok()
+				.and_then(|v| v.trim().parse::<usize>().ok())
+				.filter(|workers| (1..=64).contains(workers))
+				.unwrap_or_else(|| {
+					std::thread::available_parallelism()
+						.map(|n| n.get().clamp(2, 4))
+						.unwrap_or(2)
+				});
 			let runtime = tokio::runtime::Builder::new_multi_thread()
+				.worker_threads(workers)
 				.enable_all()
 				.build()
 				.expect("tokio runtime должен создаваться");
 			cx.set_global(TokioGlobal(runtime));
-			tracing::debug!("[app.init] tokio-рантайм поднят");
+			tracing::debug!(workers, "[app.init] tokio-рантайм поднят");
 
 			// 1.5. Единые HTTP-клиенты (Ф4.7): `app` — UA приложения
 			// (провайдеры смайлов, дисковый кеш картинок, Helix, YouTube,

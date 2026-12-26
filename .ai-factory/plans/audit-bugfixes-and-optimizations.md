@@ -184,7 +184,7 @@ Meaning preservation: PASS — находки аудита перенесены 
   ["ring","std","tls12","logging"] + install_default() в app::run().
   Замер: size бинаря до/после. cargo check + полный ручной чат-тест
   (Twitch/Kick/VK/GG подключаются).
-- [ ] **Ф5.2 (M1).** tokio worker_threads = env POVLY_TOKIO_WORKERS,
+- [x] **Ф5.2 (M1).** tokio worker_threads = env POVLY_TOKIO_WORKERS,
   иначе clamp(ядра, 2..4). Файл: src/app/mod.rs:134.
 - [ ] **Ф5.3 (M3).** Бюджеты кешей в настройки (imageCacheMb, diskCacheMb);
   в диагностику — живые: RSS, декодированные смайлы, строк в журнале.
