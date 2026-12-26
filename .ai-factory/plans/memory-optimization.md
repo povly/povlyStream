@@ -56,20 +56,20 @@ Meaning preservation: PASS — запрос переформулирован в 
 ## Tasks
 
 ### Phase 1: Измеримость
-- [ ] Task 1: Базлайн-замер текущего билда. Собрать RSS-кривую живой сессии (5 чатов, 30 мин, тот же ПК, что и полевые данные malloc_tune) через существующий CSV-харнесс + heaptrack-профиль 10-мин отрезка. Записать числа в раздел «Baseline Results» внизу этого файла. Методика — docs/optimizations.md §7: одна переменная за раз, одно железо.
+- [x] Task 1: Базлайн-замер текущего билда. Собрать RSS-кривую живой сессии (5 чатов, 30 мин, тот же ПК, что и полевые данные malloc_tune) через существующий CSV-харнесс + heaptrack-профиль 10-мин отрезка. Записать числа в раздел «Baseline Results» внизу этого файла. Методика — docs/optimizations.md §7: одна переменная за раз, одно железо.
   LOGGING: без изменений кода; замеры фиксировать в артефакте плана.
   Files: .ai-factory/plans/memory-optimization.md (раздел Baseline Results)
   Acceptance: RSS-плато + top-10 heaptrack по total bytes записаны.
 
 ### Phase 2: Транспортные буферы и пулы
-- [ ] Task 2: WS-конфиг tungstenite со сниженными буферами. В src/infrastructure/ws.rs добавить pub fn ws_config() -> tungstenite::protocol::WebSocketConfig { read_buffer_size: 8КБ, max_message_size: 2МиБ, max_frame_size: 1МиБ, max_write_buffer_size: 1МиБ, write_buffer_size: 128КБ (дефолт) } с константами и doc-комментарием «почему такие». Применить в tokio_tungstenite::connect_async(config, url) всех адаптеров: src/vk/transport.rs, src/goodgame/transport.rs, src/kick/realtime.rs, src/twitch/eventsub.rs, и серверная сторона src/overlay/server.rs (axum ws — WebSocketUpgrade, капы message при чтении; write-буфер на axum не настраивается — только документация). Один INFO-лог конфига при старте [infrastructure.ws], DEBUG-лог при каждом коннекте. Env-override не добавлять (капы не тюнятся руками).
+- [x] Task 2: WS-конфиг tungstenite со сниженными буферами. В src/infrastructure/ws.rs добавить pub fn ws_config() -> tungstenite::protocol::WebSocketConfig { read_buffer_size: 8КБ, max_message_size: 2МиБ, max_frame_size: 1МиБ, max_write_buffer_size: 1МиБ, write_buffer_size: 128КБ (дефолт) } с константами и doc-комментарием «почему такие». Применить в tokio_tungstenite::connect_async(config, url) всех адаптеров: src/vk/transport.rs, src/goodgame/transport.rs, src/kick/realtime.rs, src/twitch/eventsub.rs, и серверная сторона src/overlay/server.rs (axum ws — WebSocketUpgrade, капы message при чтении; write-буфер на axum не настраивается — только документация). Один INFO-лог конфига при старте [infrastructure.ws], DEBUG-лог при каждом коннекте. Env-override не добавлять (капы не тюнятся руками).
   LOGGING: [infrastructure.ws] INFO конфиг при старте, DEBUG коннект с размерами; WARN при отклонении фрейма по капу.
   Tests: юнит-тест ws_config() (значения полей); тест-фикстура WS-сервера не нужна (acceptance ниже).
   Files: src/infrastructure/ws.rs, src/vk/transport.rs, src/goodgame/transport.rs, src/kick/realtime.rs, src/twitch/eventsub.rs, src/overlay/server.rs, docs/src-reference.md (синк по правилам)
   Acceptance: cargo test зелёный; 5 платформ подключаются и читают сообщения (smoke, MockTransport для хаба не трогаем).
   (depends on 1)
 
-- [ ] Task 3: Капы пула reqwest. В src/infrastructure/http.rs::client_builder добавить pool_max_idle_per_host(4) и pool_idle_timeout(60с). Константы с комментарием; логирование DEBUG при сборке клиента.
+- [x] Task 3: Капы пула reqwest. В src/infrastructure/http.rs::client_builder добавить pool_max_idle_per_host(4) и pool_idle_timeout(60с). Константы с комментарием; логирование DEBUG при сборке клиента.
   LOGGING: [infrastructure.http] DEBUG параметры пула при сборке клиентов.
   Tests: юнит-тест — client_builder() строится и таймаут/пул не ломают существующие вызовы; ручная проверка ss -tn state established (не растёт при простое >60с).
   Files: src/infrastructure/http.rs
@@ -160,5 +160,27 @@ Meaning preservation: PASS — запрос переформулирован в 
 - **Commit 6** (после Task 11-12): "feat(infrastructure): event-driven malloc_trim; fix findings from engine audit"
 - **Commit 7** (после Task 13): "docs: runtime memory section with allocator A/B results"
 
-## Baseline Results (заполняется Task 1)
-_Пусто — заполнить при выполнении Task 1._
+## Baseline Results (Task 1, 2026-12-27)
+
+Железо: тот же ПК, что и полевые данные malloc_tune (CachyOS, 24 ядра, 32 ГиБ, NVIDIA). Методика — docs/optimizations.md §7. Сессия пассивная (после подключения 5 каналов пользователь неактивен).
+
+### RSS-кривая (release-бинарь, 5 чатов, ~32 мин, сэмпл 5 с, rss-watch.sh)
+- Старт без чатов: **184 МБ** committed.
+- Подключение 5 каналов: +287 МБ за первые 10 с, затем +144/+80 МБ; догрузка смайлов/GIF до +107/+115/+76 МБ (01:34–01:38).
+- Плато (последние 15 мин): медиана **1146 МБ**, среднее **1151 МБ**; максимум сессии **1235 МБ**; финал 1225 МБ.
+- LazyFree = 0 всю сессию — честная память, не MADV_FREE-фантом. glibc-арен ≥64 МБ: 1 (malloc_tune работает). Потоки: 46–56.
+- Ползучий рост второй половины: ~+40 МБ/10 мин (5-мин окна средних: 1095 → 1140 → 1179 МБ).
+- CSV: /tmp/opencode/baseline-rss.csv; попытка №1 — /tmp/opencode/*.attempt1.*.csv.
+
+### heaptrack (сессия №2, ~11 мин под профилем, те же 5 чатов)
+- Summary: peak heap **359.54M**, peak RSS с оверхедом 624.60M, leaked **349.80M** (kill SIGTERM → leaked ≈ живая куча на момент смерти); **60.7 млн аллокаций** (82 тыс/с).
+- Вклад в пик кучи: **concurrent-queue unbounded (сегменты очередей событий) — 172.14M ≈ 48% пика** (13 225 alloc_zeroed-вызовов больших блоков).
+- Оборот за сессию (total consumed): GIF decode_animated_frames (image 0.25.10 → vendor gpui platform.rs, img.rs poll) — **169M**; rust-i18n t!/AtomicStr — **52.9 млн вызовов = 87% всех аллокаций**, оборот 132.68M; крупные футуры ~1 МБ (120 шт, 123.56M — состояние decode-задач).
+- Сессия №1 (strip-бинарь, без символов, ~11 мин): peak heap 685.43M, leaked 669.35M — только контекст (отчёт heaptrack.povly-stream.227757.zst).
+- heap-цифры не включают GPU-атлас драйвера: разница «RSS 1.2 ГБ − куча ~0.35–0.69 ГБ» — текстуры/драйвер.
+- Бинарь сессии №2 собран временно с debug=line-tables-only, strip=false (только --config, Cargo.toml не менялся); обычная сборка снова strip.
+
+### Выводы для задач
+- Сегменты очередей (172M пик) → аудит pump/state на backlog при connect-бурсте (Task 12).
+- GIF-декод (169M оборот) → бюджет кадров и событийный trim (Tasks 9/11).
+- t!() churn (87% вызовов) — кандидат на оптимизацию рендера, вне скоупа плана (заметка в ROADMAP по факту Task 13).
