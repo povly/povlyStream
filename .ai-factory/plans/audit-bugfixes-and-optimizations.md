@@ -201,7 +201,12 @@ Meaning preservation: PASS — находки аудита перенесены 
   лимита +94 МБ скачок до 530+ после пиков гифок, с лимитом плато
   393 (override `POVLY_MALLOC_ARENA_MAX`); (3) `malloc_trim(0)` по таймеру — поток malloc-trim, дефолт
   60 с, override `POVLY_MALLOC_TRIM_SECS` (0 — выключить; для слабых
-  ПК при заметных микрофризах от MADV_DONTNEED). Сбои — в лог, не паника.
+  ПК при заметных микрофризах от MADV_DONTNEED); (4) mmap-порог
+  `M_MMAP_THRESHOLD=512 КБ` + `M_TOP_PAD=64 КБ` — гасит динамический
+  порог glibc (кадры гифок 1–8 МБ оседали в куче: main-heap 76→148
+  МБ за вечер; man mallopt: установка порога отключает dynamic
+  adjustment; mallopt принимает БАЙТЫ). Override
+  `POVLY_MMAP_THRESHOLD_KB=0`. Сбои — в лог, не паника.
 - [x] **Ф5.5 (M2, ЭКСПЕРИМЕНТ).** mimalloc за feature-флагом
   #[global_allocator]; A/B замер RSS Windows/Linux (heaptrack/VMMap);
   сливать только при подтверждённом выигрыше.

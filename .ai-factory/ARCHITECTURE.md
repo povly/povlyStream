@@ -41,7 +41,7 @@ src/
 │   ├── ws.rs                      #   watchdog-чтение кадров WS (vk/goodgame)
 │   ├── opener.rs                  #   открытие ссылок в системном браузере
 │   ├── update_check.rs / updater.rs #   проверка и установка обновлений
-│   ├── malloc_tune.rs             #   (linux-gnu) авто-тюнинг glibc malloc: THP-глушение prctl, лимит арен mallopt, malloc_trim — Ф5.4
+│   ├── malloc_tune.rs             #   (linux-gnu) авто-тюнинг glibc malloc: THP-глушение prctl, лимит арен + mmap-порог mallopt, malloc_trim — Ф5.4
 │   └── process.rs                 #   спавн дочерних процессов без консольных окон (CREATE_NO_WINDOW, no-op вне Windows)
 ├── twitch/                        # ── АДАПТЕР TWITCH ── transport.rs (IRC), helix.rs, eventsub.rs
 ├── kick/                          # ── АДАПТЕР KICK ── api.rs, realtime.rs (гостевой JWT), transport.rs (Centrifugo-WS)
