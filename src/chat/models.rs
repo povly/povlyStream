@@ -127,7 +127,7 @@ impl Badge {
 /// Разобранное на части сообщение (H7): `state::apply` переносит
 /// поля во вьюху move'ом — раньше клонировал ~6–8 значений
 /// (badges.clone, to_vec). Поля [`ChatMessage`] приватные — разборка
-/// через [`ChatMessage::into_parts`].
+/// односторонним [`From<ChatMessage>`].
 pub struct MessageParts {
 	pub platform: Platform,
 	pub channel: String,
@@ -142,6 +142,42 @@ pub struct MessageParts {
 	pub highlights: Vec<MessageHighlight>,
 	pub id: Option<String>,
 	pub reply: Option<ReplyContext>,
+}
+
+/// H7: разборка owned-сообщения на части для вью-модели состояния
+/// (state::apply move'ом вместо клонов). Конверсия односторонняя по
+/// C-CONV-TRAITS: обратный `From<MessageParts> for ChatMessage` не
+/// делать — он обходил бы инварианты `ChatMessage::new` (валидация
+/// текста).
+impl From<ChatMessage> for MessageParts {
+	fn from(m: ChatMessage) -> Self {
+		let ChatMessage {
+			platform,
+			channel,
+			channel_id,
+			author,
+			text,
+			emotes,
+			id,
+			highlights,
+			reply,
+		} = m;
+		Self {
+			platform,
+			channel,
+			channel_id,
+			author_id: author.id,
+			author_login: author.login,
+			author_display: author.display,
+			color: author.color,
+			text,
+			emotes,
+			badges: author.badges,
+			highlights,
+			id,
+			reply,
+		}
+	}
 }
 
 /// "#RRGGBB" → u32 для `rgb(...)`; невалидные значения → None
@@ -570,39 +606,8 @@ impl ChatMessage {
 		self
 	}
 
-	/// H7: разборка owned-сообщения на части для вью-модели состояния
-	/// (`state::apply` move'ом вместо клонов).
-	pub fn into_parts(self) -> MessageParts {
-		let Self {
-			platform,
-			channel,
-			channel_id,
-			author,
-			text,
-			emotes,
-			id,
-			highlights,
-			reply,
-		} = self;
-		MessageParts {
-			platform,
-			channel,
-			channel_id,
-			author_id: author.id,
-			author_login: author.login,
-			author_display: author.display,
-			color: author.color,
-			text,
-			emotes,
-			badges: author.badges,
-			highlights,
-			id,
-			reply,
-		}
-	}
-
 	// H7: bin-потребители переехали в state::apply (move через
-	// into_parts); аксессоры остаются для тестов адаптеров.
+	// From<MessageParts>); аксессоры остаются для тестов адаптеров.
 	#[cfg_attr(not(test), allow(dead_code))]
 	pub fn author(&self) -> &Author {
 		&self.author

@@ -8,7 +8,8 @@ use gpui_kit::{Entity, Global};
 use rust_i18n::t;
 
 use crate::chat::models::{
-	Badge, BadgeSet, ChatEvent, MessageHighlight, NativeEmote, ReplyContext, resolve_badge_image,
+	Badge, BadgeSet, ChatEvent, MessageHighlight, MessageParts, NativeEmote, ReplyContext,
+	resolve_badge_image,
 };
 use crate::emotes::tokenize::{EmoteDictionary, MessageSegment, segment_with_native};
 use crate::twitch::eventsub::SuspiciousStatus;
@@ -587,7 +588,7 @@ impl AppState {
 
 				// H7: разборка owned-сообщения move'ом (после очередей
 				// каналов) — клоны badges/to_vec в apply больше не нужны.
-				let parts = m.into_parts();
+				let parts = MessageParts::from(m);
 				let mut author_badges = parts.badges;
 				if parts.platform == Platform::Twitch && !author_badges.is_empty() {
 					let resolved = self.resolve_author_badges(
