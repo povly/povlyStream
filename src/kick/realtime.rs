@@ -21,8 +21,6 @@ use serde::Deserialize;
 
 use super::api::KickError;
 
-use crate::infrastructure::no_window_tokio;
-
 const REALTIME_CONFIG_URL: &str = "https://web.kick.com/api/v1/realtime/connection";
 const REALTIME_AUTH_URL: &str = "https://web.kick.com/api/v1/realtime/auth/connection";
 
@@ -395,28 +393,9 @@ impl KickRealtimeApi {
 			.arg("Referer: https://kick.com/")
 			.arg("-d")
 			.arg(body)
-			.arg("-w")
-			.arg("\n%{http_code}")
 			.arg(url);
-		no_window_tokio(&mut cmd); // CREATE_NO_WINDOW — без вспышки консоли на Windows
-		let output = cmd.output().await.map_err(|err| {
-			tracing::error!("[kick.realtime] curl недоступен: {err}");
-			KickError::Network(format!("curl: {err}"))
-		})?;
-
-		let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-		let (resp_body, code) = match stdout.rsplit_once('\n') {
-			Some((body, code)) => (body.to_owned(), code.trim().to_owned()),
-			None => (String::new(), String::new()),
-		};
-		let status: u16 = code.parse().unwrap_or(0);
-
-		if status == 0 {
-			let stderr = String::from_utf8_lossy(&output.stderr);
-			tracing::error!("[kick.realtime] curl завершился с ошибкой: {stderr}");
-			return Err(KickError::Network(format!("curl: {}", stderr.trim())));
-		}
-
+		// Ф4.4: общий хвост curl-запросов (разбор статуса/тела).
+		let (status, resp_body) = crate::kick::api::curl_status_body(cmd).await?;
 		Self::classify_status(status, &resp_body)
 	}
 

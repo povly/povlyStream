@@ -103,6 +103,9 @@ pub struct KickChatTransport {
 }
 
 impl KickChatTransport {
+	/// Конструктор по умолчанию (свой KickApi; паттерн порта —
+	/// прод использует фабрику с общим with_api, Ф4.4).
+	#[allow(dead_code)]
 	pub fn new() -> Self {
 		tracing::debug!("[kick.transport] транспорт создан (centrifugo)");
 		Self {

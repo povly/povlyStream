@@ -513,7 +513,14 @@ fn transport_factory(platform: Platform, _channel: &str) -> TransportFactory {
 		}
 		Platform::Kick => {
 			tracing::debug!("[app.ui] фабрика: реальный Centrifugo-транспорт Kick");
-			Box::new(|| Box::new(crate::kick::transport::KickChatTransport::new()))
+			// Ф4.4: один KickApi на все соединения и реконнекты — TTL-кеш
+			// channel_ids шарится (клон дёшев — Arc внутри).
+			let kick_api = crate::kick::api::KickApi::new();
+			Box::new(move || {
+				Box::new(crate::kick::transport::KickChatTransport::with_api(
+					kick_api.clone(),
+				))
+			})
 		}
 		Platform::VkLive => {
 			tracing::debug!("[app.ui] фабрика: Centrifugo-транспорт VK");

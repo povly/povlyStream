@@ -10,6 +10,12 @@
 //! Разбираем только нужные поля — `#[serde(default)]` против
 //! расширений контракта.
 
+use std::{
+	collections::HashMap,
+	sync::{Arc, Mutex, PoisonError},
+	time::{Duration, Instant},
+};
+
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -135,6 +141,34 @@ where
 	}))
 }
 
+/// Ф4.4: общий хвост curl-запросов: добавляет `-w %{http_code}`,
+/// запускает с no_window, разбирает stdout в (status, body); ошибка
+/// запуска (curl отсутствует/упал) → `KickError::Network`. Используется
+/// api.rs и realtime.rs.
+pub(crate) async fn curl_status_body(
+	mut cmd: tokio::process::Command,
+) -> Result<(u16, String), KickError> {
+	cmd.arg("-w").arg("\n%{http_code}");
+	no_window_tokio(&mut cmd); // CREATE_NO_WINDOW — без вспышки консоли на Windows
+	let output = cmd.output().await.map_err(|err| {
+		tracing::error!("[kick] curl недоступен: {err}");
+		KickError::Network(format!("curl: {err}"))
+	})?;
+
+	let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+	let (body, code) = match stdout.rsplit_once('\n') {
+		Some((body, code)) => (body.to_owned(), code.trim().to_owned()),
+		None => (String::new(), String::new()),
+	};
+	let status: u16 = code.parse().unwrap_or(0);
+	if status == 0 {
+		let stderr = String::from_utf8_lossy(&output.stderr);
+		tracing::error!("[kick] curl завершился с ошибкой: {stderr}");
+		return Err(KickError::Network(format!("curl: {}", stderr.trim())));
+	}
+	Ok((status, body))
+}
+
 /// Профиль канала: аватар, статус стрима, счётчики. Поля аватара/ника
 /// парсятся из API (Task 15): карточка пока берёт титул/фолловеров/live.
 #[derive(Debug, Clone, Default)]
@@ -149,14 +183,31 @@ pub struct KickChannelProfile {
 	pub is_live: bool,
 	pub title: Option<String>,
 }
+/// Ф4.4: TTL кеша `channel_ids` — реконнект-бэкофф хаба (1с → 30с) не
+/// должен дёргать curl на каждую попытку подключения; 404 инвалидирует.
+const IDS_TTL: Duration = Duration::from_secs(600);
+
+/// Кешированный ответ `channel_ids` с моментом получения.
+#[derive(Debug, Clone)]
+struct CachedIds {
+	at: Instant,
+	ids: KickChannelIds,
+}
+
 /// REST-клиент Kick (curl-подпроцесс, см. модульную доку).
+///
+/// Дешёвый клон: кеш `channel_ids` за `Arc<Mutex<…>>` шарится между
+/// соединениями и реконнектами (фабрика connect.rs клонирует один
+/// экземпляр, Ф4.4).
 #[derive(Debug, Clone, Default)]
-pub struct KickApi;
+pub struct KickApi {
+	cache: Arc<Mutex<HashMap<String, CachedIds>>>,
+}
 
 impl KickApi {
 	pub fn new() -> Self {
 		tracing::debug!("[kick.api] клиент создан (curl-подпроцесс)");
-		Self
+		Self::default()
 	}
 
 	/// ID канала (broadcaster) и чатрума из одного ответа `/channels/{slug}`
@@ -165,44 +216,40 @@ impl KickApi {
 	pub async fn channel_ids(&self, slug: &str) -> Result<KickChannelIds, KickError> {
 		let slug = slug.trim().to_lowercase();
 		let url = format!("https://kick.com/api/v2/channels/{slug}");
-		tracing::debug!(slug = %slug, "[kick.api] запрос канала (curl)");
 
+		// Ф4.4: свежий кеш — без curl и разбора.
+		if let Some(cached) = self
+			.cache
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.get(&slug)
+			&& cached.at.elapsed() < IDS_TTL
+		{
+			tracing::debug!(
+				slug = %slug,
+				age_s = cached.at.elapsed().as_secs(),
+				"[kick.api] channel_ids из кеша"
+			);
+			return Ok(cached.ids.clone());
+		}
+
+		tracing::debug!(slug = %slug, "[kick.api] запрос канала (curl)");
 		// Эмпирика заголовков (2026-12-18): только UA → 200; полный
 		// браузерный набор → 200; ЧАСТИЧНЫЙ набор (accept/accept-language
-		// без sec-*) → 403. Поэтому — минимальный запрос, как у curl.
-		let mut cmd = tokio::process::Command::new("curl");
-		cmd.arg("-sS")
-			.arg("--max-time")
-			.arg("15")
-			.arg("-A")
-			.arg(BROWSER_UA)
-			.arg("-w")
-			.arg("\n%{http_code}")
-			.arg(&url);
-		no_window_tokio(&mut cmd); // CREATE_NO_WINDOW — без вспышки консоли на Windows
-		let output = cmd.output().await.map_err(|err| {
-			tracing::error!("[kick.api] curl недоступен: {err}");
-			KickError::Network(format!("curl: {err}"))
-		})?;
-
-		let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-		let (body, code) = match stdout.rsplit_once('\n') {
-			Some((body, code)) => (body.to_owned(), code.trim().to_owned()),
-			None => (String::new(), String::new()),
-		};
-		let status: u16 = code.parse().unwrap_or(0);
-
-		if status == 0 {
-			let stderr = String::from_utf8_lossy(&output.stderr);
-			tracing::error!("[kick.api] curl завершился с ошибкой: {stderr}");
-			return Err(KickError::Network(format!("curl: {}", stderr.trim())));
-		}
+		// без sec-*) → 403. Поэтому — минимальный запрос, как у curl
+		// (общий хвост — get_status_body, Ф4.4).
+		let (status, body) = self.get_status_body(&url).await?;
 
 		let fragment: String = body.chars().take(120).collect();
 		match status {
 			200 => {}
 			404 => {
 				tracing::warn!(slug = %slug, "[kick.api] канал не найден");
+				// Ф4.4: инвалидируем кеш — канал мог переехать/удалиться.
+				self.cache
+					.lock()
+					.unwrap_or_else(PoisonError::into_inner)
+					.remove(&slug);
 				return Err(KickError::ChannelNotFound(slug));
 			}
 			403 => {
@@ -251,11 +298,23 @@ impl KickApi {
 			channel_id = ?channel_id,
 			"[kick.api] чатрум получен"
 		);
-		Ok(KickChannelIds {
+		let ids = KickChannelIds {
 			channel_id,
 			chatroom_id,
 			subscriber_badges,
-		})
+		};
+		// Ф4.4: запоминаем на TTL.
+		self.cache
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.insert(
+				slug.clone(),
+				CachedIds {
+					at: Instant::now(),
+					ids: ids.clone(),
+				},
+			);
+		Ok(ids)
 	}
 	/// Профиль канала: аватар/статус/счётчики (Task 15 — шапка вкладки).
 	pub async fn channel_profile(&self, slug: &str) -> Result<KickChannelProfile, KickError> {
@@ -314,7 +373,7 @@ impl KickApi {
 	}
 
 	/// GET через системный curl: статус + тело (общий хвост для
-	/// `chatroom_id` и `channel_profile`).
+	/// `channel_ids` и `channel_profile`; разбор — `curl_status_body`, Ф4.4).
 	async fn get_status_body(&self, url: &str) -> Result<(u16, String), KickError> {
 		let mut cmd = tokio::process::Command::new("curl");
 		cmd.arg("-sS")
@@ -322,27 +381,8 @@ impl KickApi {
 			.arg("15")
 			.arg("-A")
 			.arg(BROWSER_UA)
-			.arg("-w")
-			.arg("\n%{http_code}")
 			.arg(url);
-		no_window_tokio(&mut cmd); // CREATE_NO_WINDOW — без вспышки консоли на Windows
-		let output = cmd.output().await.map_err(|err| {
-			tracing::error!("[kick.api] curl недоступен: {err}");
-			KickError::Network(format!("curl: {err}"))
-		})?;
-
-		let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-		let (body, code) = match stdout.rsplit_once('\n') {
-			Some((body, code)) => (body.to_owned(), code.trim().to_owned()),
-			None => (String::new(), String::new()),
-		};
-		let status: u16 = code.parse().unwrap_or(0);
-		if status == 0 {
-			let stderr = String::from_utf8_lossy(&output.stderr);
-			tracing::error!("[kick.api] curl завершился с ошибкой: {stderr}");
-			return Err(KickError::Network(format!("curl: {}", stderr.trim())));
-		}
-		Ok((status, body))
+		curl_status_body(cmd).await
 	}
 }
 
