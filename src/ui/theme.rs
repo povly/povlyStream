@@ -227,22 +227,13 @@ fn preference_path() -> Option<PathBuf> {
 }
 
 /// Сохранённое имя темы; `None` — файла нет или не разобрался (штатно до
-/// первого выбора).
+/// первого выбора). Ф3.3: толерантное чтение через `config::read_json`
+/// (файла нет — тихо None, битый JSON — WARN и None).
 fn saved_theme() -> Option<String> {
 	let path = preference_path()?;
-	match std::fs::read_to_string(&path) {
-		Ok(content) => match serde_json::from_str::<ThemePreference>(&content) {
-			Ok(pref) if !pref.theme.is_empty() => Some(pref.theme),
-			Ok(_) => None,
-			Err(err) => {
-				tracing::warn!(
-					"[ui.theme] файл выбора темы не разобран {}: {err}",
-					path.display()
-				);
-				None
-			}
-		},
-		Err(_) => None,
+	match crate::infrastructure::config::read_json::<ThemePreference>(&path, "ui.theme") {
+		Some(pref) if !pref.theme.is_empty() => Some(pref.theme),
+		_ => None,
 	}
 }
 
@@ -261,28 +252,24 @@ fn save_selected_theme(name: &str) {
 		);
 		return;
 	}
-	let body = match serde_json::to_string_pretty(&ThemePreference {
-		theme: name.to_owned(),
-	}) {
-		Ok(json) => json,
-		Err(err) => {
-			tracing::warn!("[ui.theme] сериализация выбора темы не удалась: {err}");
-			return;
-		}
-	};
-	match std::fs::write(&path, body + "\n") {
-		Ok(()) => {
-			tracing::debug!(
-				"[ui.theme] выбор темы сохранён: {name} → {}",
-				path.display()
-			);
-		}
-		Err(err) => {
-			tracing::warn!(
-				"[ui.theme] сохранение выбора темы не удалось {}: {err}",
-				path.display()
-			);
-		}
+	// Ф3.2: атомарная запись (tmp + rename) — watch_dir перечитывает
+	// theme.json на лету, полфайла при обрыве недопустим.
+	if let Err(err) = crate::infrastructure::config::write_json_atomic(
+		&path,
+		&ThemePreference {
+			theme: name.to_owned(),
+		},
+		"ui.theme",
+	) {
+		tracing::warn!(
+			"[ui.theme] сохранение выбора темы не удалось {}: {err}",
+			path.display()
+		);
+	} else {
+		tracing::debug!(
+			"[ui.theme] выбор темы сохранён: {name} → {}",
+			path.display()
+		);
 	}
 }
 

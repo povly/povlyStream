@@ -25,40 +25,35 @@ pub(crate) fn preference_path() -> Option<std::path::PathBuf> {
 /// логируются моделями, файл на диске не перезаписывается — исправление
 /// попадёт в файл при следующем сохранении из настроек/редактора.
 fn read_from(path: &Path) -> OverlayPrefs {
-	let Ok(body) = std::fs::read_to_string(path) else {
+	// Ф3.3: разбор через общий `config::read_json` вместо собственной
+	// копии паттерна; sanitize и INFO-лог ниже — как раньше.
+	let Some(mut prefs) =
+		crate::infrastructure::config::read_json::<OverlayPrefs>(path, "overlay.prefs")
+	else {
 		return OverlayPrefs::default();
 	};
-	match serde_json::from_str::<OverlayPrefs>(&body) {
-		Ok(mut prefs) => {
-			if prefs.sanitize() {
-				tracing::warn!(
-					"[overlay.prefs] значения в {} вне допустимых — зажаты (запись при следующем сохранении)",
-					path.display()
-				);
-			}
-			tracing::info!(
-				"[overlay.prefs] конфиг оверлея загружен: порт={}, сервер={}",
-				prefs.port,
-				if prefs.server_enabled {
-					"вкл"
-				} else {
-					"выкл"
-				}
-			);
-			prefs
-		}
-		Err(err) => {
-			tracing::warn!(
-				"[overlay.prefs] разбор {}: {err} — настройки по умолчанию",
-				path.display()
-			);
-			OverlayPrefs::default()
-		}
+	if prefs.sanitize() {
+		tracing::warn!(
+			"[overlay.prefs] значения в {} вне допустимых — зажаты (запись при следующем сохранении)",
+			path.display()
+		);
 	}
+	tracing::info!(
+		"[overlay.prefs] конфиг оверлея загружен: порт={}, сервер={}",
+		prefs.port,
+		if prefs.server_enabled {
+			"вкл"
+		} else {
+			"выкл"
+		}
+	);
+	prefs
 }
 
 /// Запись в файл с созданием каталога; ошибки логируются, не паникуют.
 /// pub(crate): POST /api/prefs пишет по явному пути (Plan Task 6).
+/// Ф3.2: атомарная запись (`config::write_json_atomic`, tmp + rename) —
+/// страницу оверлея в OBS читает другой процесс, полфайла недопустим.
 pub(crate) fn write_to(path: &Path, prefs: &OverlayPrefs) {
 	if let Some(dir) = path.parent()
 		&& let Err(err) = std::fs::create_dir_all(dir)
@@ -66,19 +61,14 @@ pub(crate) fn write_to(path: &Path, prefs: &OverlayPrefs) {
 		tracing::warn!("[overlay.prefs] каталог конфига {}: {err}", dir.display());
 		return;
 	}
-	let body = match serde_json::to_string_pretty(prefs) {
-		Ok(json) => json,
-		Err(err) => {
-			tracing::warn!("[overlay.prefs] сериализация конфига оверлея: {err}");
-			return;
-		}
-	};
-	match std::fs::write(path, body + "\n") {
-		Ok(()) => tracing::debug!(
+	if let Err(err) = crate::infrastructure::config::write_json_atomic(path, prefs, "overlay.prefs")
+	{
+		tracing::warn!("[overlay.prefs] запись {}: {err}", path.display());
+	} else {
+		tracing::debug!(
 			"[overlay.prefs] конфиг оверлея сохранён: {}",
 			path.display()
-		),
-		Err(err) => tracing::warn!("[overlay.prefs] запись {}: {err}", path.display()),
+		);
 	}
 }
 

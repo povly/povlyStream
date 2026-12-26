@@ -55,17 +55,16 @@ pub fn restore() {
 		tracing::debug!("[ui.locale] config_dir недоступен — остаёмся на en");
 		return;
 	};
-	let Ok(body) = std::fs::read_to_string(&path) else {
-		return; // файла нет — дефолт en
+	// Ф3.3: толерантное чтение через config::read_json (файла нет —
+	// тихо дефолт en, битый JSON — WARN и дефолт en).
+	let Some(pref) =
+		crate::infrastructure::config::read_json::<LanguagePreference>(&path, "ui.locale")
+	else {
+		return; // дефолт en
 	};
-	match serde_json::from_str::<LanguagePreference>(&body) {
-		Ok(pref) => {
-			rust_i18n::set_locale(&pref.language);
-			refresh_locale_cache(&pref.language);
-			tracing::info!("[ui.locale] язык восстановлен: {}", pref.language);
-		}
-		Err(err) => tracing::warn!("[ui.locale] разбор language.json: {err}"),
-	}
+	rust_i18n::set_locale(&pref.language);
+	refresh_locale_cache(&pref.language);
+	tracing::info!("[ui.locale] язык восстановлен: {}", pref.language);
 }
 
 /// Применить язык на лету: set_locale + refresh всех окон + сохранение.
@@ -120,17 +119,18 @@ fn save(lang: &str) {
 		tracing::warn!("[ui.locale] каталог конфига {}: {err}", dir.display());
 		return;
 	}
-	let body = match serde_json::to_string_pretty(&LanguagePreference {
-		language: lang.to_owned(),
-	}) {
-		Ok(json) => json,
-		Err(err) => {
-			tracing::warn!("[ui.locale] сериализация выбора языка: {err}");
-			return;
-		}
-	};
-	match std::fs::write(&path, body + "\n") {
-		Ok(()) => tracing::debug!("[ui.locale] выбор языка сохранён: {lang}"),
-		Err(err) => tracing::warn!("[ui.locale] запись {}: {err}", path.display()),
+	// Ф3.2: атомарная запись (tmp + rename) — прежний fs::write при
+	// обрыве оставлял обрезанный language.json, деградировавший на
+	// следующем старте до дефолтного en.
+	if let Err(err) = crate::infrastructure::config::write_json_atomic(
+		&path,
+		&LanguagePreference {
+			language: lang.to_owned(),
+		},
+		"ui.locale",
+	) {
+		tracing::warn!("[ui.locale] запись {}: {err}", path.display());
+	} else {
+		tracing::debug!("[ui.locale] выбор языка сохранён: {lang}");
 	}
 }

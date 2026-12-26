@@ -3,6 +3,7 @@
 //! браузере, проверка обновлений, спавн дочерних процессов без
 //! консольных окон (Windows).
 
+pub(crate) mod config;
 pub mod http;
 pub mod http_client;
 pub mod logging;

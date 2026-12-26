@@ -213,24 +213,14 @@ fn logging_path() -> Option<PathBuf> {
 }
 
 /// Толерантное чтение из файла: нет файла — дефолт (выключено, тихо,
-/// первый запуск), битый JSON — warn + дефолт.
+/// первый запуск), битый JSON — warn + дефолт. Ф3.3: разбор через общий
+/// `config::read_json` вместо собственной копии паттерна.
 fn read_from(path: &Path) -> LoggingPrefs {
-	let Ok(body) = std::fs::read_to_string(path) else {
-		return LoggingPrefs::default();
-	};
-	match serde_json::from_str::<LoggingPrefs>(&body) {
-		Ok(prefs) => prefs,
-		Err(err) => {
-			tracing::warn!(
-				"[logging] разбор {}: {err} — настройки по умолчанию",
-				path.display()
-			);
-			LoggingPrefs::default()
-		}
-	}
+	crate::infrastructure::config::read_json::<LoggingPrefs>(path, "logging").unwrap_or_default()
 }
 
 /// Запись в файл с созданием каталога; ошибки логируются, не паникуют.
+/// Ф3.2: атомарная запись (`config::write_json_atomic`, tmp + rename).
 fn write_to(path: &Path, prefs: &LoggingPrefs) {
 	if let Some(dir) = path.parent()
 		&& let Err(err) = std::fs::create_dir_all(dir)
@@ -238,19 +228,13 @@ fn write_to(path: &Path, prefs: &LoggingPrefs) {
 		tracing::warn!("[logging] каталог конфига {}: {err}", dir.display());
 		return;
 	}
-	let body = match serde_json::to_string_pretty(prefs) {
-		Ok(json) => json,
-		Err(err) => {
-			tracing::warn!("[logging] сериализация настроек логирования: {err}");
-			return;
-		}
-	};
-	match std::fs::write(path, body + "\n") {
-		Ok(()) => tracing::debug!(
+	if let Err(err) = crate::infrastructure::config::write_json_atomic(path, prefs, "logging") {
+		tracing::warn!("[logging] запись {}: {err}", path.display());
+	} else {
+		tracing::debug!(
 			"[logging] настройки логирования сохранены: {}",
 			path.display()
-		),
-		Err(err) => tracing::warn!("[logging] запись {}: {err}", path.display()),
+		);
 	}
 }
 

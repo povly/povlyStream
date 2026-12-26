@@ -50,30 +50,23 @@ fn preference_path() -> Option<std::path::PathBuf> {
 }
 
 /// Толерантное чтение из файла: нет файла — дефолты (тихо, первый запуск),
-/// битый JSON — warn + дефолты.
+/// битый JSON — warn + дефолты. Ф3.3: разбор через общий
+/// `config::read_json` вместо собственной копии паттерна.
 fn read_from(path: &Path) -> ChatPrefs {
-	let Ok(body) = std::fs::read_to_string(path) else {
-		return ChatPrefs::default();
-	};
-	match serde_json::from_str::<ChatPrefs>(&body) {
-		Ok(prefs) => {
+	match crate::infrastructure::config::read_json::<ChatPrefs>(path, "ui.prefs") {
+		Some(prefs) => {
 			tracing::info!(
 				"[ui.prefs] настройки чата загружены: hide_bots={}",
 				prefs.hide_bots
 			);
 			prefs
 		}
-		Err(err) => {
-			tracing::warn!(
-				"[ui.prefs] разбор {}: {err} — настройки по умолчанию",
-				path.display()
-			);
-			ChatPrefs::default()
-		}
+		None => ChatPrefs::default(),
 	}
 }
 
 /// Запись в файл с созданием каталога; ошибки логируются, не паникуют.
+/// Ф3.2: атомарная запись (`config::write_json_atomic`, tmp + rename).
 fn write_to(path: &Path, prefs: &ChatPrefs) {
 	if let Some(dir) = path.parent()
 		&& let Err(err) = std::fs::create_dir_all(dir)
@@ -81,16 +74,10 @@ fn write_to(path: &Path, prefs: &ChatPrefs) {
 		tracing::warn!("[ui.prefs] каталог конфига {}: {err}", dir.display());
 		return;
 	}
-	let body = match serde_json::to_string_pretty(prefs) {
-		Ok(json) => json,
-		Err(err) => {
-			tracing::warn!("[ui.prefs] сериализация настроек чата: {err}");
-			return;
-		}
-	};
-	match std::fs::write(path, body + "\n") {
-		Ok(()) => tracing::debug!("[ui.prefs] настройки чата сохранены: {}", path.display()),
-		Err(err) => tracing::warn!("[ui.prefs] запись {}: {err}", path.display()),
+	if let Err(err) = crate::infrastructure::config::write_json_atomic(path, prefs, "ui.prefs") {
+		tracing::warn!("[ui.prefs] запись {}: {err}", path.display());
+	} else {
+		tracing::debug!("[ui.prefs] настройки чата сохранены: {}", path.display());
 	}
 }
 

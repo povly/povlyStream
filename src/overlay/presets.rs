@@ -195,8 +195,9 @@ pub fn save_user_preset(
 	{
 		return Err(OverlayError::Io(err));
 	}
-	let body = serde_json::to_string_pretty(&preset)?;
-	std::fs::write(&target, body + "\n")?;
+	// Ф3.2: атомарная запись (tmp + rename) — обрыв не оставляет
+	// обрезанный JSON пресета в каталоге пользователя.
+	crate::infrastructure::config::write_json_atomic(&target, &preset, "overlay.presets")?;
 	tracing::info!(
 		"[overlay.presets] пользовательский пресет «{}» сохранён: {}",
 		preset.name,

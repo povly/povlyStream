@@ -65,30 +65,24 @@ fn connections_path() -> Option<std::path::PathBuf> {
 }
 
 /// Толерантное чтение из файла: нет файла — пусто (тихо, первый запуск),
-/// битый JSON — warn + пусто.
+/// битый JSON — warn + пусто. Ф3.3: разбор через общий
+/// `config::read_json` вместо собственной копии паттерна.
 fn read_from(path: &Path) -> SavedConnections {
-	let Ok(body) = std::fs::read_to_string(path) else {
-		return SavedConnections::default();
-	};
-	match serde_json::from_str::<SavedConnections>(&body) {
-		Ok(connections) => {
+	match crate::infrastructure::config::read_json::<SavedConnections>(path, "ui.connections") {
+		Some(connections) => {
 			tracing::info!(
 				"[ui.connections] сохранённые каналы загружены: {}",
 				path.display()
 			);
 			connections
 		}
-		Err(err) => {
-			tracing::warn!(
-				"[ui.connections] разбор {}: {err} — считаем пустым",
-				path.display()
-			);
-			SavedConnections::default()
-		}
+		None => SavedConnections::default(),
 	}
 }
 
 /// Запись в файл с созданием каталога; ошибки логируются, не паникуют.
+/// Ф3.2: атомарная запись (`config::write_json_atomic`, tmp + rename) —
+/// обрыв не оставляет обрезанный connections.json.
 fn write_to(path: &Path, connections: &SavedConnections) {
 	if let Some(dir) = path.parent()
 		&& let Err(err) = std::fs::create_dir_all(dir)
@@ -96,16 +90,12 @@ fn write_to(path: &Path, connections: &SavedConnections) {
 		tracing::warn!("[ui.connections] каталог конфига {}: {err}", dir.display());
 		return;
 	}
-	let body = match serde_json::to_string_pretty(connections) {
-		Ok(json) => json,
-		Err(err) => {
-			tracing::warn!("[ui.connections] сериализация каналов: {err}");
-			return;
-		}
-	};
-	match std::fs::write(path, body + "\n") {
-		Ok(()) => tracing::debug!("[ui.connections] каналы сохранены: {}", path.display()),
-		Err(err) => tracing::warn!("[ui.connections] запись {}: {err}", path.display()),
+	if let Err(err) =
+		crate::infrastructure::config::write_json_atomic(path, connections, "ui.connections")
+	{
+		tracing::warn!("[ui.connections] запись {}: {err}", path.display());
+	} else {
+		tracing::debug!("[ui.connections] каналы сохранены: {}", path.display());
 	}
 }
 

@@ -125,14 +125,14 @@ Meaning preservation: PASS — находки аудита перенесены 
 
 ### Ф3. P2 — Надёжность
 
-- [ ] **Ф3.1.** `infrastructure::config`: генерик-хелперы
+- [x] **Ф3.1.** `infrastructure::config`: генерик-хелперы
   read_json<T> / write_json_atomic (tmp + fs::rename). Файл: новый
   `src/infrastructure/config.rs`. Тест: запись → файл валиден, .tmp удалён.
-- [ ] **Ф3.2.** Перевести 9 мест неатомарной записи на write_json_atomic:
+- [x] **Ф3.2.** Перевести 9 мест неатомарной записи на write_json_atomic:
   locale.rs:89, connections.rs:106, preferences.rs:91, theme.rs:273,
   overlay/prefs.rs:76, logging.rs:245, presets.rs:199, server.rs:675,
   updater.rs:225.
-- [ ] **Ф3.3.** Перевести 10+ копий read-паттерна (tolerant JSON + warn +
+- [x] **Ф3.3.** Перевести 10+ копий read-паттерна (tolerant JSON + warn +
   дефолт) на read_json; NotFound — тихо, прочие ошибки — WARN.
 - [x] **Ф3.4.** state.rs:151,507 — cap `suspicious` HashMap (~1000,
   вытеснение при вставке). Тест: 1001 запись → размер ≤ cap.
