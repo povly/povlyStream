@@ -139,9 +139,9 @@ pub fn is_bot_author(login: &str, display: &str) -> bool {
 /// Регистронезависимый поиск ASCII «bot» без аллокаций.
 fn contains_bot_ascii(s: &str) -> bool {
 	s.as_bytes().windows(3).any(|w| {
-		w[0].to_ascii_lowercase() == b'b'
-			&& w[1].to_ascii_lowercase() == b'o'
-			&& w[2].to_ascii_lowercase() == b't'
+		w[0].eq_ignore_ascii_case(&b'b')
+			&& w[1].eq_ignore_ascii_case(&b'o')
+			&& w[2].eq_ignore_ascii_case(&b't')
 	})
 }
 

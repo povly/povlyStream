@@ -823,7 +823,7 @@ mod tests {
 			id: "1".to_owned(),
 			login: "viewer".to_owned(),
 			display: String::new(),
-			badges: Vec::new().into(),
+			badges: Vec::new(),
 			color: None,
 		};
 		app_state.apply(ChatEvent::Message(
@@ -920,7 +920,7 @@ mod tests {
 			id: "42".to_owned(),
 			login: "viewer".to_owned(),
 			display: "Viewer".to_owned(),
-			badges: Vec::new().into(),
+			badges: Vec::new(),
 			color: None,
 		};
 
@@ -1031,7 +1031,7 @@ mod tests {
 			id: "1".to_owned(),
 			login: "viewer".to_owned(),
 			display: String::new(),
-			badges: Vec::new().into(),
+			badges: Vec::new(),
 			color: None,
 		};
 		app_state.apply(ChatEvent::Message(

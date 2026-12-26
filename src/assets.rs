@@ -28,6 +28,26 @@ pub fn read(path: &str) -> Option<Cow<'static, [u8]>> {
 /// Делегирующий источник: сначала наши ресурсы, затем каталог gpui-kit.
 pub struct AppAssets;
 
+impl AssetSource for AppAssets {
+	fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
+		if let Some(file) = Embedded::get(path) {
+			return Ok(Some(file.data));
+		}
+		match gpui_kit::assets::AllAssets.load(path) {
+			Ok(resolved) => Ok(resolved),
+			// Отсутствующий ассет — штатная ситуация (None), не ошибка:
+			// gpui молча пропустит такой элемент.
+			Err(_) => Ok(None),
+		}
+	}
+
+	fn list(&self, path: &str) -> anyhow::Result<Vec<SharedString>> {
+		let mut all = gpui_kit::assets::AllAssets.list(path)?;
+		all.extend(Embedded::iter().filter_map(|name| name.starts_with(path).then(|| name.into())));
+		Ok(all)
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -90,25 +110,5 @@ mod tests {
 			);
 			assert!(!resolved.unwrap().is_empty(), "{path} пуст");
 		}
-	}
-}
-
-impl AssetSource for AppAssets {
-	fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
-		if let Some(file) = Embedded::get(path) {
-			return Ok(Some(file.data));
-		}
-		match gpui_kit::assets::AllAssets.load(path) {
-			Ok(resolved) => Ok(resolved),
-			// Отсутствующий ассет — штатная ситуация (None), не ошибка:
-			// gpui молча пропустит такой элемент.
-			Err(_) => Ok(None),
-		}
-	}
-
-	fn list(&self, path: &str) -> anyhow::Result<Vec<SharedString>> {
-		let mut all = gpui_kit::assets::AllAssets.list(path)?;
-		all.extend(Embedded::iter().filter_map(|name| name.starts_with(path).then(|| name.into())));
-		Ok(all)
 	}
 }

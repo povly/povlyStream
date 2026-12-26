@@ -259,7 +259,7 @@ mod tests {
 		);
 		// Словарь только из GG: код с двоеточиями сегментируется целиком
 		// (двоеточия уходят в Emote, хвостов не остаётся).
-		let dict = EmoteDictionary::from_sets(&[gg_set.clone()]);
+		let dict = EmoteDictionary::from_sets(std::slice::from_ref(&gg_set));
 		let segments = dict.segment("ну по факту :sing: работает");
 		assert!(
 			segments.iter().any(

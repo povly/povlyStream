@@ -412,7 +412,7 @@ mod tests {
 				.as_deref()
 				.is_some_and(|pic| pic.starts_with("https://files.kick.com"))
 		);
-		assert_eq!(channel.followers_count.is_some(), true);
+		assert!(channel.followers_count.is_some());
 		assert!(channel.livestream.is_none() || channel.livestream.is_some());
 	}
 

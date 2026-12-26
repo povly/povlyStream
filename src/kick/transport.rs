@@ -1283,11 +1283,11 @@ async fn pump(state: &mut Connected) -> Pump {
 				// Пинги отвечаем сразу — включая хвост кадра: раньше они
 				// терялись при досрочном return Pump::Event (B2).
 				for parsed in &frames {
-					if matches!(parsed, Ok(CentriFrame::Ping)) {
-						if let Err(err) = state.sink.send(WsMessage::text("{}")).await {
-							tracing::error!("[kick.transport] pong не отправился: {err}");
-							return Pump::Closed;
-						}
+					if matches!(parsed, Ok(CentriFrame::Ping))
+						&& let Err(err) = state.sink.send(WsMessage::text("{}")).await
+					{
+						tracing::error!("[kick.transport] pong не отправился: {err}");
+						return Pump::Closed;
 					}
 				}
 				if let Some(chat_event) = ingest_publications(

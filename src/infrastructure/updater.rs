@@ -347,7 +347,7 @@ fn swap_binary(new_bin: &Path, exe: &Path) -> anyhow::Result<()> {
 	let old = PathBuf::from(format!("{}.old", exe.display()));
 	let _ = std::fs::remove_file(&old);
 	if exe.exists() {
-		std::fs::rename(&exe, &old)?;
+		std::fs::rename(exe, &old)?;
 	}
 	if let Err(err) = std::fs::copy(new_bin, exe) {
 		if old.exists() {

@@ -1039,13 +1039,12 @@ mod tests {
 		let native = annotate_giphy_gifs(text, Vec::new());
 		assert_eq!(native.len(), 1);
 		assert_eq!(native[0].start, 0, "сдвиг на ведущие пробелы");
-		assert_eq!(
+		assert!(
 			native[0]
 				.urls
 				.get(&1)
 				.expect("url")
-				.contains("hkqefnFjn2MWVl6xvq"),
-			true
+				.contains("hkqefnFjn2MWVl6xvq")
 		);
 	}
 

@@ -73,6 +73,8 @@ impl PanelColors {
 /// (строятся только элементы в вьюпорте + overdraw: GIF-смайлы анимируются
 /// лишь у видимых сообщений), видимая полоса прокрутки, follow-tail и
 /// кнопка «вниз» из коробки (Task 15.4).
+// clippy::too_many_arguments — строитель строки чата, параметры осмысленны.
+#[allow(clippy::too_many_arguments)]
 pub fn messages_list(
 	state: &AppState,
 	colors: &PanelColors,
@@ -238,6 +240,8 @@ pub fn messages_list(
 }
 
 /// Одна строка чата: [иконка платформы] [роли] автор: текст/смайлы.
+// clippy::too_many_arguments — строитель строки чата, параметры осмысленны.
+#[allow(clippy::too_many_arguments)]
 fn message_row(
 	message: &crate::state::ChatMessageView,
 	colors: &PanelColors,

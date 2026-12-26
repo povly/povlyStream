@@ -526,13 +526,12 @@ fn page_events(
 	let mut events = VecDeque::new();
 	for action in actions {
 		if let Some(event) = map_action(action, video_id) {
-			if let ChatEvent::Message(message) = &event {
-				if let Some(id) = message.id() {
-					if !seen_new(seen, id) {
-						tracing::debug!(id = %id, "[youtube.transport] дубликат id — пропущен");
-						continue;
-					}
-				}
+			if let ChatEvent::Message(message) = &event
+				&& let Some(id) = message.id()
+				&& !seen_new(seen, id)
+			{
+				tracing::debug!(id = %id, "[youtube.transport] дубликат id — пропущен");
+				continue;
 			}
 			events.push_back(event);
 		}
