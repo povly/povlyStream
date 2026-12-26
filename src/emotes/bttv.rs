@@ -195,6 +195,6 @@ mod tests {
 	fn broken_record_is_skipped_not_fatal() {
 		// Пустой id: запись разваливается в доменной модели — пропускается.
 		let list: Vec<ApiEmote> = serde_json::from_str(r#"[{ "id": "", "code": "x" }]"#).unwrap();
-		assert!(map_emotes(&list).is_empty());
+		assert_eq!(map_emotes(&list), [] as [crate::emotes::models::Emote; 0]);
 	}
 }

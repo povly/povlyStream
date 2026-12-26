@@ -11,6 +11,8 @@ use std::sync::Arc;
 use futures::FutureExt as _;
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::tooltip::Tooltip;
+#[allow(clippy::wildcard_imports)]
+// gpui-kit prelude: сознательный glob поверх UI-библиотеки (Ф8.5)
 use gpui_kit::*;
 use rust_i18n::t;
 
@@ -254,10 +256,9 @@ fn message_row(
 ) -> Div {
 	// H7: цвет ника разобран при apply (в поле вьюхи) — hex-парс и
 	// конверсия больше не на строку на кадр.
-	let author_color = message
-		.nick_color
-		.map(|nick| readable_nick_color(colors.background, nick))
-		.unwrap_or(colors.foreground);
+	let author_color = message.nick_color.map_or(colors.foreground, |nick| {
+		readable_nick_color(colors.background, nick)
+	});
 
 	// Ник зрителя: клик открывает карточку (Task 19). Системные строки
 	// не кликабельны — автора у них нет; акцентные (Task 19: подарки,
@@ -519,7 +520,7 @@ fn reply_quote(
 fn highlight_color(highlights: &[MessageHighlight]) -> u32 {
 	match highlights.first() {
 		Some(MessageHighlight::ReturningChatter) => 0x8B_5C_F6,
-		Some(MessageHighlight::Cheer { .. }) | Some(MessageHighlight::Reward) => 0x91_46_FF,
+		Some(MessageHighlight::Cheer { .. } | MessageHighlight::Reward) => 0x91_46_FF,
 		_ => 0xF5_9E_0B,
 	}
 }
@@ -822,8 +823,7 @@ fn split_links(text: &str) -> Vec<TextPart> {
 		let end = tail
 			.char_indices()
 			.find(|(_, c)| c.is_whitespace())
-			.map(|(i, _)| i)
-			.unwrap_or(tail.len());
+			.map_or(tail.len(), |(i, _)| i);
 		let mut url = tail[..end].to_owned();
 		while url.ends_with([',', '.', '!', '?', ')', ';']) {
 			url.pop();

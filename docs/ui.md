@@ -191,6 +191,11 @@ UI-кнопка → hub.connect(key, factory)        hub.disconnect(key)        
   (`ui/preferences.rs`; мутации только `entity.update` + сохранение файла +
   refresh всех окон). Ник для упоминаний не настраивается — выводится из
   подключённых Twitch-каналов.
+- **Живая диагностика и бюджеты кеша (Ф5.3)**: строка «RSS процесса · наборы
+  смайлов в памяти · строк в журнале» + поля `imageCacheMb`/`diskCacheMb`
+  (`chat.json`). Смена лимита — `preferences::apply_cache_budgets`: бюджет
+  декодированных кадров движка перекрывается на лету
+  (`gpui_kit::set_image_cache_budget_bytes`), дисковый кеш подрезается по mtime.
 - **Helix-токен (досье)**: секция ввода скрыта (решение 2026-12-19);
   учётные данные читаются при старте из `<config>/povly-stream/twitch.json`.
   Значение **никогда не логируется**; сохранение — `HelixGlobal::set_credentials` +

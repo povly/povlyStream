@@ -90,8 +90,7 @@ impl ChatMessageView {
 	pub fn now_hhmm() -> String {
 		let secs = std::time::SystemTime::now()
 			.duration_since(std::time::UNIX_EPOCH)
-			.map(|d| d.as_secs())
-			.unwrap_or(0);
+			.map_or(0, |d| d.as_secs());
 		let minutes_total = secs / 60;
 		let hh = (minutes_total / 60) % 24;
 		let mm = minutes_total % 60;
@@ -408,7 +407,7 @@ impl AppState {
 					.get(channel_login)
 					.and_then(|id| self.badge_sets_channel.get(id))
 			});
-		let channel_sets: &[BadgeSet] = channel_sets.map(Vec::as_slice).unwrap_or(&[]);
+		let channel_sets: &[BadgeSet] = channel_sets.map_or(&[], Vec::as_slice);
 		let mut resolved = 0usize;
 		for badge in badges.iter_mut() {
 			if badge.image.is_some() {
@@ -449,16 +448,16 @@ impl AppState {
 	/// строки тоже получают картинки. Резолвы считаются до записи,
 	/// чтобы не пересекаться borrow'ами журнала.
 	fn resolve_history_badges(&mut self) {
+		struct BadgeFix {
+			message_ix: usize,
+			badge_ix: usize,
+			image: crate::chat::models::BadgeImage,
+		}
 		if self.badge_sets_global.is_empty()
 			&& self.badge_sets_channel.is_empty()
 			&& self.runtime_badges.is_empty()
 		{
 			return;
-		}
-		struct BadgeFix {
-			message_ix: usize,
-			badge_ix: usize,
-			image: crate::chat::models::BadgeImage,
 		}
 		let mut fixes = Vec::new();
 		for (message_ix, message) in self.snapshot.iter().enumerate() {
@@ -469,7 +468,7 @@ impl AppState {
 				.twitch_channel_ids
 				.get(&message.channel)
 				.and_then(|id| self.badge_sets_channel.get(id));
-			let channel_sets: &[BadgeSet] = channel_sets.map(Vec::as_slice).unwrap_or(&[]);
+			let channel_sets: &[BadgeSet] = channel_sets.map_or(&[], Vec::as_slice);
 			for (badge_ix, badge) in message.badges.iter().enumerate() {
 				let Some(version) = badge.version.as_deref() else {
 					continue;

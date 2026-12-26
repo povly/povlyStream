@@ -269,7 +269,7 @@ impl YouTubeChatTransport {
 
 		match chat.next() {
 			Some((token, timeout_ms)) => {
-				state.continuation = token.to_owned();
+				token.clone_into(&mut state.continuation);
 				// РОВНО timeoutMs из ответа: темпом управляет сервер.
 				state.next_poll_at = Some(Instant::now() + Duration::from_millis(timeout_ms));
 				// Запоминаем для паузы после re-bootstrap (не 0).
@@ -292,22 +292,19 @@ impl YouTubeChatTransport {
 		let state = self.connected.as_mut()?;
 		state.consecutive_poll_errors += 1;
 		let decision = self.poll_policy.next_delay(state.consecutive_poll_errors);
-		match decision {
-			Some(delay) => {
-				tracing::warn!(
-					attempt = state.consecutive_poll_errors,
-					delay_ms = delay.as_millis() as u64,
-					%err,
-					"[youtube.transport] временная ошибка poll — повторная попытка"
-				);
-			}
-			None => {
-				tracing::error!(
-					attempts = state.consecutive_poll_errors,
-					"[youtube.transport] бюджет retry исчерпан — связь закрыта: {err}"
-				);
-				self.connected = None;
-			}
+		if let Some(delay) = decision {
+			tracing::warn!(
+				attempt = state.consecutive_poll_errors,
+				delay_ms = delay.as_millis(),
+				%err,
+				"[youtube.transport] временная ошибка poll — повторная попытка"
+			);
+		} else {
+			tracing::error!(
+				attempts = state.consecutive_poll_errors,
+				"[youtube.transport] бюджет retry исчерпан — связь закрыта: {err}"
+			);
+			self.connected = None;
 		}
 		decision
 	}
@@ -418,13 +415,11 @@ fn map_action(action: &LiveChatAction, video_id: &str) -> Option<ChatEvent> {
 		let amount = paid
 			.purchase_amount
 			.as_ref()
-			.map(|a| a.simple_text.clone())
-			.unwrap_or_default();
+			.map_or_default(|a| a.simple_text.clone());
 		let body = paid
 			.message
 			.as_ref()
-			.map(|message| message.plain_text())
-			.unwrap_or_default();
+			.map_or_default(super::models::Runs::plain_text);
 		let color = superchat_color(&amount);
 		tracing::debug!(amount = %amount, "[youtube.transport] суперчат разобран");
 		return Some(ChatEvent::SuperChat {
@@ -448,8 +443,7 @@ fn map_action(action: &LiveChatAction, video_id: &str) -> Option<ChatEvent> {
 		let amount = sticker
 			.purchase_amount
 			.as_ref()
-			.map(|a| a.simple_text.clone())
-			.unwrap_or_default();
+			.map_or_default(|a| a.simple_text.clone());
 		let color = superchat_color(&amount);
 		tracing::debug!(amount = %amount, "[youtube.transport] суперстикер разобран");
 		return Some(ChatEvent::SuperChat {
@@ -472,13 +466,11 @@ fn map_action(action: &LiveChatAction, video_id: &str) -> Option<ChatEvent> {
 		let author = membership
 			.author_name
 			.as_ref()
-			.map(|name| name.simple_text.clone())
-			.unwrap_or_default();
+			.map_or_default(|name| name.simple_text.clone());
 		let header = membership
 			.header_subtext
 			.as_ref()
-			.map(value_text)
-			.unwrap_or_default();
+			.map_or_default(value_text);
 		return Some(system(video_id, format!("{author}: {header}")));
 	}
 
@@ -505,13 +497,12 @@ fn value_text(value: &serde_json::Value) -> String {
 	value
 		.get("runs")
 		.and_then(|runs| runs.as_array())
-		.map(|runs| {
+		.map_or_default(|runs| {
 			runs.iter()
 				.filter_map(|run| run.get("text").and_then(|text| text.as_str()))
 				.collect::<Vec<&str>>()
 				.concat()
 		})
-		.unwrap_or_default()
 }
 
 /// Разобрать действия страницы в события с дедупликацией id (B7):
@@ -623,7 +614,7 @@ impl ChatTransport for YouTubeChatTransport {
 				if deadline > now {
 					let delay = deadline - now;
 					tracing::debug!(
-						delay_ms = delay.as_millis() as u64,
+						delay_ms = delay.as_millis(),
 						"[youtube.transport] пауза до следующего poll"
 					);
 					tokio::time::sleep(delay).await;
@@ -655,7 +646,6 @@ impl ChatTransport for YouTubeChatTransport {
 			match outcome {
 				PollOutcome::Events => {
 					state.note_poll_success();
-					continue;
 				}
 				PollOutcome::Ended => {
 					// Конец стрима: терминальное событие, затем закрытие

@@ -7,6 +7,8 @@
 //! геттеры, чтобы состояние нельзя было испортить снаружи.
 
 use std::collections::BTreeMap;
+use std::fmt;
+use std::str::FromStr;
 
 use thiserror::Error;
 
@@ -22,7 +24,6 @@ pub enum MessageError {
 	#[error("message too long: {0} chars (limit {MAX_MESSAGE_LEN})")]
 	TooLong(usize),
 	#[error("unknown platform: {0}")]
-	#[allow(dead_code)]
 	UnknownPlatform(String),
 	#[error("invalid emote position: {start}..{end}")]
 	BadRange { start: usize, end: usize },
@@ -62,11 +63,15 @@ impl Platform {
 			Self::GoodGame => "goodgame",
 		}
 	}
+}
 
-	/// Разбор платформы из текстового идентификатора (конфиг, CLI,
-	/// адаптеры) — включается с фазой конфигурации/авторизации.
-	#[allow(dead_code)]
-	pub fn from_label(label: &str) -> Result<Self, MessageError> {
+/// C-CONV-METHODS: разбор текстового идентификатора (конфиг, CLI,
+/// адаптеры) — стандартный [`FromStr`] вместо метода `from_label`.
+/// Неизвестный идентификатор — [`MessageError::UnknownPlatform`].
+impl FromStr for Platform {
+	type Err = MessageError;
+
+	fn from_str(label: &str) -> Result<Self, Self::Err> {
 		let normalized = label.trim().to_ascii_lowercase();
 		match normalized.as_str() {
 			"twitch" => Ok(Self::Twitch),
@@ -76,6 +81,15 @@ impl Platform {
 			"goodgame" | "gg" => Ok(Self::GoodGame),
 			other => Err(MessageError::UnknownPlatform(other.to_owned())),
 		}
+	}
+}
+
+/// C-CONV-METHODS: `Display` = отображаемое имя ([`Platform::label`]).
+/// Сам `label()` остаётся: UI и локализация требуют `&'static str` без
+/// форматировщика.
+impl fmt::Display for Platform {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str(self.label())
 	}
 }
 
@@ -101,6 +115,16 @@ impl BadgeKind {
 			Self::Vip => "vip",
 			Self::Other(name) => name,
 		}
+	}
+}
+
+/// C-CONV-METHODS: `Display` = каноническое имя набора
+/// ([`BadgeKind::set_name`]) — метки для логов не собираются вручную.
+/// Строки в `Other(...)` кладут адаптеры как данные платформы
+/// (`gg-{icon}`, `level-{N}`) — это payload, а не форматирование.
+impl fmt::Display for BadgeKind {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str(self.set_name())
 	}
 }
 
@@ -140,6 +164,7 @@ impl Badge {
 /// поля во вьюху move'ом — раньше клонировал ~6–8 значений
 /// (badges.clone, to_vec). Поля [`ChatMessage`] приватные — разборка
 /// односторонним [`From<ChatMessage>`].
+#[derive(Debug)]
 pub struct MessageParts {
 	pub platform: Platform,
 	pub channel: String,
@@ -820,7 +845,7 @@ mod tests {
 		);
 
 		let plain = ChatMessage::new(Platform::Kick, "kick", author(), "обычное").unwrap();
-		assert!(plain.highlights().is_empty());
+		assert_eq!(plain.highlights(), [] as [MessageHighlight; 0]);
 	}
 
 	#[test]
@@ -881,18 +906,15 @@ mod tests {
 	}
 
 	#[test]
-	fn platform_from_label_is_case_and_trim_tolerant() {
-		assert_eq!(Platform::from_label("twitch").unwrap(), Platform::Twitch);
-		assert_eq!(
-			Platform::from_label("  YouTube ").unwrap(),
-			Platform::YouTube
-		);
-		assert_eq!(Platform::from_label("yt").unwrap(), Platform::YouTube);
-		assert_eq!(Platform::from_label("Kick").unwrap(), Platform::Kick);
-		assert_eq!(Platform::from_label("vk").unwrap(), Platform::VkLive);
-		assert_eq!(Platform::from_label("VKPlay").unwrap(), Platform::VkLive);
+	fn platform_from_str_is_case_and_trim_tolerant() {
+		assert_eq!("twitch".parse::<Platform>().unwrap(), Platform::Twitch);
+		assert_eq!("  YouTube ".parse::<Platform>().unwrap(), Platform::YouTube);
+		assert_eq!("yt".parse::<Platform>().unwrap(), Platform::YouTube);
+		assert_eq!("Kick".parse::<Platform>().unwrap(), Platform::Kick);
+		assert_eq!("vk".parse::<Platform>().unwrap(), Platform::VkLive);
+		assert_eq!("VKPlay".parse::<Platform>().unwrap(), Platform::VkLive);
 
-		let err = Platform::from_label("discord").unwrap_err();
+		let err = "discord".parse::<Platform>().unwrap_err();
 		assert_eq!(err, MessageError::UnknownPlatform("discord".to_owned()));
 	}
 

@@ -90,23 +90,20 @@ fn restore_theme(cx: &mut App) {
 			.get(name.as_str())
 			.cloned()
 	});
-	match saved_config {
-		Some(config) => {
-			tracing::info!("[ui.theme] восстановление выбранной темы: {}", config.name);
-			Theme::change(config.mode, None, cx);
-			apply_theme(&config.name, cx);
+	if let Some(config) = saved_config {
+		tracing::info!("[ui.theme] восстановление выбранной темы: {}", config.name);
+		Theme::change(config.mode, None, cx);
+		apply_theme(&config.name, cx);
+	} else {
+		if let Some(name) = saved {
+			tracing::warn!("[ui.theme] сохранённая тема «{name}» не найдена в реестре");
 		}
-		None => {
-			if let Some(name) = saved {
-				tracing::warn!("[ui.theme] сохранённая тема «{name}» не найдена в реестре");
-			}
-			Theme::change(ThemeMode::Dark, None, cx);
-			if !apply_theme(DEFAULT_THEME, cx) {
-				tracing::warn!(
-					"[ui.theme] тема «{}» не найдена — остаётся Default Dark",
-					DEFAULT_THEME
-				);
-			}
+		Theme::change(ThemeMode::Dark, None, cx);
+		if !apply_theme(DEFAULT_THEME, cx) {
+			tracing::warn!(
+				"[ui.theme] тема «{}» не найдена — остаётся Default Dark",
+				DEFAULT_THEME
+			);
 		}
 	}
 }
@@ -301,7 +298,7 @@ pub fn available_themes(cx: &App) -> Vec<String> {
 	let mut names: Vec<String> = ThemeRegistry::global(cx)
 		.themes()
 		.keys()
-		.map(|name| name.to_string())
+		.map(std::string::ToString::to_string)
 		.collect();
 	names.sort();
 	// trace: вызывается на каждом рендере настроек — на debug-уровне

@@ -78,12 +78,13 @@ impl EmoteCache {
 	/// Кеш с TTL по умолчанию и диском в `<cache_dir()/povly-stream/emotes>`.
 	pub fn new() -> Self {
 		let disk_root = crate::infrastructure::paths::cache_dir().map(|dir| dir.join("emotes"));
-		match &disk_root {
-			Some(root) => tracing::debug!(
+		if let Some(root) = &disk_root {
+			tracing::debug!(
 				root = %root.display(),
 				"[emotes.cache] кеш создан (память + диск)"
-			),
-			None => tracing::warn!("[emotes.cache] cache_dir() недоступен — кеш только в памяти"),
+			);
+		} else {
+			tracing::warn!("[emotes.cache] cache_dir() недоступен — кеш только в памяти");
 		}
 		Self {
 			ttl: DEFAULT_TTL,
@@ -202,7 +203,7 @@ impl EmoteCache {
 		let Some(root) = &self.disk_root else {
 			return;
 		};
-		let path = self.set_path(root, provider, set.scope());
+		let path = Self::set_path(root, provider, set.scope());
 		let cached = CachedSet {
 			format: DISK_FORMAT,
 			fetched_at_unix: unix_now(),
@@ -218,7 +219,7 @@ impl EmoteCache {
 		};
 		match write() {
 			Ok(()) => {
-				tracing::debug!(path = %path.display(), "[emotes.cache] набор сохранён на диск")
+				tracing::debug!(path = %path.display(), "[emotes.cache] набор сохранён на диск");
 			}
 			Err(err) => tracing::warn!(
 				path = %path.display(),
@@ -247,7 +248,7 @@ impl EmoteCache {
 		let Some(root) = &self.disk_root else {
 			return;
 		};
-		let path = self.set_path(root, provider, scope);
+		let path = Self::set_path(root, provider, scope);
 		match fs::remove_file(&path) {
 			Ok(()) => tracing::debug!(path = %path.display(), "[emotes.cache] файл кеша удалён"),
 			Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
@@ -311,7 +312,7 @@ impl EmoteCache {
 		};
 		match fs::remove_dir_all(root) {
 			Ok(()) => {
-				tracing::debug!(root = %root.display(), "[emotes.cache] дисковый кеш удалён")
+				tracing::debug!(root = %root.display(), "[emotes.cache] дисковый кеш удалён");
 			}
 			Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
 			Err(err) => tracing::warn!(
@@ -326,7 +327,7 @@ impl EmoteCache {
 	/// вызывающего кода: кеш просто считается пустым (WARN/DEBUG).
 	fn get_from_disk(&self, provider: Provider, scope: &EmoteScope) -> Option<EmoteSet> {
 		let root = self.disk_root.as_ref()?;
-		let path = self.set_path(root, provider, scope);
+		let path = Self::set_path(root, provider, scope);
 
 		let raw = match fs::read_to_string(&path) {
 			Ok(raw) => raw,
@@ -391,7 +392,7 @@ impl EmoteCache {
 	}
 
 	/// Файл набора: `<root>/<provider-slug>/<scope>.json`.
-	fn set_path(&self, root: &Path, provider: Provider, scope: &EmoteScope) -> PathBuf {
+	fn set_path(root: &Path, provider: Provider, scope: &EmoteScope) -> PathBuf {
 		root.join(provider.slug())
 			.join(format!("{}.json", scope.file_stem()))
 	}
@@ -434,8 +435,7 @@ impl EmoteCache {
 fn unix_now() -> u64 {
 	SystemTime::now()
 		.duration_since(UNIX_EPOCH)
-		.map(|d| d.as_secs())
-		.unwrap_or(0)
+		.map_or(0, |d| d.as_secs())
 }
 
 #[cfg(test)]
@@ -459,8 +459,7 @@ mod tests {
 	fn temp_root(tag: &str) -> PathBuf {
 		let nanos = SystemTime::now()
 			.duration_since(UNIX_EPOCH)
-			.map(|d| d.as_nanos())
-			.unwrap_or(0);
+			.map_or(0, |d| d.as_nanos());
 		std::env::temp_dir().join(format!(
 			"povly-cache-test-{}-{tag}-{nanos}",
 			std::process::id()

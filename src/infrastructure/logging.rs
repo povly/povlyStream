@@ -145,13 +145,11 @@ pub fn export_logs() -> String {
 /// старше `LOG_RETENTION_DAYS` дней удаляются).
 pub fn save_logs() -> std::io::Result<PathBuf> {
 	let dir = crate::infrastructure::paths::cache_dir()
-		.map(|base| base.join("logs"))
-		.unwrap_or_else(std::env::temp_dir);
+		.map_or_else(std::env::temp_dir, |base| base.join("logs"));
 	std::fs::create_dir_all(&dir)?;
 	let stamp = std::time::SystemTime::now()
 		.duration_since(std::time::UNIX_EPOCH)
-		.map(|d| d.as_nanos())
-		.unwrap_or(0);
+		.map_or(0, |d| d.as_nanos());
 	let path = dir.join(format!(
 		"{}-{stamp}.log",
 		crate::infrastructure::paths::APP_ID

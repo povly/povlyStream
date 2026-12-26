@@ -380,12 +380,11 @@ impl VkChatTransport {
 				// дважды в разных форматах — вторую копию отбрасываем.
 				let id = payload
 					.get("id")
-					.map(|v| match v {
+					.map_or_default(|v| match v {
 						serde_json::Value::Number(n) => n.to_string(),
 						serde_json::Value::String(s) => s.clone(),
 						_ => String::new(),
-					})
-					.unwrap_or_default();
+					});
 				if !id.is_empty() && !self.seen_new(&id) {
 					tracing::debug!(id = %id, "[vk.transport] дубликат v1 — пропущен");
 				} else {
@@ -396,7 +395,7 @@ impl VkChatTransport {
 								return Some(chat_event);
 							}
 							Err(reason) => {
-								tracing::debug!(%reason, "[vk.transport] сообщение отбраковано")
+								tracing::debug!(%reason, "[vk.transport] сообщение отбраковано");
 							}
 						},
 						Err(err) => {
@@ -411,7 +410,7 @@ impl VkChatTransport {
 								%err,
 								frame = %event,
 								"[vk.transport] v1-сообщение не разобрано — смена контракта?"
-							)
+							);
 						}
 					}
 				}
@@ -421,12 +420,11 @@ impl VkChatTransport {
 				// Дедуп v1+v8: id из chatMessageSend.message.id.
 				let id = event
 					.pointer("/data/chatMessageSend/message/id")
-					.map(|v| match v {
+					.map_or_default(|v| match v {
 						serde_json::Value::Number(n) => n.to_string(),
 						serde_json::Value::String(s) => s.clone(),
 						_ => String::new(),
-					})
-					.unwrap_or_default();
+					});
 				if !id.is_empty() && !self.seen_new(&id) {
 					tracing::debug!(id = %id, "[vk.transport] дубликат v8 — пропущен");
 				} else {
@@ -437,7 +435,7 @@ impl VkChatTransport {
 								return Some(chat_event);
 							}
 							Err(reason) => {
-								tracing::debug!(%reason, "[vk.transport] v8-сообщение отбраковано")
+								tracing::debug!(%reason, "[vk.transport] v8-сообщение отбраковано");
 							}
 						},
 						Err(err) => {
@@ -448,7 +446,7 @@ impl VkChatTransport {
 								%err,
 								frame = %event,
 								"[vk.transport] v8-сообщение не разобрано — смена контракта?"
-							)
+							);
 						}
 					}
 				}
@@ -535,7 +533,7 @@ where
 		}
 		let value: serde_json::Value = serde_json::from_str(&text)
 			.map_err(|err| TransportError::Connection(format!("ws json: {err}")))?;
-		if value.get("id").and_then(|v| v.as_u64()) == Some(id) {
+		if value.get("id").and_then(serde_json::Value::as_u64) == Some(id) {
 			if value.get("error").is_some() {
 				tracing::warn!(
 					id,
@@ -1045,16 +1043,14 @@ fn map_reply_v1(parent: &serde_json::Value) -> Option<ReplyContext> {
 /// `chatMessageSend.message`).
 fn map_reply_v8(parent: &serde_json::Value) -> Option<ReplyContext> {
 	let message: VkMessageV8 = serde_json::from_value(parent.clone()).ok()?;
-	let author = message.author.as_ref().map(|a| a.author());
-	let nick = author
-		.map(|a| {
-			if a.login.is_empty() {
-				a.display
-			} else {
-				a.login
-			}
-		})
-		.unwrap_or_default();
+	let author = message.author.as_ref().map(VkMessageV8Author::author);
+	let nick = author.map_or_default(|a| {
+		if a.login.is_empty() {
+			a.display
+		} else {
+			a.login
+		}
+	});
 	if nick.is_empty() {
 		return None;
 	}
@@ -1190,7 +1186,7 @@ impl VkMessageV8Author {
 			.unwrap_or_default();
 		let login = self.nick.clone().unwrap_or_else(|| display.clone());
 		Author {
-			id: self.id.map(|v| v.to_string()).unwrap_or_default(),
+			id: self.id.map_or_default(|v| v.to_string()),
 			login,
 			display,
 			badges: vk_badges(&self.badges, &self.roles),
@@ -1250,17 +1246,16 @@ fn map_message_v8(data: &VkMessageV8Data, slug: &str) -> Result<ChatEvent, Strin
 			tracing::debug!("[vk.transport] message_v8: блок пропущен");
 		}
 	}
-	let author = message
-		.author
-		.as_ref()
-		.map(|a| a.author())
-		.unwrap_or_else(|| Author {
+	let author = message.author.as_ref().map_or_else(
+		|| Author {
 			id: String::new(),
 			login: "vk".to_owned(),
 			display: String::new(),
 			badges: Vec::new(),
 			color: None,
-		});
+		},
+		VkMessageV8Author::author,
+	);
 	finish_message(
 		slug,
 		author,
@@ -1277,11 +1272,11 @@ fn map_message_v8(data: &VkMessageV8Data, slug: &str) -> Result<ChatEvent, Strin
 /// контракта, WARN).
 fn map_stream_status(event: &serde_json::Value, slug: &str) -> Option<ChatEvent> {
 	let payload = event.get("data").unwrap_or(event);
-	let Some(live) = payload.get("isOnline").and_then(|v| v.as_bool()) else {
+	let Some(live) = payload.get("isOnline").and_then(serde_json::Value::as_bool) else {
 		tracing::warn!("[vk.transport] stream_online_status без isOnline — смена контракта?");
 		return None;
 	};
-	let viewers = payload.get("viewers").and_then(|v| v.as_u64());
+	let viewers = payload.get("viewers").and_then(serde_json::Value::as_u64);
 	tracing::info!(
 		slug = %slug,
 		live,
@@ -1770,7 +1765,7 @@ mod tests {
 		};
 		let reply = message.reply().expect("реплай распознан");
 		assert!(reply.deleted, "удалённый родитель — маркер deleted");
-		assert!(reply.text.is_empty());
+		assert_eq!(reply.text, "");
 	}
 
 	#[test]

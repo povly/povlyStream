@@ -122,15 +122,12 @@ impl ChatTransport for MockTransport {
 	}
 
 	async fn next_event(&mut self) -> Option<ChatEvent> {
-		match self.script.pop_front() {
-			Some(event) => {
-				tracing::debug!("[chat.transport.mock] событие из скрипта");
-				Some(event)
-			}
-			None => {
-				tracing::debug!("[chat.transport.mock] скрипт исчерпан — поток завершён");
-				None
-			}
+		if let Some(event) = self.script.pop_front() {
+			tracing::debug!("[chat.transport.mock] событие из скрипта");
+			Some(event)
+		} else {
+			tracing::debug!("[chat.transport.mock] скрипт исчерпан — поток завершён");
+			None
 		}
 	}
 }

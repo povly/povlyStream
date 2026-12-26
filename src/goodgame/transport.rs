@@ -176,7 +176,7 @@ impl GoodGameChatTransport {
 						}
 					}
 				}
-				Some(Ok(_)) => continue,
+				Some(Ok(_)) => {}
 				Some(Err(err)) => {
 					return Err(TransportError::Connection(format!("welcome: {err}")));
 				}
@@ -254,7 +254,7 @@ impl GoodGameChatTransport {
 				Some(Ok(WsMessage::Ping(payload))) => {
 					let _ = sink.send(WsMessage::Pong(payload)).await;
 				}
-				Some(Ok(_)) => continue,
+				Some(Ok(_)) => {}
 				Some(Err(err)) => {
 					return Err(TransportError::Connection(format!("join: {err}")));
 				}
@@ -336,9 +336,8 @@ pub(crate) fn author_badges(message: &GgMessageData) -> Vec<Badge> {
 		badges.push(Badge::of_kind(BadgeKind::Other("staff".to_owned())));
 	}
 	match message.user_rights {
-		10..=19 => badges.push(Badge::of_kind(BadgeKind::Moderator)),
 		20..=29 => badges.push(Badge::of_kind(BadgeKind::Broadcaster)),
-		30..=49 => badges.push(Badge::of_kind(BadgeKind::Moderator)),
+		10..=19 | 30..=49 => badges.push(Badge::of_kind(BadgeKind::Moderator)),
 		50..=u32::MAX => badges.push(Badge::of_kind(BadgeKind::Other("admin".to_owned()))),
 		_ => {}
 	}

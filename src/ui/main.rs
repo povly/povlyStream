@@ -20,6 +20,8 @@ use rust_i18n::t;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::scroll::ScrollableElement as _;
+#[allow(clippy::wildcard_imports)]
+// gpui-kit prelude: сознательный glob поверх UI-библиотеки (Ф8.5)
 use gpui_kit::*;
 
 use tokio::sync::mpsc::Receiver;
@@ -648,10 +650,9 @@ impl Render for BaseRender {
 						for key in keys {
 							match hub.send(&key, text.clone()) {
 								Ok(()) => delivered += 1,
-								Err(err) => tracing::warn!(
-									"[app] отправка в {} не удалась: {err}",
-									key.label()
-								),
+								Err(err) => {
+									tracing::warn!("[app] отправка в {key} не удалась: {err}");
+								}
 							}
 						}
 					}

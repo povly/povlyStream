@@ -320,8 +320,8 @@ async fn icon(Path(rest): Path<String>) -> Response {
 /// расширению. Пути с `..` просто не совпадут ни с одним ключом
 /// встраивания — 404 без доступа к файловой системе.
 fn serve_key(key: &str) -> Response {
-	match crate::assets::read(key) {
-		Some(bytes) => (
+	if let Some(bytes) = crate::assets::read(key) {
+		(
 			[
 				(header::CONTENT_TYPE, mime_for(key)),
 				// Ассеты вшиты в бинарник: после пересборки браузер не должен
@@ -330,11 +330,10 @@ fn serve_key(key: &str) -> Response {
 			],
 			bytes.to_vec(),
 		)
-			.into_response(),
-		None => {
-			tracing::warn!("[overlay.server] ассет не найден: {key}");
-			StatusCode::NOT_FOUND.into_response()
-		}
+			.into_response()
+	} else {
+		tracing::warn!("[overlay.server] ассет не найден: {key}");
+		StatusCode::NOT_FOUND.into_response()
 	}
 }
 
@@ -729,11 +728,11 @@ async fn preview_emotes(State(state): State<Arc<ServerState>>) -> Json<serde_jso
 	let mut urls: Vec<String> = Vec::new();
 	if let Ok(entries) = std::fs::read_dir(dir) {
 		let mut providers: Vec<_> = entries.flatten().filter(|e| e.path().is_dir()).collect();
-		providers.sort_by_key(|e| e.file_name());
+		providers.sort_by_key(std::fs::DirEntry::file_name);
 		for provider in providers {
 			if let Ok(files) = std::fs::read_dir(provider.path()) {
 				let mut files: Vec<_> = files.flatten().collect();
-				files.sort_by_key(|e| e.file_name());
+				files.sort_by_key(std::fs::DirEntry::file_name);
 				for file in files {
 					let path = file.path();
 					let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
@@ -912,7 +911,7 @@ mod tests {
 		let addr = listener.local_addr().expect("адрес");
 		// Pump обязателен: без него event_tx.send уходит в keepalive и
 		// живые кадры до WS-клиента не доходят (урок второго прогона).
-		let (_shutdown_tx, mut shutdown_rx) = watch::channel(());
+		let (shutdown_tx, mut shutdown_rx) = watch::channel(());
 		tokio::spawn(Arc::clone(&state).run_pump(shutdown_rx.clone()));
 		let router = router(state);
 		tokio::spawn(async move {
@@ -922,7 +921,7 @@ mod tests {
 				})
 				.await;
 		});
-		(addr, prefs_path, event_tx, _shutdown_tx)
+		(addr, prefs_path, event_tx, shutdown_tx)
 	}
 
 	/// Чтение текстового кадра с ретраями (общий бюджет 5 c): первый

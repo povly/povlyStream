@@ -254,10 +254,7 @@ pub(crate) struct SuspiciousUpdatePayload {
 impl From<SuspiciousMessagePayload> for SuspiciousStatus {
 	fn from(payload: SuspiciousMessagePayload) -> Self {
 		Self {
-			shared_ban_channels: payload
-				.shared_ban_channel_ids
-				.map(|ids| ids.len())
-				.unwrap_or(0),
+			shared_ban_channels: payload.shared_ban_channel_ids.map_or(0, |ids| ids.len()),
 			message_text: payload.message.map(|message| message.text),
 			user_id: payload.user_id,
 			user_login: payload.user_login,
@@ -457,9 +454,9 @@ impl EventSubClient {
 		// Watchdog (Task 2): тишина дольше INACTIVITY_TIMEOUT — Err →
 		// сессия падает → run() переподключается с backoff.
 		loop {
-			let frame = match next_frame_with_watchdog(&mut stream, INACTIVITY_TIMEOUT).await? {
-				Some(frame) => frame,
-				None => break,
+			let Some(frame) = next_frame_with_watchdog(&mut stream, INACTIVITY_TIMEOUT).await?
+			else {
+				break;
 			};
 			let WsMessage::Text(text) = frame else {
 				continue;
@@ -730,7 +727,7 @@ mod tests {
 	fn ping_carries_timestamp_for_pong() {
 		match classify_frame(PING).expect("ping разбирается") {
 			IncomingFrame::Ping { timestamp } => {
-				assert_eq!(timestamp, "2026-12-18T10:00:35Z")
+				assert_eq!(timestamp, "2026-12-18T10:00:35Z");
 			}
 			other => panic!("ожидали Ping, получено {other:?}"),
 		}
@@ -816,7 +813,7 @@ mod tests {
 
 				assert_eq!(status.low_trust_status, "restricted");
 				assert_eq!(status.shared_ban_channels, 0);
-				assert!(status.types.is_empty());
+				assert_eq!(status.types, Vec::<String>::new());
 				assert_eq!(status.message_text, None);
 			}
 			other => panic!("ожидали Notification, получено {other:?}"),

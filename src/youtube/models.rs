@@ -8,6 +8,9 @@
 //! Логирование (требования Task 1): `[youtube.models]` DEBUG отбраковка
 //! неполных записей; WARN неизвестная форма renderer'а.
 
+use std::fmt;
+use std::str::FromStr;
+
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -55,58 +58,73 @@ fn is_video_id(candidate: &str) -> bool {
 			.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
-/// Нормализация ввода пользователя (таблица комбинаций плана):
+/// Нормализация ввода пользователя — обёртка над
+/// [`YoutubeTarget::from_str`] с инфаллибельной ошибкой (`Err =
+/// Infallible`): транспорт принимает `&str` из UI, контракт не меняется.
+pub fn normalize_input(raw: &str) -> YoutubeTarget {
+	match raw.parse() {
+		Ok(target) => target,
+		Err(err) => match err {},
+	}
+}
+
+/// C-CONV-METHODS: разбор ввода пользователя (таблица комбинаций плана):
 /// - URL с `watch?v=` → ID видео (до `&`);
 /// - короткая ссылка `youtu.be/<id>` → ID видео;
 /// - остальное: ведущий `@` снимается; строка из 11 валидных символов —
 ///   ID видео, иначе — хэндл канала (YouTube редиректит `/live`).
-pub fn normalize_input(raw: &str) -> YoutubeTarget {
-	let trimmed = raw.trim();
+impl FromStr for YoutubeTarget {
+	type Err = std::convert::Infallible;
 
-	// watch?v=<id>[&…] — до амперсанда или до 11 символов.
-	if let Some(position) = trimmed.find("watch?v=") {
-		let tail = &trimmed[position + "watch?v=".len()..];
-		let id: String = tail
-			.split(['&', '#'])
-			.next()
-			.unwrap_or("")
-			.chars()
-			.take(11)
-			.collect();
-		if is_video_id(&id) {
-			return YoutubeTarget::VideoId(id);
+	fn from_str(raw: &str) -> Result<Self, Self::Err> {
+		let trimmed = raw.trim();
+
+		// watch?v=<id>[&…] — до амперсанда или до 11 символов.
+		if let Some(position) = trimmed.find("watch?v=") {
+			let tail = &trimmed[position + "watch?v=".len()..];
+			let id: String = tail
+				.split(['&', '#'])
+				.next()
+				.unwrap_or("")
+				.chars()
+				.take(11)
+				.collect();
+			if is_video_id(&id) {
+				return Ok(YoutubeTarget::VideoId(id));
+			}
 		}
-	}
 
-	// youtu.be/<id>[?…] — короткая ссылка.
-	if let Some(rest) = trimmed
-		.strip_prefix("https://youtu.be/")
-		.or_else(|| trimmed.strip_prefix("http://youtu.be/"))
-	{
-		let id: String = rest
-			.split(['?', '&', '/'])
-			.next()
-			.unwrap_or("")
-			.chars()
-			.take(11)
-			.collect();
-		if is_video_id(&id) {
-			return YoutubeTarget::VideoId(id);
+		// youtu.be/<id>[?…] — короткая ссылка.
+		if let Some(rest) = trimmed
+			.strip_prefix("https://youtu.be/")
+			.or_else(|| trimmed.strip_prefix("http://youtu.be/"))
+		{
+			let id: String = rest
+				.split(['?', '&', '/'])
+				.next()
+				.unwrap_or("")
+				.chars()
+				.take(11)
+				.collect();
+			if is_video_id(&id) {
+				return Ok(YoutubeTarget::VideoId(id));
+			}
 		}
-	}
 
-	// Хэндл: ведущий @ опционален.
-	let handle = trimmed.trim_start_matches('@');
-	if is_video_id(handle) {
-		YoutubeTarget::VideoId(handle.to_owned())
-	} else {
-		YoutubeTarget::Handle(handle.to_owned())
+		// Хэндл: ведущий @ опционален.
+		let handle = trimmed.trim_start_matches('@');
+		if is_video_id(handle) {
+			Ok(YoutubeTarget::VideoId(handle.to_owned()))
+		} else {
+			Ok(YoutubeTarget::Handle(handle.to_owned()))
+		}
 	}
 }
 
 /// `ytcfg`: конфигурация innertube из `ytcfg.set({...})` watch-страницы.
-/// Значение API-ключа никогда не логируется (требования Task 21).
-#[derive(Debug, Clone, Deserialize, Default)]
+/// Значение API-ключа никогда не логируется (требования Task 21):
+/// `Debug` — ручной, ключ маскируется (см. impl ниже).
+#[derive(Clone, Deserialize, Default)]
 pub struct Ytcfg {
 	#[serde(rename = "INNERTUBE_API_KEY", default)]
 	pub api_key: String,
@@ -114,6 +132,17 @@ pub struct Ytcfg {
 	/// polling-запроса как есть — у innertube контракт контекста широк.
 	#[serde(rename = "INNERTUBE_CONTEXT", default)]
 	pub context: serde_json::Value,
+}
+
+/// Ручной `Debug` вместо derive: `api_key` — секрет (Task 21), в
+/// отладочный вывод не попадает даже при `{:?}` всей структуры.
+impl fmt::Debug for Ytcfg {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.debug_struct("Ytcfg")
+			.field("api_key", &"<redacted>")
+			.field("context", &self.context)
+			.finish()
+	}
 }
 
 impl Ytcfg {
@@ -293,7 +322,6 @@ where
 {
 	let value: Option<serde_json::Value> = Option::deserialize(deserializer)?;
 	Ok(match value {
-		None | Some(serde_json::Value::Null) => None,
 		Some(serde_json::Value::String(text)) => Some(text),
 		Some(serde_json::Value::Object(map)) => {
 			let simple = map
@@ -308,17 +336,17 @@ where
 						.filter_map(|run| run.get("text").and_then(|text| text.as_str()))
 						.collect::<String>()
 				});
-			match simple.or(runs) {
-				Some(text) => Some(text),
-				None => {
-					tracing::warn!(
-						"[youtube.models] текстовое поле бейджа в незнакомой форме — пропущено"
-					);
-					None
-				}
+			if let Some(text) = simple.or(runs) {
+				Some(text)
+			} else {
+				tracing::warn!(
+					"[youtube.models] текстовое поле бейджа в незнакомой форме — пропущено"
+				);
+				None
 			}
 		}
-		Some(_) => None,
+		// `null` и незнакомые формы — None (поле не используется доменом).
+		_ => None,
 	})
 }
 
@@ -347,7 +375,12 @@ impl LiveChatAuthorBadgeRenderer {
 /// Бейджи из списка `authorBadges`/`badges`: без иконки — пропускаются.
 fn badges_from(list: &[AuthorBadge]) -> Vec<Badge> {
 	list.iter()
-		.filter_map(|badge| badge.renderer.as_ref().and_then(|r| r.to_badge()))
+		.filter_map(|badge| {
+			badge
+				.renderer
+				.as_ref()
+				.and_then(LiveChatAuthorBadgeRenderer::to_badge)
+		})
 		.collect()
 }
 
@@ -452,8 +485,7 @@ impl TextMessageRenderer {
 	pub fn author_display(&self) -> String {
 		self.author_name
 			.as_ref()
-			.map(|name| name.simple_text.clone())
-			.unwrap_or_default()
+			.map_or_default(|name| name.simple_text.clone())
 	}
 
 	/// Бейджи автора из обеих форм (Task 20): модератор/спонсор/владелец.
@@ -469,8 +501,7 @@ impl PaidMessageRenderer {
 	pub fn author_display(&self) -> String {
 		self.author_name
 			.as_ref()
-			.map(|name| name.simple_text.clone())
-			.unwrap_or_default()
+			.map_or_default(|name| name.simple_text.clone())
 	}
 }
 
@@ -479,8 +510,7 @@ impl PaidStickerRenderer {
 	pub fn author_display(&self) -> String {
 		self.author_name
 			.as_ref()
-			.map(|name| name.simple_text.clone())
-			.unwrap_or_default()
+			.map_or_default(|name| name.simple_text.clone())
 	}
 }
 

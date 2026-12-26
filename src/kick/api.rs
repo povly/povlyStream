@@ -425,7 +425,7 @@ mod tests {
 	/// Сетевой пробник WAF Kick (запуск вручную):
 	/// `cargo test kick_live_probe -- --ignored --nocapture`
 	#[test]
-	#[ignore]
+	#[ignore = "живая проба сети Kick — запуск только вручную"]
 	fn kick_live_probe() {
 		let api = KickApi::new();
 		let ids = tokio::runtime::Runtime::new()

@@ -20,6 +20,8 @@ use gpui_kit::component::{
 	label::Label,
 	notification::NotificationType,
 };
+#[allow(clippy::wildcard_imports)]
+// gpui-kit prelude: сознательный glob поверх UI-библиотеки (Ф8.5)
 use gpui_kit::*;
 
 use futures::FutureExt as _;
@@ -303,7 +305,7 @@ fn connect_button(
 			.label(t!("main.disconnect"))
 			.on_click(move |_, window, cx| {
 				let key = ConnectionKey::new(platform, input.read(cx).value().trim());
-				tracing::info!("[app] отмена подключения {}", key.label());
+				tracing::info!("[app] отмена подключения {key}");
 				// Task 4 (плана MVP): без block_on — команда синхронно,
 				// ответ в gpui-задаче.
 				let reply = hub_disconnect_request(cx, &key);
@@ -316,10 +318,10 @@ fn connect_button(
 				});
 				match reply {
 					Ok(reply) => {
-						cx.spawn(async move |_cx| {
+						cx.spawn(async move |cx| {
 							// Offline уже поставлен; ответ ждём с таймаутом 5 c,
 							// чтобы gpui-задача не висела вечно (wait_disconnect).
-							let result = wait_disconnect(_cx, reply).await;
+							let result = wait_disconnect(cx, reply).await;
 							if let Err(err) = result {
 								tracing::warn!("[app] отмена подключения: {err}");
 							}
@@ -341,7 +343,7 @@ fn connect_button(
 		LinkState::Disconnecting => {
 			Button::new(format!("connect-{idx}")).label(t!("main.disconnecting"))
 		}
-		_ => Button::new(format!("connect-{idx}"))
+		LinkState::Offline => Button::new(format!("connect-{idx}"))
 			.primary()
 			.label(t!("main.connect"))
 			.on_click(move |_, window, cx| {

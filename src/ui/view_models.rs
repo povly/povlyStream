@@ -183,7 +183,7 @@ mod tests {
 			channel: String::new(),
 			author: "Viewer".to_owned(),
 			author_login: login.to_owned(),
-			author_id: id.map(|s| s.to_owned()),
+			author_id: id.map(str::to_owned),
 			color: None,
 			nick_color: None,
 			text: "текст".to_owned(),
@@ -387,6 +387,6 @@ mod tests {
 		let label = Tab::All.label();
 		assert!(!label.is_empty(), "метка вкладки пуста");
 		assert_ne!(label, "tabs.all", "ключ локализации не подставился");
-		assert!(!Tab::Channel(Platform::Twitch).label().is_empty());
+		assert_ne!(Tab::Channel(Platform::Twitch).label(), "");
 	}
 }

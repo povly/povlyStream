@@ -43,12 +43,13 @@ pub type Catalog = HashMap<String, HashMap<String, String>>;
 fn embedded() -> &'static Catalog {
 	static CATALOG: OnceLock<Catalog> = OnceLock::new();
 	CATALOG.get_or_init(|| {
-		serde_json::from_str::<CatalogFile>(CATALOG_JSON)
-			.map(|parsed| parsed.sets)
-			.unwrap_or_else(|err| {
+		serde_json::from_str::<CatalogFile>(CATALOG_JSON).map_or_else(
+			|err| {
 				tracing::warn!("[twitch.badges] каталог бейджей не разобран: {err}");
 				HashMap::new()
-			})
+			},
+			|parsed| parsed.sets,
+		)
 	})
 }
 

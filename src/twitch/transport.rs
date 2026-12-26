@@ -245,20 +245,19 @@ fn usernotice_to_event(n: UserNoticeMessage) -> Option<ChatEvent> {
 			true,
 		),
 		UserNoticeEvent::Announcement { .. } => {
-			match n
+			if let Some(message) = n
 				.message_text
 				.as_deref()
 				.map(str::trim)
 				.filter(|text| !text.is_empty())
 			{
-				Some(message) => (
+				(
 					t!("chat.event.announcement", user = user, text = message).to_string(),
 					true,
-				),
-				None => {
-					tracing::debug!("[twitch.transport] анонс без текста — пропущено");
-					return None;
-				}
+				)
+			} else {
+				tracing::debug!("[twitch.transport] анонс без текста — пропущено");
+				return None;
 			}
 		}
 		_ => {
@@ -352,13 +351,11 @@ fn annotate_giphy_gifs(raw_text: &str, mut native: Vec<NativeEmote>) -> Vec<Nati
 				.char_indices()
 				.rev()
 				.find(|(_, c)| c.is_whitespace())
-				.map(|(i, _)| i + 1)
-				.unwrap_or(0);
+				.map_or(0, |(i, _)| i + 1);
 			// Конец ссылки: вперёд до whitespace; хвостовая пунктуация — срез.
 			let mut url_end = raw_text[mark_start..]
 				.find(|c: char| c.is_whitespace())
-				.map(|rel| mark_start + rel)
-				.unwrap_or(raw_text.len());
+				.map_or(raw_text.len(), |rel| mark_start + rel);
 			while url_end > url_start
 				&& raw_text[..url_end]
 					.chars()
@@ -499,9 +496,13 @@ fn server_message_to_event(msg: ServerMessage) -> Option<ChatEvent> {
 			tracing::debug!("[twitch.transport] RoomState (настройки канала) — пропущено");
 			None
 		}
-		ServerMessage::Join(_) | ServerMessage::Part(_) => None,
-		ServerMessage::Ping(_) | ServerMessage::Pong(_) | ServerMessage::Reconnect(_) => None,
-		ServerMessage::UserState(_) | ServerMessage::GlobalUserState(_) => None,
+		ServerMessage::Join(_)
+		| ServerMessage::Part(_)
+		| ServerMessage::Ping(_)
+		| ServerMessage::Pong(_)
+		| ServerMessage::Reconnect(_)
+		| ServerMessage::UserState(_)
+		| ServerMessage::GlobalUserState(_) => None,
 		// Task 17/21: модератор удалил сообщение. twitch-irc 6.2 парсит
 		// CLEARMSG в отдельный вариант ClearMsg (не в Generic, как
 		// предполагал план): target-msg-id → message_id, сообщение
@@ -520,7 +521,7 @@ fn server_message_to_event(msg: ServerMessage) -> Option<ChatEvent> {
 		// Служебные ответы IRC при подключении (CAP/001-004/MOTD/NAMES) —
 		// известный шум: тихо пропускаем; остальное неизвестное — WARN.
 		ref generic @ ServerMessage::Generic(_) => {
-			let command = generic.source().command.to_string();
+			let command = generic.source().command.clone();
 			match command.as_str() {
 				"CAP" | "001" | "002" | "003" | "004" | "353" | "366" | "372" | "375" | "376" => {
 					tracing::debug!(
@@ -600,12 +601,9 @@ impl ChatTransport for TwitchIrcTransport {
 	}
 
 	async fn disconnect(&mut self) -> Result<(), TransportError> {
-		let (channel, client) = match (self.channel.take(), self.client.take()) {
-			(Some(channel), Some(client)) => (channel, client),
-			_ => {
-				self.incoming = None;
-				return Err(TransportError::NotConnected);
-			}
+		let Some((channel, client)) = self.channel.take().zip(self.client.take()) else {
+			self.incoming = None;
+			return Err(TransportError::NotConnected);
 		};
 
 		// Закрываем поток чтения первым: recv() после этого отдаст None.
@@ -629,22 +627,19 @@ impl ChatTransport for TwitchIrcTransport {
 		let incoming = self.incoming.as_mut()?;
 
 		loop {
-			match incoming.recv().await {
-				Some(msg) => {
-					tracing::debug!("[twitch.transport] входящее IRC-сообщение");
-					// Непримапленное — читаем поток дальше.
-					if let Some(event) = server_message_to_event(msg) {
-						return Some(event);
-					}
+			if let Some(msg) = incoming.recv().await {
+				tracing::debug!("[twitch.transport] входящее IRC-сообщение");
+				// Непримапленное — читаем поток дальше.
+				if let Some(event) = server_message_to_event(msg) {
+					return Some(event);
 				}
-				None => {
-					// Пул крейта закрылся (клиент дропнут/не восстановим).
-					tracing::warn!("[twitch.transport] поток сообщений закрыт");
-					self.client = None;
-					self.channel = None;
-					self.incoming = None;
-					return None;
-				}
+			} else {
+				// Пул крейта закрылся (клиент дропнут/не восстановим).
+				tracing::warn!("[twitch.transport] поток сообщений закрыт");
+				self.client = None;
+				self.channel = None;
+				self.incoming = None;
+				return None;
 			}
 		}
 	}
@@ -747,7 +742,7 @@ mod tests {
 		let ChatEvent::Message(message) = event else {
 			panic!("ожидали ChatEvent::Message");
 		};
-		assert!(message.highlights().is_empty());
+		assert_eq!(message.highlights(), [] as [MessageHighlight; 0]);
 	}
 
 	#[test]
@@ -917,7 +912,7 @@ mod tests {
 				// Запрос 2026-12-21: структурированный текст по типу
 				// события (msg-param-*) вместо сырой system-msg.
 				assert!(text.contains("SubUser"), "автор в тексте: {text}");
-				assert!(text.contains("3"), "месяцы в тексте: {text}");
+				assert!(text.contains('3'), "месяцы в тексте: {text}");
 				assert!(accent, "подписка — акцентная строка");
 			}
 			_ => panic!("ожидали ChatEvent::System"),
@@ -941,7 +936,7 @@ mod tests {
 		let event = server_message_to_event(parse_raw(raw)).expect("UserNotice маппится");
 		match event {
 			ChatEvent::System { text, accent, .. } => {
-				assert!(text.contains("X"), "рейдящий в тексте: {text}");
+				assert!(text.contains('X'), "рейдящий в тексте: {text}");
 				assert!(text.contains("42"), "зрители в тексте: {text}");
 				assert!(accent, "рейд — акцентная строка");
 			}
@@ -1050,9 +1045,15 @@ mod tests {
 
 	#[test]
 	fn non_giphy_message_is_untouched() {
-		assert!(annotate_giphy_gifs("просто текст", Vec::new()).is_empty());
-		assert!(annotate_giphy_gifs("https://example.com/gifs/abc", Vec::new()).is_empty());
-		assert!(annotate_giphy_gifs("", Vec::new()).is_empty());
+		assert_eq!(
+			annotate_giphy_gifs("просто текст", Vec::new()),
+			[] as [NativeEmote; 0]
+		);
+		assert_eq!(
+			annotate_giphy_gifs("https://example.com/gifs/abc", Vec::new()),
+			[] as [NativeEmote; 0]
+		);
+		assert_eq!(annotate_giphy_gifs("", Vec::new()), [] as [NativeEmote; 0]);
 	}
 
 	#[test]

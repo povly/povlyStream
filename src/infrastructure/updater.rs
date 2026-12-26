@@ -307,8 +307,8 @@ fn verify_sha256(path: &Path, checksums: &str) -> anyhow::Result<()> {
 			"{}",
 			t!(
 				"updater.checksum_expected_got",
-				expected = expected.to_string(),
-				actual = actual.to_string()
+				expected = expected.clone(),
+				actual = actual.clone()
 			)
 		);
 	}
@@ -353,7 +353,7 @@ fn swap_binary(new_bin: &Path, exe: &Path) -> anyhow::Result<()> {
 		if old.exists() {
 			match std::fs::rename(&old, exe) {
 				Ok(()) => {
-					tracing::info!("[updater] прежний бинарник возвращён на место (.old → exe)")
+					tracing::info!("[updater] прежний бинарник возвращён на место (.old → exe)");
 				}
 				Err(rollback) => tracing::error!(
 					err = %rollback,
@@ -616,12 +616,10 @@ fn find_staging(root: &Path) -> anyhow::Result<PathBuf> {
 
 /// Есть ли бинарник `name` в PATH (без подпроцессов).
 fn have_bin(name: &str) -> bool {
-	std::env::var("PATH")
-		.map(|path| {
-			path.split(':')
-				.any(|dir| std::path::Path::new(dir).join(name).exists())
-		})
-		.unwrap_or(false)
+	std::env::var("PATH").is_ok_and(|path| {
+		path.split(':')
+			.any(|dir| std::path::Path::new(dir).join(name).exists())
+	})
 }
 
 /// Успешно ли завершилась команда (проверка наличия пакета).
@@ -629,8 +627,7 @@ fn cmd_ok(program: &str, args: &[&str]) -> bool {
 	Command::new(program)
 		.args(args)
 		.output()
-		.map(|output| output.status.success())
-		.unwrap_or(false)
+		.is_ok_and(|output| output.status.success())
 }
 
 #[cfg(test)]

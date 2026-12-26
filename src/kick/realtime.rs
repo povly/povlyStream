@@ -111,8 +111,7 @@ impl GuestToken {
 	pub fn seconds_until_expiry(&self) -> u64 {
 		let now = std::time::SystemTime::now()
 			.duration_since(std::time::UNIX_EPOCH)
-			.map(|d| d.as_secs())
-			.unwrap_or(0);
+			.map_or(0, |d| d.as_secs());
 		self.expires_at.unwrap_or(now).saturating_sub(now)
 	}
 }
@@ -169,8 +168,7 @@ pub(crate) fn generate_client_id() -> String {
 
 	let nanos = SystemTime::now()
 		.duration_since(UNIX_EPOCH)
-		.map(|d| d.as_nanos())
-		.unwrap_or(0);
+		.map_or(0, |d| d.as_nanos());
 
 	let mut h1 = RandomState::new().build_hasher();
 	h1.write_usize(std::process::id() as usize);
@@ -219,15 +217,12 @@ pub struct KickRealtimeApi {
 
 impl Default for KickRealtimeApi {
 	fn default() -> Self {
-		Self {
-			http: Self::build_http(),
-		}
+		Self::new()
 	}
 }
 
 impl KickRealtimeApi {
 	/// Своя сборка клиента (паттерн порта; прод — with_client, Ф4.7).
-	#[allow(dead_code)]
 	pub fn new() -> Self {
 		let http = Self::build_http();
 		tracing::debug!(
@@ -458,7 +453,7 @@ mod tests {
 	#[test]
 	fn token_fixture_decodes_guest_claims() {
 		let resp: TokenResponse = serde_json::from_str(TOKEN_FIXTURE).expect("фикстура валидна");
-		assert!(!resp.data.token.is_empty());
+		assert_ne!(resp.data.token, "");
 		let claims = decode_jwt_payload(&resp.data.token).expect("claims");
 		assert!(
 			claims
@@ -498,7 +493,7 @@ mod tests {
 	/// Живая проба REST-части realtime (запуск вручную):
 	/// `cargo test realtime_token_probe -- --ignored --nocapture`
 	#[test]
-	#[ignore]
+	#[ignore = "живая REST-проба сети — запуск только вручную"]
 	fn realtime_token_probe() {
 		let api = KickRealtimeApi::new();
 		tokio::runtime::Runtime::new()
@@ -526,7 +521,7 @@ mod tests {
 	/// Эксперимент: пускает ли WAF web.kick.com reqwest (не curl)?
 	/// Факт для возможного отказа от подпроцесса (запуск вручную).
 	#[test]
-	#[ignore]
+	#[ignore = "сетевой эксперимент с WAF — запуск только вручную"]
 	fn realtime_reqwest_probe() {
 		tokio::runtime::Runtime::new()
 			.expect("runtime")

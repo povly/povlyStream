@@ -91,10 +91,10 @@ src/
 
 | Элемент | Что делает | Почему так |
 |---------|-----------|------------|
-| `Platform` (Twitch/YouTube/Kick/VkLive) | единственный enum платформ; `label`/`from_label` («vk», «vkplay» → VkLive) | UI реэкспортит; два enum'а = вечные маппинги |
+| `Platform` (Twitch/YouTube/Kick/VkLive) | единственный enum платформ; `label` (&'static str для UI/локалей) + `FromStr` («vk», «vkplay» → VkLive, Ф8.1) + `Display` (= `label`) | UI реэкспортит; два enum'а = вечные маппинги; разбор — стандартный трейт вместо метода `from_label`, форматирование — `Display` вместо ручного `format!` |
 | `MAX_MESSAGE_LEN = 500`, `MessageError` | Empty / TooLong / UnknownPlatform | самый строгий лимит; unicode по символам |
 | `ChatMessage::new(...)` + `with_channel_id`/`with_channel` | единственный конструктор с инвариантами; channel_id платформенный (ключ канальных наборов смайлов), `with_channel` — логин канала | правила в модели, не в адаптерах |
-| `MessageParts` + `From<ChatMessage>` (односторонний) | разборка owned-сообщения на поля для `state::apply`: перенос move'ом вместо клонов ~6–8 значений (badges.clone, to_vec) | обратной конверсии `From<MessageParts>` нет намеренно — она обходила бы валидацию `ChatMessage::new`; поля `ChatMessage` приватные, геттеры — `cfg_attr(not(test))` |
+| `MessageParts` + `From<ChatMessage>` (односторонний) | разборка owned-сообщения на поля для `state::apply`: перенос move'ом вместо клонов ~6–8 значений (badges.clone, to_vec) | обратной конверсии `From<MessageParts>` нет намеренно — она обходила бы валидацию `ChatMessage::new`; поля `ChatMessage` приватные, геттеры — `cfg_attr(not(test))`; `Debug` derive — консистентность доменных структур (поля не секретны, Ф8.2) |
 | `parse_hex_color` / `badge_cache_id` / `fnv1a` | hex-строка → u32 (цвет ника); id файла кеша из URL бейджа (uuid-сегмент пути, VK-квери отсекается, неожиданный формат — детерминированный FNV-1a) | считается один раз при создании `BadgeImage`/вьюхи, не на каждый кадр (без него все VK-бейджи делили один файл кеша) |
 | `NativeEmote { id, start, end, urls }` + `with_url`/`with_url_at` | родной смайл в тексте; `urls` — прямые ссылки по масштабам `1x..=3x` для платформ без CDN-шаблона (YouTube emoji-runs, Kick; VK — small/medium/large = 28/56/112 px, смена 2026-12-24: рендер строки берёт 2x, тултип — лучший; кривой масштаб — WARN и пропуск) | решение 2026-12-18: смайлы в сообщениях всех платформ; качество VK-смайлов (репорт «мыльные» 2026-12-24) |
 | `ChatMessage::with_id` | платформенный id сообщения (Twitch msg-id, Kick uuid, YouTube renderer id) | ключ реальных удалений (Task 17/20) |
@@ -102,6 +102,7 @@ src/
 | `Author` (`display_name()`, `is_moderator()`) | богатая модель автора | бейджи/цвет приходят из адаптеров |
 | `Badge { kind, version, months, image }` / `BadgeImage` | бейдж автора: тип + версия тега (`subscriber/12` — тиры сабов 1–24) + накопленные месяцы подписки (`badge-info`, они расходятся с версией картинки — фикс 2026-12-22) + картинка/тултип; `BadgeImage.cache_id` — id файла кеша из URL | Task 18: rich-структура вместо плоского enum; тултип саба — месяцы из badge-info; cache_id — ключ дискового кеша картинок бейджей |
 | `BadgeSet`/`BadgeVersion`, `resolve_badge_image` | наборы бейджей платформы (Helix `chat/badges/*`); резолв: канальные перекрывают глобальные, точная версия — иначе первая | чистая функция — тесты без сети |
+| `BadgeKind::set_name()` / `Display` | каноническое имя набора (`set_id` Helix; у `Other` — сам payload); `Display` = `set_name` (Ф8.2) — строки для логов не собираются вручную | строки в `Other(...)` кладут адаптеры как данные платформы (`gg-{icon}`, `level-{N}`) — это payload, а не форматирование |
 | `ChatEvent` | Message / System (+ `accent`) / Connected / Disconnected / `MessageDeleted` / `PlatformStatus` / `SuperChat` / `Ended` | lifecycle синтезирует хаб; SuperChat (Task 20) — структурированная сумма с цветом уровня YouTube; `Ended` — терминальный сигнал транспорта (стрим завершён платформой), хаб закрывает связь без переподключения |
 
 ## `src/chat/transport.rs` — порт
@@ -123,8 +124,10 @@ src/
 в UI, за ним парный `Disconnected`, связь закрывается без переподключения.
 `handle_cmd_while_offline` — Disconnect в offline-фазе не теряется. События идут в UI
 через `try_send`: заполненный буфер канала — WARN и дроп события (медленный UI не
-блокирует сетевые задачи), закрытый приёмник — завершение задачи. Подробная схема —
-`docs/ui.md` §6.
+блокирует сетевые задачи), закрытый приёмник — завершение задачи. Ключ связи
+`ConnectionKey` печатается через `Display` (`twitch#канал`, Ф8.1) — метод `label()`
+с ручным `format!` убран: логи форматируют `{key}` без аллокации, ошибки хаба берут
+`key.to_string()`. Подробная схема — `docs/ui.md` §6.
 
 ## `src/twitch/` — Twitch (IRC + Helix + EventSub)
 
@@ -141,7 +144,8 @@ src/
 | Элемент | Что делает | Почему так |
 |---------|-----------|------------|
 | `bootstrap.rs::bootstrap(target, http)` | GET `watch?v=` или `/@handle/live`; скан `ytInitialData`/`ytcfg` подсчётом скобок (не жадный regex); cookie `CONSENT=YES+` | без токена; лимит тела 16 МБ |
-| `models.rs::normalize_input` | video id (11 симв.) / `@хэндл` / URL → `YoutubeTarget` | три формы ввода пользователя |
+| `models.rs::normalize_input` → `FromStr for YoutubeTarget` | video id (11 симв.) / `@хэндл` / URL → `YoutubeTarget`; `normalize_input` — инфаллибельная обёртка над `from_str` (`Err = Infallible`, Ф8.2), транспорт принимает `&str` без смены контракта | три формы ввода пользователя; разбор — стандартный трейт |
+| `Ytcfg` — ручной `Debug` | derive снят: в `{:?}` `api_key` маскируется (`<redacted>`) | Task 21: значение API-ключа никогда не логируется — даже выводом всей структуры |
 | `models.rs` (renderer'ы) | `LiveChatTextMessageRenderer` (+header-форма), PaidMessage/PaidSticker/Membership — `#[serde(default)]`; `id` renderer'а + `authorBadges`/`badges` (Task 20); `actions[]` разбираются поэлементно — незнакомая форма действия даёт WARN и пропуск, а не смерть страницы (урок 2026-12-22: строковый `tooltip` бейджа ронял разбор и гонял связь по кругу) | неполные ответы не роняют парсер; бейджи → доменный `Badge` |
 | `transport.rs::YouTubeChatTransport` | polling `get_live_chat`, пауза **ровно `timeoutMs`** (дедлайн между `next_event`); суперчат/стикер → `SuperChat` (сумма + цвет уровня `superchat_color`), мембершип → System; пустой `continuations` → `Ended` затем `None` (без переподключения); временные ошибки poll — in-place retry (`RetryPolicy` 1с/2с/4с, бюджет 3), невалидный токен → re-bootstrap (лимит 3 подряд, пауза после = последний `timeoutMs`); события страницы собираются `page_events` с дедупом `seen_new` — повторные id после re-bootstrap не дублируют сообщения; кириллица + битая emoji-аннотация (пустой emojiId при живой картинке) не паникуют — аннотация отбраковывается целиком; общий HTTP-клиент фабрики (`with_client`) вместо сборки на каждый reconnect | темпом управляет сервер YouTube; обрыв сети переживается без «переподключено» в UI |
 

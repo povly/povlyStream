@@ -19,6 +19,8 @@
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{TitleBar, label::Label};
+#[allow(clippy::wildcard_imports)]
+// gpui-kit prelude: сознательный glob поверх UI-библиотеки (Ф8.5)
 use gpui_kit::*;
 use rust_i18n::t;
 
@@ -254,8 +256,7 @@ impl Render for UserCardView {
 			history
 				.iter()
 				.find(|m| !m.badges.is_empty())
-				.map(|m| std::sync::Arc::clone(&m.badges))
-				.unwrap_or_default()
+				.map_or_default(|m| std::sync::Arc::clone(&m.badges))
 		} else {
 			std::sync::Arc::default()
 		};

@@ -8,6 +8,8 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+#[allow(clippy::wildcard_imports)]
+// gpui-kit prelude: сознательный glob поверх UI-библиотеки (Ф8.5)
 use gpui_kit::{component::TitleBar, component::init, *};
 
 use futures::FutureExt as _;
@@ -158,9 +160,7 @@ pub fn run() {
 				.and_then(|v| v.trim().parse::<usize>().ok())
 				.filter(|workers| (1..=64).contains(workers))
 				.unwrap_or_else(|| {
-					std::thread::available_parallelism()
-						.map(|n| n.get().clamp(2, 4))
-						.unwrap_or(2)
+					std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 4))
 				});
 			let runtime = tokio::runtime::Builder::new_multi_thread()
 				.worker_threads(workers)
@@ -229,8 +229,7 @@ pub fn run() {
 								match guard.disconnect_request(&key) {
 									Ok(reply) => replies.push((key, reply)),
 									Err(err) => tracing::warn!(
-										"[app.shutdown] связь {} уже не отвечает: {err}",
-										key.label()
+										"[app.shutdown] связь {key} уже не отвечает: {err}"
 									),
 								}
 							}
@@ -245,22 +244,13 @@ pub fn run() {
 							futures::select! {
 								res = reply => match res {
 									Ok(Ok(())) => {
-										tracing::info!("[app.shutdown] {} закрыта", key.label());
+										tracing::info!("[app.shutdown] {key} закрыта");
 									}
-									Ok(Err(err)) => tracing::warn!(
-										"[app.shutdown] {}: транспорт сообщил об ошибке: {err}",
-										key.label()
-									),
-									Err(_) => tracing::warn!(
-										"[app.shutdown] {}: задача связи не ответила",
-										key.label()
-									),
+									Ok(Err(err)) => tracing::warn!("[app.shutdown] {key}: транспорт сообщил об ошибке: {err}"),
+									Err(_) => tracing::warn!("[app.shutdown] {key}: задача связи не ответила"),
 								},
 								() = timer => {
-									tracing::warn!(
-										"[app.shutdown] {}: таймаут закрытия — обрываем",
-										key.label()
-									);
+									tracing::warn!("[app.shutdown] {key}: таймаут закрытия — обрываем");
 								}
 							}
 						}
@@ -482,20 +472,14 @@ fn spawn_helix_controller(cx: &mut App) {
 			tick = tick.wrapping_add(1);
 
 			// 1. Дренаж событий suspicious → состояние (каждый тик).
-			loop {
-				match events_rx.try_recv() {
-					Ok(status) => {
-						cx.update(|app| {
-							let state = app.global::<StateGlobal>().state.clone();
-							state.update(app, |s, s_cx| {
-								s.set_suspicious(status.clone());
-								s_cx.notify();
-							});
-						});
-					}
-					Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
-					Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => break,
-				}
+			while let Ok(status) = events_rx.try_recv() {
+				cx.update(|app| {
+					let state = app.global::<StateGlobal>().state.clone();
+					state.update(app, |s, s_cx| {
+						s.set_suspicious(status.clone());
+						s_cx.notify();
+					});
+				});
 			}
 
 			// 2. Тяжёлая секция — раз в 10 тиков (~20с).
@@ -520,8 +504,7 @@ fn spawn_helix_controller(cx: &mut App) {
 			// 2.3. Пересборка подписок: сменился токен или набор каналов.
 			let creds_changed = last_attempted
 				.as_ref()
-				.map(|built| !Arc::ptr_eq(built, &credentials))
-				.unwrap_or(true);
+				.is_none_or(|built| !Arc::ptr_eq(built, &credentials));
 			if !creds_changed && channel_ids == subscribed_ids {
 				continue;
 			}

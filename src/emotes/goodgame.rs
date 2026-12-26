@@ -177,23 +177,20 @@ impl EmoteProvider for GoodGameProvider {
 	async fn channel_set(&self, channel_id: &str) -> Result<EmoteSet, EmoteError> {
 		let global = self.fetch_global().await?;
 		let scope = EmoteScope::Channel(channel_id.to_owned());
-		match global.channel_smiles.get(channel_id) {
-			Some(list) => {
-				let mapped = ApiGlobal::map_emotes(list);
-				tracing::debug!(
-					channel_id,
-					count = mapped.len(),
-					"[emotes.goodgame] канальный набор собран"
-				);
-				Ok(EmoteSet::new(scope, mapped))
-			}
-			None => {
-				tracing::debug!(
-					channel_id,
-					"[emotes.goodgame] канальных смайлов нет — пустой набор"
-				);
-				Ok(EmoteSet::new(scope, Vec::new()))
-			}
+		if let Some(list) = global.channel_smiles.get(channel_id) {
+			let mapped = ApiGlobal::map_emotes(list);
+			tracing::debug!(
+				channel_id,
+				count = mapped.len(),
+				"[emotes.goodgame] канальный набор собран"
+			);
+			Ok(EmoteSet::new(scope, mapped))
+		} else {
+			tracing::debug!(
+				channel_id,
+				"[emotes.goodgame] канальных смайлов нет — пустой набор"
+			);
+			Ok(EmoteSet::new(scope, Vec::new()))
 		}
 	}
 }

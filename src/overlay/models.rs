@@ -1151,7 +1151,7 @@ mod tests {
 			.iter()
 			.filter_map(|segment| match segment {
 				OverlaySegment::Text { mention, .. } => Some(*mention),
-				_ => None,
+				OverlaySegment::Emote { .. } => None,
 			})
 			.collect();
 		assert!(

@@ -69,9 +69,7 @@ pub enum HelixError {
 
 /// Дополнение текста ошибки 429: срок повторной попытки, если известен.
 fn retry_note(retry_after: &Option<Duration>) -> String {
-	retry_after
-		.map(|delay| format!(", повторить через {delay:?}"))
-		.unwrap_or_default()
+	retry_after.map_or_default(|delay| format!(", повторить через {delay:?}"))
 }
 
 /// Нормализация токена: снять пробелы по краям и ведущий префикс
@@ -629,7 +627,7 @@ mod tests {
 		};
 		let text = limited.to_string();
 		assert!(text.contains("429"), "{text}");
-		assert!(text.contains("7"), "текст содержит Retry-After: {text}");
+		assert!(text.contains('7'), "текст содержит Retry-After: {text}");
 
 		let limited_unknown = HelixError::RateLimited { retry_after: None };
 		assert!(limited_unknown.to_string().contains("429"));

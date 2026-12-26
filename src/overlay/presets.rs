@@ -114,10 +114,9 @@ pub fn list_presets(user_dir: &Path) -> Vec<OverlayPreset> {
 			Err(err) => tracing::warn!("[overlay.presets] встроенный пресет {filename}: {err}"),
 		}
 	}
-	let entries = match std::fs::read_dir(user_dir) {
-		Ok(entries) => entries,
+	let Ok(entries) = std::fs::read_dir(user_dir) else {
 		// Каталога ещё нет (bootstrap не запускался) — только встроенные.
-		Err(_) => return presets.into_iter().map(|(_, preset)| preset).collect(),
+		return presets.into_iter().map(|(_, preset)| preset).collect();
 	};
 	for entry in entries.flatten() {
 		let path = entry.path();

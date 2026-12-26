@@ -20,6 +20,8 @@ use gpui_kit::component::{
 	notification::NotificationType,
 	switch::Switch,
 };
+#[allow(clippy::wildcard_imports)]
+// gpui-kit prelude: сознательный glob поверх UI-библиотеки (Ф8.5)
 use gpui_kit::*;
 use rust_i18n::t;
 
@@ -89,8 +91,9 @@ impl Render for SettingsView {
 		};
 		let (overlay_enabled, overlay_port) = overlay_prefs
 			.as_ref()
-			.map(|p| (p.server_enabled, p.port))
-			.unwrap_or((false, crate::overlay::models::DEFAULT_PORT));
+			.map_or((false, crate::overlay::models::DEFAULT_PORT), |p| {
+				(p.server_enabled, p.port)
+			});
 		let overlay_status_text = match overlay_status {
 			Some(ServerStatus::Listening { port }) => {
 				t!("settings.overlay.status_listening", port = port).to_string()
@@ -103,16 +106,15 @@ impl Render for SettingsView {
 
 		// Инпут порта: создаётся лениво (InputState требует window —
 		// паттерн инпута чата в main.rs), значение — текущий порт.
-		let overlay_port_input = match self.overlay_port_input.clone() {
-			Some(entity) => entity,
-			None => {
-				let entity = cx.new(|cx| InputState::new(window, cx));
-				entity.update(cx, |state, cx| {
-					state.set_value(overlay_port.to_string(), window, cx)
-				});
-				self.overlay_port_input = Some(entity.clone());
-				entity
-			}
+		let overlay_port_input = if let Some(entity) = self.overlay_port_input.clone() {
+			entity
+		} else {
+			let entity = cx.new(|cx| InputState::new(window, cx));
+			entity.update(cx, |state, cx| {
+				state.set_value(overlay_port.to_string(), window, cx);
+			});
+			self.overlay_port_input = Some(entity.clone());
+			entity
 		};
 
 		// Замыкания не захватывают внешний window (кнопки требуют 'static):
@@ -187,8 +189,9 @@ impl Render for SettingsView {
 			.on_click(move |_, _window, cx| {
 				let port = cx
 					.try_global::<OverlayGlobal>()
-					.map(|g| g.prefs.read(cx).port)
-					.unwrap_or(crate::overlay::models::DEFAULT_PORT);
+					.map_or(crate::overlay::models::DEFAULT_PORT, |g| {
+						g.prefs.read(cx).port
+					});
 				crate::infrastructure::opener::open_in_browser(&format!(
 					"http://127.0.0.1:{port}/editor"
 				));
@@ -199,8 +202,9 @@ impl Render for SettingsView {
 			.on_click(move |_, window, cx| {
 				let port = cx
 					.try_global::<OverlayGlobal>()
-					.map(|g| g.prefs.read(cx).port)
-					.unwrap_or(crate::overlay::models::DEFAULT_PORT);
+					.map_or(crate::overlay::models::DEFAULT_PORT, |g| {
+						g.prefs.read(cx).port
+					});
 				cx.write_to_clipboard(ClipboardItem::new_string(format!(
 					"http://127.0.0.1:{port}/overlay"
 				)));
@@ -372,12 +376,10 @@ impl Render for SettingsView {
 			let rss = process_rss_mb();
 			let memory_sets = cx
 				.try_global::<crate::app::EmoteGlobal>()
-				.map(|global| global.cache.memory_entries())
-				.unwrap_or(0);
+				.map_or(0, |global| global.cache.memory_entries());
 			let journal_lines = cx
 				.try_global::<crate::state::StateGlobal>()
-				.map(|global| global.state.read(cx).snapshot.len())
-				.unwrap_or(0);
+				.map_or(0, |global| global.state.read(cx).snapshot.len());
 			div()
 				.flex()
 				.flex_col()
@@ -414,7 +416,7 @@ impl Render for SettingsView {
 		let mut contacts_list = div().flex().flex_col().gap_px();
 		for (index, (label, url)) in contacts.iter().enumerate() {
 			let label = label.to_string();
-			let url = (*url).to_owned();
+			let url = (*url).clone();
 			contacts_list = contacts_list.child(
 				div()
 					.id(format!("contact-{index}"))
@@ -587,8 +589,7 @@ impl Render for SettingsView {
 						};
 						let found = latest
 							.as_ref()
-							.map(|tag| updater::is_newer(tag, env!("CARGO_PKG_VERSION")))
-							.unwrap_or(false);
+							.is_some_and(|tag| updater::is_newer(tag, env!("CARGO_PKG_VERSION")));
 						let has_any = latest.is_some();
 						cx.update(|app| {
 							view.update(app, |s, s_cx| {
@@ -742,7 +743,7 @@ impl Render for SettingsView {
 														s.update_busy = false;
 														s.latest_version = None;
 														s_cx.notify();
-													})
+													});
 												});
 											}
 											Ok(Err(err)) => {
@@ -780,7 +781,7 @@ impl Render for SettingsView {
 													view.update(app, |s, s_cx| {
 														s.update_busy = false;
 														s_cx.notify();
-													})
+													});
 												});
 											}
 											Err(join_err) => {
@@ -796,7 +797,7 @@ impl Render for SettingsView {
 													view.update(app, |s, s_cx| {
 														s.update_busy = false;
 														s_cx.notify();
-													})
+													});
 												});
 											}
 										}
@@ -840,7 +841,7 @@ impl Render for SettingsView {
 										view.update(app, |s, s_cx| {
 											s.update_busy = false;
 											s_cx.notify();
-										})
+										});
 									});
 									return;
 								}
@@ -857,7 +858,7 @@ impl Render for SettingsView {
 										view.update(app, |s, s_cx| {
 											s.update_busy = false;
 											s_cx.notify();
-										})
+										});
 									});
 									return;
 								}
@@ -868,28 +869,25 @@ impl Render for SettingsView {
 								let installed = tokio
 									.spawn_blocking(move || updater::run_installer(&archive))
 									.await;
-								match installed {
-									Ok(Ok(())) => {
-										notify_main_window(
-											cx,
-											NotificationType::Success,
-											t!("settings.updater.installer_started"),
-										);
-										cx.update(|app| app.quit());
-									}
-									_ => {
-										notify_main_window(
-											cx,
-											NotificationType::Error,
-											t!("settings.updater.installer_failed"),
-										);
-										cx.update(|app| {
-											view.update(app, |s, s_cx| {
-												s.update_busy = false;
-												s_cx.notify();
-											})
+								if let Ok(Ok(())) = installed {
+									notify_main_window(
+										cx,
+										NotificationType::Success,
+										t!("settings.updater.installer_started"),
+									);
+									cx.update(|app| app.quit());
+								} else {
+									notify_main_window(
+										cx,
+										NotificationType::Error,
+										t!("settings.updater.installer_failed"),
+									);
+									cx.update(|app| {
+										view.update(app, |s, s_cx| {
+											s.update_busy = false;
+											s_cx.notify();
 										});
-									}
+									});
 								}
 								return;
 							}
@@ -921,7 +919,7 @@ impl Render for SettingsView {
 											view.update(app, |s, s_cx| {
 												s.update_busy = false;
 												s_cx.notify();
-											})
+											});
 										});
 									}
 									Err(err) => {
@@ -934,7 +932,7 @@ impl Render for SettingsView {
 											view.update(app, |s, s_cx| {
 												s.update_busy = false;
 												s_cx.notify();
-											})
+											});
 										});
 									}
 								}

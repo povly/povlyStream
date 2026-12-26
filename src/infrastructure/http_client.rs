@@ -57,6 +57,8 @@ impl HttpClient for ReqwestHttpClient {
 		let http = self.http.clone();
 		let tokio = self.tokio.clone();
 		Box::pin(async move {
+			// Предохранитель памяти (Task 15.6): не тянуть гигантские тела.
+			const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 			let (parts, body) = request.into_parts();
 			let body_bytes = Self::request_body(body).await?;
 			let url = parts.uri.to_string();
@@ -75,8 +77,6 @@ impl HttpClient for ReqwestHttpClient {
 				.context("ошибка HTTP-запроса")?;
 
 			let status = response.status();
-			// Предохранитель памяти (Task 15.6): не тянуть гигантские тела.
-			const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 			if let Some(len) = response
 				.content_length()
 				.filter(|&len| len as usize > MAX_RESPONSE_BYTES)

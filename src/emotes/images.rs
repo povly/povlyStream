@@ -123,8 +123,7 @@ impl ImageCache {
 	/// Кеш с каталогом `<cache_dir()>/povly-stream/images`.
 	pub fn new(http: reqwest::Client) -> Self {
 		let root = crate::infrastructure::paths::cache_dir()
-			.map(|dir| dir.join("images"))
-			.unwrap_or_else(std::env::temp_dir);
+			.map_or_else(std::env::temp_dir, |dir| dir.join("images"));
 		Self {
 			root,
 			http,
@@ -293,7 +292,7 @@ impl ImageCache {
 			.unwrap_or_else(PoisonError::into_inner)
 			.remove(url);
 		let mut failures = self.failures.lock().unwrap_or_else(PoisonError::into_inner);
-		let attempts = failures.get(url).map(|state| state.attempts).unwrap_or(0) + 1;
+		let attempts = failures.get(url).map_or(0, |state| state.attempts) + 1;
 		let delay = self
 			.retry_initial
 			.saturating_mul(2u32.saturating_pow(attempts.saturating_sub(1)))
@@ -519,8 +518,7 @@ mod tests {
 			std::process::id(),
 			std::time::SystemTime::now()
 				.duration_since(std::time::UNIX_EPOCH)
-				.map(|d| d.as_nanos())
-				.unwrap_or(0)
+				.map_or(0, |d| d.as_nanos())
 		));
 		let cache = ImageCache::new(
 			crate::infrastructure::http::client_builder()
@@ -612,8 +610,7 @@ mod tests {
 			std::process::id(),
 			std::time::SystemTime::now()
 				.duration_since(std::time::UNIX_EPOCH)
-				.map(|d| d.as_nanos())
-				.unwrap_or(0)
+				.map_or(0, |d| d.as_nanos())
 		));
 		let cache = ImageCache {
 			root: root.clone(),
@@ -672,7 +669,10 @@ mod tests {
 		assert_eq!(plan[1].0, PathBuf::from("mid"));
 
 		// В пределах лимита — план пуст.
-		assert!(eviction_plan(files, 10 * 1024 * 1024).is_empty());
+		assert_eq!(
+			eviction_plan(files, 10 * 1024 * 1024),
+			[] as [(std::path::PathBuf, u64); 0]
+		);
 	}
 
 	#[test]

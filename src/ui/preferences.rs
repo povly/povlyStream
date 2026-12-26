@@ -156,11 +156,10 @@ pub struct ChatRenderPrefs {
 pub fn chat_render_prefs(cx: &App) -> ChatRenderPrefs {
 	let mut prefs = cx
 		.try_global::<ChatPrefsGlobal>()
-		.map(|global| ChatRenderPrefs {
+		.map_or_default(|global| ChatRenderPrefs {
 			mention_nicks: Vec::new(),
 			hide_bots: global.prefs.read(cx).hide_bots,
-		})
-		.unwrap_or_default();
+		});
 	if let Some(state) = cx.try_global::<StateGlobal>() {
 		prefs.mention_nicks = state.state.read(cx).twitch_channel_logins();
 	}
@@ -214,7 +213,7 @@ pub fn apply_cache_budgets(cx: &mut App, image_cache_mb: u32, disk_cache_mb: u32
 	else {
 		return;
 	};
-	let disk_bytes = disk_cache_mb.max(1) as u64 * 1024 * 1024;
+	let disk_bytes = u64::from(disk_cache_mb.max(1)) * 1024 * 1024;
 	cx.global::<crate::app::TokioGlobal>()
 		.0
 		.handle()

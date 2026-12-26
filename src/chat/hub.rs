@@ -17,6 +17,7 @@
 //! `TransportFactory`, которую даёт Composition Root.
 
 use std::collections::HashMap;
+use std::fmt;
 use std::panic::AssertUnwindSafe;
 
 use futures::FutureExt;
@@ -82,9 +83,14 @@ impl ConnectionKey {
 			channel: channel.into(),
 		}
 	}
+}
 
-	pub fn label(&self) -> String {
-		format!("{}#{}", self.platform.label(), self.channel)
+/// C-CONV-METHODS: `label` был методом, собирающим строку вручную —
+/// это форматирование, значит `Display`: логи и ошибки форматируют
+/// `{key}` без лишней аллокации, ошибки хаба берут `key.to_string()`.
+impl fmt::Display for ConnectionKey {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		write!(f, "{}#{}", self.platform, self.channel)
 	}
 }
 
@@ -146,10 +152,10 @@ impl ChatHub {
 		factory: TransportFactory,
 	) -> Result<(), HubError> {
 		if self.connections.contains_key(&key) {
-			return Err(HubError::AlreadyConnected(key.label()));
+			return Err(HubError::AlreadyConnected(key.to_string()));
 		}
 
-		tracing::info!("[chat.hub] запрос подключения: {}", key.label());
+		tracing::info!("[chat.hub] запрос подключения: {key}");
 
 		let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
 		// Супервизор (Task 1): штатно задача связи не паникует (паники
@@ -185,7 +191,7 @@ impl ChatHub {
 				}
 				Ok(())
 			}
-			Err(_) => Err(HubError::Closed(key.label())),
+			Err(_) => Err(HubError::Closed(key.to_string())),
 		}
 	}
 
@@ -201,14 +207,14 @@ impl ChatHub {
 		let ctl = self
 			.connections
 			.remove(key)
-			.ok_or_else(|| HubError::NotConnected(key.label()))?;
+			.ok_or_else(|| HubError::NotConnected(key.to_string()))?;
 
-		tracing::info!("[chat.hub] запрос отключения: {}", key.label());
+		tracing::info!("[chat.hub] запрос отключения: {key}");
 
 		let (reply_tx, reply_rx) = oneshot::channel();
 		ctl.cmd_tx
 			.send(ConnectionCmd::Disconnect { reply: reply_tx })
-			.map_err(|_| HubError::Closed(key.label()))?;
+			.map_err(|_| HubError::Closed(key.to_string()))?;
 		Ok(reply_rx)
 	}
 
@@ -219,11 +225,11 @@ impl ChatHub {
 		let ctl = self
 			.connections
 			.get(key)
-			.ok_or_else(|| HubError::NotConnected(key.label()))?;
+			.ok_or_else(|| HubError::NotConnected(key.to_string()))?;
 
 		ctl.cmd_tx
 			.send(ConnectionCmd::Send(text.into()))
-			.map_err(|_| HubError::Closed(key.label()))
+			.map_err(|_| HubError::Closed(key.to_string()))
 	}
 
 	/// Есть ли живая связь (платформа, канал). Мёртвые задачи (крах
@@ -300,8 +306,7 @@ async fn supervise_connection(
 			if join_err.is_panic() {
 				let payload = join_err.into_panic();
 				tracing::error!(
-					"[chat.hub] {}: задача связи паниковала: {}",
-					key.label(),
+					"[chat.hub] {key}: задача связи паниковала: {}",
 					panic_message(&payload)
 				);
 				let _ = event_tx
@@ -324,11 +329,10 @@ async fn run_connection(
 	event_tx: mpsc::Sender<ChatEvent>,
 	backoff: Backoff,
 ) {
-	let label = key.label();
 	let mut delay_ms = backoff.initial_ms;
 	let mut attempt: u32 = 0;
 
-	tracing::debug!("[chat.hub] задача связи запущена: {label}");
+	tracing::debug!("[chat.hub] задача связи запущена: {key}");
 
 	loop {
 		// Фаза «транспорт» (Task 1): фабрика — внешний код, конструкторы
@@ -341,7 +345,7 @@ async fn run_connection(
 				Ok(transport) => transport,
 				Err(payload) => {
 					tracing::error!(
-						"[chat.hub] {label}: фабрика транспорта паниковала: {}",
+						"[chat.hub] {key}: фабрика транспорта паниковала: {}",
 						panic_message(&payload)
 					);
 					delay_ms = (delay_ms.saturating_mul(2)).min(backoff.max_ms);
@@ -356,7 +360,7 @@ async fn run_connection(
 			// сервер синхронно после общего обрыва.
 			let delay = with_jitter(delay_ms);
 			tracing::warn!(
-				"[chat.hub] {label}: переподключение через {delay} мс (попытка {})",
+				"[chat.hub] {key}: переподключение через {delay} мс (попытка {})",
 				attempt + 1
 			);
 			tokio::select! {
@@ -366,7 +370,7 @@ async fn run_connection(
 					}
 					continue;
 				}
-				_ = tokio::time::sleep(std::time::Duration::from_millis(delay)) => {}
+				() = tokio::time::sleep(std::time::Duration::from_millis(delay)) => {}
 			}
 		}
 		attempt += 1;
@@ -374,7 +378,7 @@ async fn run_connection(
 		// Подключение (Task 1): паника транспорта — неудача попытки.
 		match caught(transport.connect(&key.channel)).await {
 			Ok(Ok(())) => {
-				tracing::info!("[chat.hub] {label}: подключено (попытка {attempt})");
+				tracing::info!("[chat.hub] {key}: подключено (попытка {attempt})");
 				delay_ms = backoff.initial_ms;
 				let _ = event_tx
 					.send(ChatEvent::Connected {
@@ -385,14 +389,14 @@ async fn run_connection(
 			}
 			Ok(Err(err)) => {
 				tracing::error!(
-					"[chat.hub] {label}: не удалось подключиться (попытка {attempt}): {err}"
+					"[chat.hub] {key}: не удалось подключиться (попытка {attempt}): {err}"
 				);
 				delay_ms = (delay_ms.saturating_mul(2)).min(backoff.max_ms);
 				continue;
 			}
 			Err(payload) => {
 				tracing::error!(
-					"[chat.hub] {label}: паника транспорта при подключении (попытка {attempt}): {}",
+					"[chat.hub] {key}: паника транспорта при подключении (попытка {attempt}): {}",
 					panic_message(&payload)
 				);
 				delay_ms = (delay_ms.saturating_mul(2)).min(backoff.max_ms);
@@ -410,11 +414,11 @@ async fn run_connection(
 							match caught(transport.send(&text)).await {
 								Ok(Ok(())) => {}
 								Ok(Err(err)) => {
-									tracing::warn!("[chat.hub] {label}: send не удался: {err}");
+									tracing::warn!("[chat.hub] {key}: send не удался: {err}");
 								}
 								Err(payload) => {
 									tracing::warn!(
-										"[chat.hub] {label}: паника транспорта при send: {}",
+										"[chat.hub] {key}: паника транспорта при send: {}",
 										panic_message(&payload)
 									);
 								}
@@ -426,7 +430,7 @@ async fn run_connection(
 								Ok(res) => res,
 								Err(payload) => {
 									tracing::error!(
-										"[chat.hub] {label}: паника транспорта при disconnect: {}",
+										"[chat.hub] {key}: паника транспорта при disconnect: {}",
 										panic_message(&payload)
 									);
 									Err(crate::chat::transport::TransportError::Connection(
@@ -441,13 +445,13 @@ async fn run_connection(
 								channel: key.channel.clone(),
 							}).await;
 							let _ = reply.send(res);
-							tracing::info!("[chat.hub] {label}: связь закрыта");
+							tracing::info!("[chat.hub] {key}: связь закрыта");
 							return;
 						}
 						None => {
 							// Хаб дропнут — тихо завершаем связь.
 							let _ = caught(transport.disconnect()).await;
-							tracing::debug!("[chat.hub] {label}: хаб дропнут, связь закрыта");
+							tracing::debug!("[chat.hub] {key}: хаб дропнут, связь закрыта");
 							return;
 						}
 					}
@@ -458,7 +462,7 @@ async fn run_connection(
 						// свежий транспорт, backoff-переподключение.
 						Err(payload) => {
 							tracing::error!(
-								"[chat.hub] {label}: паника транспорта в next_event: {}",
+								"[chat.hub] {key}: паника транспорта в next_event: {}",
 								panic_message(&payload)
 							);
 							let _ = event_tx.send(ChatEvent::Disconnected {
@@ -479,16 +483,16 @@ async fn run_connection(
 								Ok(()) => {}
 								Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
 									tracing::warn!(
-										"[chat.hub] {label}: канал событий переполнен — событие дропнуто"
+										"[chat.hub] {key}: канал событий переполнен — событие дропнуто"
 									);
 								}
 								Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
-									tracing::warn!("[chat.hub] {label}: приёмник событий закрыт");
+									tracing::warn!("[chat.hub] {key}: приёмник событий закрыт");
 									return;
 								}
 							}
 							tracing::info!(
-								"[chat.hub] {label}: стрим завершён — связь закрыта (без переподключения)"
+								"[chat.hub] {key}: стрим завершён — связь закрыта (без переподключения)"
 							);
 							// paired-событие: Connected уже был отправлен.
 							let _ = event_tx.send(ChatEvent::Disconnected {
@@ -506,17 +510,17 @@ async fn run_connection(
 								Ok(()) => {}
 								Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
 									tracing::warn!(
-										"[chat.hub] {label}: канал событий переполнен — событие дропнуто"
+										"[chat.hub] {key}: канал событий переполнен — событие дропнуто"
 									);
 								}
 								Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
-									tracing::warn!("[chat.hub] {label}: приёмник событий закрыт");
+									tracing::warn!("[chat.hub] {key}: приёмник событий закрыт");
 									return;
 								}
 							}
 						}
 						Ok(None) => {
-							tracing::warn!("[chat.hub] {label}: поток транспорта закрыт — переподключение");
+							tracing::warn!("[chat.hub] {key}: поток транспорта закрыт — переподключение");
 							let _ = event_tx.send(ChatEvent::Disconnected {
 								platform: key.platform,
 								channel: key.channel.clone(),
@@ -887,9 +891,7 @@ mod tests {
 		let attempts_for_factory = attempts.clone();
 		let factory: TransportFactory = Box::new(move || {
 			let n = attempts_for_factory.fetch_add(1, Ordering::SeqCst);
-			if n == 0 {
-				panic!("[тест] фабрика паникует при создании транспорта");
-			}
+			assert!(n != 0, "[тест] фабрика паникует при создании транспорта");
 			Box::new(MockTransport::new(vec![message_event(
 				Platform::Kick,
 				"kickchan",

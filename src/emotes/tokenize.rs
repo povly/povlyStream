@@ -379,7 +379,7 @@ mod tests {
 				assert_eq!(emote.id(), "555");
 				assert!(emote.url(3).unwrap().contains("static-cdn.jtvnw.net"));
 			}
-			other => panic!("ожидали Emote-сегмент, получили {other:?}"),
+			other @ MessageSegment::Text(_) => panic!("ожидали Emote-сегмент, получили {other:?}"),
 		}
 	}
 
@@ -400,7 +400,7 @@ mod tests {
 				assert_eq!(emote.url(1), Some("https://yt3.ggpht.com/emoji.png"));
 				assert_eq!(emote.best_url(), Some("https://yt3.ggpht.com/emoji.png"));
 			}
-			other => panic!("ожидали Emote-сегмент, получили {other:?}"),
+			other @ MessageSegment::Text(_) => panic!("ожидали Emote-сегмент, получили {other:?}"),
 		}
 	}
 
@@ -429,7 +429,7 @@ mod tests {
 					Some("https://images.live.vkvideo.ru/smile/x/icon/size/large")
 				);
 			}
-			other => panic!("ожидали Emote-сегмент, получили {other:?}"),
+			other @ MessageSegment::Text(_) => panic!("ожидали Emote-сегмент, получили {other:?}"),
 		}
 	}
 
