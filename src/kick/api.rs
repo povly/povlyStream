@@ -17,7 +17,8 @@ use crate::infrastructure::no_window_tokio;
 
 /// Браузерный UA: kick.com отдаёт API и HTML только браузероподобным
 /// клиентам, иначе Cloudflare-челлендж.
-pub(crate) const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+// Ф4.3: единая браузерная UA — реэкспорт из infrastructure::http.
+pub(crate) use crate::infrastructure::http::BROWSER_UA;
 
 /// Ошибки REST-части Kick.
 #[derive(Debug, Error)]

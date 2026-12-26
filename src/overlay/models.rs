@@ -942,6 +942,7 @@ mod tests {
 			author_login: "viewer".to_owned(),
 			author_id: Some("42".to_owned()),
 			color: Some("#FF0000".to_owned()),
+			nick_color: None,
 			text: "Привет Kappa".to_owned(),
 			native_emotes: Vec::new(),
 			segments: vec![
@@ -957,6 +958,7 @@ mod tests {
 				version: Some("12".to_owned()),
 				months: Some(12),
 				image: Some(BadgeImage {
+					cache_id: crate::chat::models::badge_cache_id("https://badges.example/sub.png"),
 					url: "https://badges.example/sub.png".to_owned(),
 					title: "Sub".to_owned(),
 				}),
@@ -1069,6 +1071,7 @@ mod tests {
 			author_login: String::new(),
 			author_id: None,
 			color: None,
+			nick_color: None,
 			text: "ответ на сообщение".to_owned(),
 			native_emotes: Vec::new(),
 			segments,

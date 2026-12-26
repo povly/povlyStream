@@ -143,9 +143,7 @@ pub fn run() {
 			// зарегистрированного клиента падает с «No HttpClient available»
 			// — наблюдение 2026-12-12). Сборка клиента практически не может
 			// упасть (TLS-инициализация) — как и tokio runtime, expect.
-			let shared_http = reqwest::Client::builder()
-				.user_agent(concat!("povly-stream/", env!("CARGO_PKG_VERSION")))
-				.timeout(Duration::from_secs(15))
+			let shared_http = crate::infrastructure::http::client_builder()
 				.build()
 				.expect("reqwest-клиент должен собираться");
 			let tokio = cx.global::<TokioGlobal>().0.handle().clone();
@@ -288,7 +286,7 @@ pub fn run() {
 				crate::overlay::server::ServerStatus::Disabled,
 			));
 			let overlay_themes_dirs: Vec<std::path::PathBuf> = [
-				dirs::config_dir().map(|d| d.join("povly-stream").join("themes")),
+				crate::infrastructure::paths::config_dir().map(|d| d.join("themes")),
 				std::env::current_dir().ok().map(|d| d.join("themes")),
 				std::env::current_exe()
 					.ok()
@@ -362,7 +360,7 @@ pub fn run() {
 			// X11: WM_CLASS) обязан совпадать со StartupWMClass в
 			// packaging/linux/povly-stream.desktop — иначе композитор не
 			// сопоставит окно с иконкой povly-stream из hicolor (2026-12-19).
-			window_options.app_id = Some("povly-stream".into());
+			window_options.app_id = Some(crate::infrastructure::paths::APP_ID.into());
 			open_window(window_options, cx, move |window, cx| {
 				cx.new(|cx| {
 					BaseRender::new(event_rx, overlay_tx.clone(), window.window_handle(), cx)

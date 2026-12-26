@@ -16,7 +16,6 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
 
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -113,9 +112,7 @@ impl GoodGameProvider {
 	/// Клиент с UA приложения и таймаутом (паттерн BTTV).
 	#[allow(dead_code)]
 	pub fn new() -> Result<Self, EmoteError> {
-		let http = reqwest::Client::builder()
-			.user_agent(concat!("povly-stream/", env!("CARGO_PKG_VERSION")))
-			.timeout(Duration::from_secs(15))
+		let http = crate::infrastructure::http::client_builder()
 			.build()
 			.map_err(|err| {
 				tracing::error!(%err, "[emotes.goodgame] не удалось собрать reqwest::Client");

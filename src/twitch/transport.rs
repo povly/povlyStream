@@ -332,6 +332,15 @@ fn annotate_giphy_gifs(raw_text: &str, mut native: Vec<NativeEmote>) -> Vec<Nati
 	let shift = raw_text.chars().take_while(|c| c.is_whitespace()).count();
 	let trimmed_len = raw_text.trim().chars().count();
 
+	// H7: префильтр без аллокации — giphy-ссылки в тексте редки;
+	// to_ascii_lowercase всей строки на каждый PRIVMSG больше не нужен.
+	if !raw_text
+		.as_bytes()
+		.windows(5)
+		.any(|w| w.eq_ignore_ascii_case(b"giphy"))
+	{
+		return native;
+	}
 	let lower = raw_text.to_ascii_lowercase();
 	let mut hits: Vec<(usize, usize, String)> = Vec::new(); // (byte_start, byte_end, id)
 	for (mark, is_media) in [(GIFS_MARK, false), (MEDIA_MARK, true)] {

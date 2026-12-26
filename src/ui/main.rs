@@ -79,17 +79,8 @@ impl BaseRender {
 				// Plan Task 5: готовые вьюхи после нормализации — в шину
 				// оверлея; подписчиков нет (сервер выключен) — send даёт
 				// Err, тихо игнорируем.
-				let mut created: Vec<Arc<ChatMessageView>> = Vec::new();
-				cx.update(|app| {
-					let state = app.global::<StateGlobal>().state.clone();
-					state.update(app, |s, s_cx| {
-						created = s.apply(&event);
-						s_cx.notify();
-					});
-				});
-				for view in created {
-					let _ = overlay_tx.send(OverlayEvent::Message(view));
-				}
+				// Жизненные события — в шину оверлея ДО apply (H7: apply
+				// разбирает Message move'ом, event после него не читается).
 				match &event {
 					ChatEvent::Connected { platform, channel } => {
 						let _ = overlay_tx.send(OverlayEvent::Status {
@@ -118,6 +109,43 @@ impl BaseRender {
 						});
 					}
 					_ => {}
+				}
+				// Уведомления о смене жизненного цикла — справа сверху
+				// (до apply: event разбирается move'ом, H7).
+				let note = match &event {
+					ChatEvent::Connected { platform, channel } => Some((
+						NotificationType::Success,
+						t!(
+							"main.notif.connected",
+							platform = platform.label(),
+							channel = channel
+						),
+					)),
+					ChatEvent::Disconnected { platform, channel } => Some((
+						NotificationType::Warning,
+						t!(
+							"main.notif.disconnected",
+							platform = platform.label(),
+							channel = channel
+						),
+					)),
+					_ => None,
+				};
+				if let Some((kind, text)) = note {
+					let _ = cx.update_window(window_handle, |_, window, cx| {
+						window.push_notification((kind, text), cx);
+					});
+				}
+				let mut created: Vec<Arc<ChatMessageView>> = Vec::new();
+				cx.update(|app| {
+					let state = app.global::<StateGlobal>().state.clone();
+					state.update(app, |s, s_cx| {
+						created = s.apply(event);
+						s_cx.notify();
+					});
+				});
+				for view in created {
+					let _ = overlay_tx.send(OverlayEvent::Message(view));
 				}
 
 				// Канальные наборы смайлов (Task 15.7): pump узнал Twitch
@@ -335,31 +363,6 @@ impl BaseRender {
 						"[app.pump] токен Helix не настроен — бейджи Twitch без картинок"
 					);
 				}
-				// Уведомления о смене жизненного цикла — справа сверху.
-				let note = match &event {
-					ChatEvent::Connected { platform, channel } => Some((
-						NotificationType::Success,
-						t!(
-							"main.notif.connected",
-							platform = platform.label(),
-							channel = channel
-						),
-					)),
-					ChatEvent::Disconnected { platform, channel } => Some((
-						NotificationType::Warning,
-						t!(
-							"main.notif.disconnected",
-							platform = platform.label(),
-							channel = channel
-						),
-					)),
-					_ => None,
-				};
-				if let Some((kind, text)) = note {
-					let _ = cx.update_window(window_handle, |_, window, cx| {
-						window.push_notification((kind, text), cx);
-					});
-				}
 			}
 			tracing::warn!("[app.pump] канал событий закрыт — pump остановлен");
 		})
@@ -564,14 +567,24 @@ impl Render for BaseRender {
 		// функции фильтрации, что строит строки (`visible_indices`): иначе
 		// скроллер просит строку, которой нет в списке — паника
 		// (репорт 2026-12-24).
-		let hide_bots = crate::ui::preferences::chat_render_prefs(cx).hide_bots;
-		let (visible_count, pruned_total) = {
+		// H1: снимок настроек чата один на кадр — раньше снимался на
+		// каждую строку рендера (клон логинов + sort ≈ тысячи аллокаций/с).
+		let chat_prefs = std::rc::Rc::new(crate::ui::preferences::chat_render_prefs(cx));
+		// H3: visible_indices один на кадр — Rc уезжает и в счётчик
+		// скроллера, и в список строк (раньше считался дважды: Vec на
+		// тысячи элементов выбрасывался ради .len()).
+		let (visible_indices, pruned_total) = {
 			let s = self.state.read(cx);
 			(
-				crate::ui::view_models::visible_indices(&s.snapshot, self.tab, hide_bots).len(),
+				std::rc::Rc::new(crate::ui::view_models::visible_indices(
+					&s.snapshot,
+					self.tab,
+					chat_prefs.hide_bots,
+				)),
 				s.pruned_total(),
 			)
 		};
+		let visible_count = visible_indices.len();
 		if visible_count > 0 {
 			let dropped = pruned_total.saturating_sub(self.synced_pruned);
 			self.chat_scroller.update(cx, |s, scx| {
@@ -595,12 +608,15 @@ impl Render for BaseRender {
 			});
 			self.synced_pruned = pruned_total;
 		}
+		// H7: ширина пробела — один замер на кадр, не на строку.
+		let space = crate::ui::views::chat_panel::space_width(window);
 		let list = messages_list(
 			self.state.read(cx),
-			self.tab,
 			&panel,
 			&self.chat_scroller,
-			hide_bots,
+			&chat_prefs,
+			space,
+			std::rc::Rc::clone(&visible_indices),
 			self.reply_flash,
 			view.downgrade(),
 		);
@@ -818,9 +834,11 @@ fn tab_button(
 		}) => format!("{} · {n}", tab.label()),
 		_ => tab.label(),
 	};
+	// H7: статические id — format! на кадр не нужен; вкладки «Все» и
+	// канальная существуют в единственном экземпляре.
 	let button = match tab {
-		Tab::All => Button::new(format!("tab-{}", tab.label())).label(label),
-		Tab::Channel(p) => Button::new(format!("tab-{}", tab.label()))
+		Tab::All => Button::new("tab-all").label(label),
+		Tab::Channel(p) => Button::new("tab-channel")
 			.icon(Icon::default().path(p.icon_path()))
 			.label(label),
 	};

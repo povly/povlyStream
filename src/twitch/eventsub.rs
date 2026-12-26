@@ -49,6 +49,11 @@ type WsSink = futures::stream::SplitSink<
 	WsMessage,
 >;
 
+/// Половинка WS-соединения для чтения (после `split()`).
+type WsStream = futures::stream::SplitStream<
+	tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+>;
+
 /// Актуальный адрес EventSub WebSocket (docs/integrations.md §2.3,
 /// проверено 2026-12-11). keepalive 30с — пульс заметить рано.
 const EVENTSUB_URL: &str = "wss://eventsub.wss.twitch.tv/ws?keepalive_timeout_seconds=30";
@@ -65,6 +70,10 @@ const SUBSCRIPTION_VERSION: &str = "1";
 /// считается мёртвым (NAT timeout, тихий обрыв): сессия падает и
 /// переподключается через backoff.
 const INACTIVITY_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// B9: таймаут WS-подключения — зависание DNS/TLS не подвешивает сессию
+/// без backoff-тика.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Чтение следующего кадра WS с watchdog неактивности (Task 2):
 /// тишина дольше timeout — соединение считается мёртвым. Ok(None) —
@@ -105,6 +114,22 @@ pub enum EventSubError {
 	},
 	#[error("failed to parse the EventSub frame: {0}")]
 	Parse(String),
+}
+
+/// B9: WS-подключение с таймаутом: зависание DNS/TLS даёт Err за
+/// предел, а не вечное «подключается…».
+async fn connect_ws_with_timeout(
+	url: &str,
+	timeout: Duration,
+) -> Result<(WsSink, WsStream), EventSubError> {
+	match tokio::time::timeout(timeout, connect_async(url)).await {
+		Ok(Ok((ws, _))) => Ok(ws.split()),
+		Ok(Err(err)) => Err(EventSubError::Ws(format!("подключение: {err}"))),
+		Err(_) => {
+			tracing::error!(url, timeout = ?timeout, "[twitch.eventsub] таймаут WS-подключения");
+			Err(EventSubError::Ws("таймаут подключения".to_owned()))
+		}
+	}
 }
 
 /// Официальный статус «подозрительного» зрителя — то, что знает Twitch
@@ -393,10 +418,7 @@ impl EventSubClient {
 		broadcaster_ids: &[String],
 		events: &Sender<SuspiciousStatus>,
 	) -> Result<(), EventSubError> {
-		let (ws, _) = connect_async(EVENTSUB_URL)
-			.await
-			.map_err(|err| EventSubError::Ws(format!("подключение: {err}")))?;
-		let (mut sink, mut stream) = ws.split();
+		let (mut sink, mut stream) = connect_ws_with_timeout(EVENTSUB_URL, CONNECT_TIMEOUT).await?;
 		tracing::debug!("[twitch.eventsub] WS подключён");
 
 		// 1. Ждём welcome (ping по пути отвечаем): 10 секунд на подписки.
@@ -447,7 +469,12 @@ impl EventSubClient {
 					tracing::debug!("[twitch.eventsub] повторный welcome: {id}");
 				}
 				IncomingFrame::Notification { kind, event } => {
-					self.dispatch_notification(&kind, &event, events).await;
+					if !self.dispatch_notification(&kind, &event, events).await {
+						// B8: приёмник закрыт — сессия больше не нужна:
+						// вежливый Close и завершение (как при Reconnect).
+						let _ = sink.send(WsMessage::Close(None)).await;
+						return Ok(());
+					}
 				}
 				IncomingFrame::Ping { timestamp } => self.pong(&mut sink, &timestamp).await?,
 				IncomingFrame::Keepalive => {
@@ -497,13 +524,15 @@ impl EventSubClient {
 	}
 
 	/// Маршрутизация `notification` по типу подписки → доменный статус
-	/// → в канал событий (приёмник закрыт — сессия больше не нужна).
+	/// → в канал событий. Возвращает `false`, если приёмник закрыт —
+	/// сессия больше не нужна (B8: раньше это был debug-лог, и мёртвая
+	/// WS-сессия с живыми подписками продолжала жить).
 	async fn dispatch_notification(
 		&self,
 		kind: &str,
 		event: &serde_json::Value,
 		events: &Sender<SuspiciousStatus>,
-	) {
+	) -> bool {
 		let parsed = match kind {
 			TYPE_MESSAGE => parse_message_event(event),
 			TYPE_UPDATE => parse_update_event(event),
@@ -512,7 +541,7 @@ impl EventSubClient {
 					subscription = other,
 					"[twitch.eventsub] чужая подписка — пропущена"
 				);
-				return;
+				return true;
 			}
 		};
 
@@ -520,7 +549,7 @@ impl EventSubClient {
 			Ok(status) => status,
 			Err(err) => {
 				tracing::warn!("[twitch.eventsub] событие не разобрано: {err}");
-				return;
+				return true;
 			}
 		};
 
@@ -532,9 +561,7 @@ impl EventSubClient {
 			"[twitch.eventsub] suspicious-событие"
 		);
 
-		if events.send(status).await.is_err() {
-			tracing::debug!("[twitch.eventsub] приёмник событий закрыт — сессия завершается");
-		}
+		deliver_status(events, status).await
 	}
 
 	/// `POST /helix/eventsub/subscriptions`: websocket-транспорт с
@@ -636,6 +663,19 @@ impl EventSubClient {
 	}
 }
 
+/// Доставка статуса в канал приёмника. `false` — приёмник закрыт:
+/// сессия завершается (B8). WARN — смена состояния, полезна для
+/// диагностики.
+async fn deliver_status(events: &Sender<SuspiciousStatus>, status: SuspiciousStatus) -> bool {
+	match events.send(status).await {
+		Ok(()) => true,
+		Err(err) => {
+			tracing::warn!("[twitch.eventsub] приёмник событий закрыт — сессия завершается: {err}");
+			false
+		}
+	}
+}
+
 /// Хелпер для точки сборки (Task 19): клиент Helix + id владельца токена
 /// одним вызовом. `Err` — токена нет/он невалиден: EventSub недоступен,
 /// приложение живёт без него (деградация карточки). Один http-клиент
@@ -657,6 +697,25 @@ mod tests {
 	const MESSAGE: &str = include_str!("tests/fixtures/eventsub-notification-suspicious.json");
 	const UPDATE: &str = include_str!("tests/fixtures/eventsub-notification-update.json");
 	const PING: &str = include_str!("tests/fixtures/eventsub-ping.json");
+
+	#[tokio::test]
+	async fn ws_connect_timeout_fires_on_silent_server() {
+		// B9: тихий loopback-сервер (TCP принимает, хендшейк не отвечает) —
+		// подключение даёт Err за таймаут, не висит навсегда.
+		let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("порт");
+		let addr = listener.local_addr().expect("addr");
+		std::thread::spawn(move || {
+			// Принимаем соединение и молчим — WS-хендшейк зависает.
+			if let Ok((_socket, _)) = listener.accept() {
+				std::thread::sleep(Duration::from_secs(5));
+			}
+		});
+		let started = std::time::Instant::now();
+		let result =
+			connect_ws_with_timeout(&format!("ws://{addr}/"), Duration::from_millis(300)).await;
+		assert!(result.is_err(), "зависание → Err");
+		assert!(started.elapsed() < Duration::from_secs(2), "не висим");
+	}
 
 	#[test]
 	fn welcome_yields_session_id() {
@@ -718,6 +777,33 @@ mod tests {
 			}
 			other => panic!("ожидали Notification, получено {other:?}"),
 		}
+	}
+
+	#[tokio::test]
+	async fn closed_receiver_signals_session_end() {
+		// B8: закрытый приёмник — сигнал завершить сессию (false), а не
+		// debug-лог с продолжающейся мёртвой сессией.
+		let build_status = || {
+			let IncomingFrame::Notification { event, .. } =
+				classify_frame(MESSAGE).expect("notification разбирается")
+			else {
+				panic!("ожидали Notification");
+			};
+			parse_message_event(&event).expect("event разбирается")
+		};
+
+		let (tx, _rx) = tokio::sync::mpsc::channel::<SuspiciousStatus>(8);
+		assert!(
+			deliver_status(&tx, build_status()).await,
+			"живой приёмник → true"
+		);
+
+		let (tx, rx) = tokio::sync::mpsc::channel::<SuspiciousStatus>(8);
+		drop(rx);
+		assert!(
+			!deliver_status(&tx, build_status()).await,
+			"закрытый приёмник → false"
+		);
 	}
 
 	#[test]

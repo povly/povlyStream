@@ -124,6 +124,75 @@ impl Badge {
 	}
 }
 
+/// Разобранное на части сообщение (H7): `state::apply` переносит
+/// поля во вьюху move'ом — раньше клонировал ~6–8 значений
+/// (badges.clone, to_vec). Поля [`ChatMessage`] приватные — разборка
+/// через [`ChatMessage::into_parts`].
+pub struct MessageParts {
+	pub platform: Platform,
+	pub channel: String,
+	pub channel_id: Option<String>,
+	pub author_id: String,
+	pub author_login: String,
+	pub author_display: String,
+	pub color: Option<String>,
+	pub text: String,
+	pub emotes: Vec<NativeEmote>,
+	pub badges: Vec<Badge>,
+	pub highlights: Vec<MessageHighlight>,
+	pub id: Option<String>,
+	pub reply: Option<ReplyContext>,
+}
+
+/// "#RRGGBB" → u32 для `rgb(...)`; невалидные значения → None
+/// (fallback на дефолтный цвет).
+pub(crate) fn parse_hex_color(hex: &str) -> Option<u32> {
+	let raw = hex.strip_prefix('#')?;
+	if raw.len() != 6 {
+		return None;
+	}
+	u32::from_str_radix(raw, 16).ok()
+}
+
+/// Стабильный id файла кеша из URL бейджа: uuid-подобный сегмент пути
+/// (Twitch `…/badges/v1/<uuid>/2` — предпоследний; VK
+/// `…/badge/<uuid>/icon/size/medium?change_time=N` — uuid глубже, query
+/// отсекается — репорт 2026-12-24: без этого все VK-бейджи делили один
+/// файл кеша `size-2x.png`). Неожиданный формат — FNV-хэш URL
+/// (детерминированный между запусками). H7: считается один раз при
+/// создании `BadgeImage`, не на каждый бейдж на каждый кадр.
+pub(crate) fn badge_cache_id(url: &str) -> String {
+	// Query (VK `?change_time=…`) не участвует ни в сегментах, ни в хэше.
+	let path = url.split('?').next().unwrap_or(url);
+	let looks_like_uuid = |segment: &str| {
+		segment.len() == 36 && segment.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+	};
+	if let Some(candidate) = path.rsplit('/').find(|segment| looks_like_uuid(segment)) {
+		return candidate.to_owned();
+	}
+	// Прежнее поведение для форматов без uuid: предпоследний сегмент.
+	let candidate = path.rsplit('/').nth(1).unwrap_or(path);
+	let filename_safe = !candidate.is_empty()
+		&& candidate
+			.chars()
+			.all(|c| c.is_ascii_alphanumeric() || c == '-');
+	if filename_safe {
+		candidate.to_owned()
+	} else {
+		format!("badge-{:x}", fnv1a(url))
+	}
+}
+
+/// FNV-1a 64: стабильный хэш для имён файлов кеша.
+pub(crate) fn fnv1a(value: &str) -> u64 {
+	let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+	for byte in value.as_bytes() {
+		hash ^= u64::from(*byte);
+		hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+	}
+	hash
+}
+
 /// Картинка бейджа с тултипом (Task 18).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BadgeImage {
@@ -131,6 +200,8 @@ pub struct BadgeImage {
 	pub url: String,
 	/// Тултип платформы («Subscriber (Tier 1)» и т.п.).
 	pub title: String,
+	/// H7: id файла кеша из URL — считается при создании.
+	pub cache_id: String,
 }
 
 /// Версия бейджа в наборе платформы (элемент `versions` Helix).
@@ -173,6 +244,7 @@ pub fn resolve_badge_image(
 			.and_then(|set| {
 				let entry = set.version(version).or_else(|| set.versions.first())?;
 				Some(BadgeImage {
+					cache_id: badge_cache_id(&entry.url),
 					url: entry.url.clone(),
 					title: entry.title.clone(),
 				})
@@ -491,6 +563,47 @@ impl ChatMessage {
 		self
 	}
 
+	/// Канонизация канала (builder; B10 — ремап pending-сообщений GG
+	/// на `channel_key` из success_join).
+	pub fn with_channel(mut self, channel: impl Into<String>) -> Self {
+		self.channel = channel.into();
+		self
+	}
+
+	/// H7: разборка owned-сообщения на части для вью-модели состояния
+	/// (`state::apply` move'ом вместо клонов).
+	pub fn into_parts(self) -> MessageParts {
+		let Self {
+			platform,
+			channel,
+			channel_id,
+			author,
+			text,
+			emotes,
+			id,
+			highlights,
+			reply,
+		} = self;
+		MessageParts {
+			platform,
+			channel,
+			channel_id,
+			author_id: author.id,
+			author_login: author.login,
+			author_display: author.display,
+			color: author.color,
+			text,
+			emotes,
+			badges: author.badges,
+			highlights,
+			id,
+			reply,
+		}
+	}
+
+	// H7: bin-потребители переехали в state::apply (move через
+	// into_parts); аксессоры остаются для тестов адаптеров.
+	#[cfg_attr(not(test), allow(dead_code))]
 	pub fn author(&self) -> &Author {
 		&self.author
 	}
@@ -500,6 +613,7 @@ impl ChatMessage {
 	}
 
 	/// Родные смайлы платформы с позициями в тексте (может быть пусто).
+	#[cfg_attr(not(test), allow(dead_code))]
 	pub fn emotes(&self) -> &[NativeEmote] {
 		&self.emotes
 	}
@@ -517,6 +631,7 @@ impl ChatMessage {
 
 	/// Заметные события сообщения: подсветка и плашки UI (запрос
 	/// 2026-12-21; Twitch-теги — адаптер, локальная детекция — state).
+	#[cfg_attr(not(test), allow(dead_code))]
 	pub fn highlights(&self) -> &[MessageHighlight] {
 		&self.highlights
 	}
@@ -534,6 +649,7 @@ impl ChatMessage {
 	}
 
 	/// Цитата ответа, если сообщение — реплай.
+	#[cfg_attr(not(test), allow(dead_code))]
 	pub fn reply(&self) -> Option<&ReplyContext> {
 		self.reply.as_ref()
 	}

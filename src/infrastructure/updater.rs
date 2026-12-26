@@ -19,10 +19,12 @@
 //! tar/sha256 — системные утилиты (tar есть и в Windows 10+), новые
 //! зависимости не добавляются.
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context as _, anyhow, bail};
+use futures::StreamExt;
 use rust_i18n::t;
 
 use super::no_window;
@@ -199,9 +201,8 @@ fn parse_version(tag: &str) -> Option<(u64, u64, u64)> {
 
 /// Каталог для скачанных обновлений: `<cache>/povly-stream/update`.
 fn update_dir() -> anyhow::Result<PathBuf> {
-	let dir = dirs::cache_dir()
+	let dir = crate::infrastructure::paths::cache_dir()
 		.ok_or_else(|| anyhow!(t!("updater.cache_dir_unavailable")))?
-		.join("povly-stream")
 		.join("update");
 	std::fs::create_dir_all(&dir)?;
 	Ok(dir)
@@ -214,35 +215,64 @@ pub async fn download_update(http: &reqwest::Client, tag: &str) -> anyhow::Resul
 	let dir = update_dir()?;
 	let url = format!("https://github.com/{RELEASES_REPO}/releases/download/{tag}/{asset}");
 	tracing::info!(tag = %tag, asset = %asset, "[updater] скачивание обновления");
-	let bytes = http
-		.get(&url)
-		.send()
-		.await?
-		.error_for_status()?
-		.bytes()
-		.await
-		.context(t!("updater.response_body"))?;
+	let response = http.get(&url).send().await?.error_for_status()?;
 	let path = dir.join(&asset);
-	std::fs::write(&path, &bytes)
+	// B5: артефакт стримится чанками в файл — много-МБ релиз больше не
+	// держится в памяти целиком.
+	let mut file = std::fs::File::create(&path)
 		.with_context(|| t!("updater.write_file", path = path.display().to_string()))?;
+	let mut stream = response.bytes_stream();
+	while let Some(chunk) = stream.next().await {
+		let chunk = chunk.context(t!("updater.response_body"))?;
+		file.write_all(&chunk)
+			.with_context(|| t!("updater.write_file", path = path.display().to_string()))?;
+	}
 
-	// Сверка с checksums.txt, если он доступен в релизе.
+	// Сверка с checksums.txt (B5): 404 — штатный пропуск (релизы без
+	// checksums бывают); сетевая ошибка/5xx — Err: непроверенный
+	// артефакт не оставляем и не устанавливаем. Раньше if let Ok молча
+	// проглатывал сетевые ошибки — установка уходила без сверки.
 	let checksums_url =
 		format!("https://github.com/{RELEASES_REPO}/releases/download/{tag}/checksums.txt");
-	if let Ok(response) = http.get(checksums_url).send().await {
-		if let Ok(text) = response.text().await {
-			match verify_sha256(&path, &text) {
-				Ok(()) => tracing::debug!("[updater] sha256 проверен"),
-				Err(err) => {
-					let _ = std::fs::remove_file(&path);
-					bail!("{}", t!("updater.checksum_mismatch", err = err.to_string()));
-				}
+	match fetch_checksums_text(http, &checksums_url).await {
+		Ok(Some(text)) => {
+			if let Err(err) = verify_sha256(&path, &text) {
+				let _ = std::fs::remove_file(&path);
+				bail!("{}", t!("updater.checksum_mismatch", err = err.to_string()));
 			}
+			tracing::debug!("[updater] sha256 проверен");
 		}
-	} else {
-		tracing::debug!("[updater] checksums.txt недоступен — пропущена проверка");
+		Ok(None) => {
+			tracing::info!("[updater] checksums.txt в релизе нет (404) — проверка пропущена");
+		}
+		Err(err) => {
+			let _ = std::fs::remove_file(&path);
+			return Err(err);
+		}
 	}
 	Ok(path)
+}
+
+/// Получить текст checksums.txt релиза. `Ok(None)` — 404: в релизе нет
+/// файла, штатный пропуск сверки. Сетевая ошибка или статус не 2xx —
+/// Err (B5: раньше `if let Ok` проглатывал их молча — установка уходила
+/// непроверенной).
+async fn fetch_checksums_text(http: &reqwest::Client, url: &str) -> anyhow::Result<Option<String>> {
+	let response = http
+		.get(url)
+		.send()
+		.await
+		.with_context(|| t!("updater.checksums_fetch_failed"))?;
+	if response.status() == reqwest::StatusCode::NOT_FOUND {
+		return Ok(None);
+	}
+	let text = response
+		.error_for_status()
+		.with_context(|| t!("updater.checksums_fetch_failed"))?
+		.text()
+		.await
+		.with_context(|| t!("updater.checksums_fetch_failed"))?;
+	Ok(Some(text))
 }
 
 /// Сверить sha256 файла со строкой из checksums.txt (шестнадцатеричный
@@ -301,6 +331,36 @@ fn sha256_of(path: &Path) -> anyhow::Result<String> {
 	Ok(hex.to_lowercase())
 }
 
+/// Замена бинарника: прежний — в `<bin>.old`, новый — на его место.
+/// Провал копии — откат: `<bin>.old` возвращается на место (B5), иначе
+/// после сбоя не остаётся ни одного запускаемого файла.
+fn swap_binary(new_bin: &Path, exe: &Path) -> anyhow::Result<()> {
+	let old = PathBuf::from(format!("{}.old", exe.display()));
+	let _ = std::fs::remove_file(&old);
+	if exe.exists() {
+		std::fs::rename(&exe, &old)?;
+	}
+	if let Err(err) = std::fs::copy(new_bin, exe) {
+		if old.exists() {
+			match std::fs::rename(&old, exe) {
+				Ok(()) => {
+					tracing::info!("[updater] прежний бинарник возвращён на место (.old → exe)")
+				}
+				Err(rollback) => tracing::error!(
+					err = %rollback,
+					old = %old.display(),
+					"[updater] откат не удался — прежний бинарник остался в .old"
+				),
+			}
+		}
+		return Err(anyhow::Error::new(err).context(t!(
+			"updater.replace_binary",
+			path = exe.display().to_string()
+		)));
+	}
+	Ok(())
+}
+
 /// Установить скачанный tar.gz (Linux/macOS portable): распаковать,
 /// заменить бинарник (старый → `<bin>.old`) и обновить поставку тем
 /// в data-каталоге. После успеха — «перезапустите приложение».
@@ -337,14 +397,9 @@ pub fn apply_archive(archive: &Path) -> anyhow::Result<()> {
 	}
 
 	// Запущенный exe нельзя перезаписать — переименовываем, на его место
-	// пишем новый. `.old` удаляется при следующем старте.
-	let old = PathBuf::from(format!("{}.old", exe.display()));
-	let _ = std::fs::remove_file(&old);
-	if exe.exists() {
-		std::fs::rename(&exe, &old)?;
-	}
-	std::fs::copy(&new_bin, &exe)
-		.with_context(|| t!("updater.replace_binary", path = exe.display().to_string()))?;
+	// пишем новый. `.old` удаляется при следующем старте; провал копии
+	// откатывает переименование (B5) — без запускаемого файла не остаёмся.
+	swap_binary(&new_bin, &exe)?;
 	#[cfg(unix)]
 	{
 		use std::os::unix::fs::PermissionsExt as _;
@@ -353,8 +408,8 @@ pub fn apply_archive(archive: &Path) -> anyhow::Result<()> {
 
 	// Поставка тем: data-каталог (Linux/macOS portable) — новые наборы
 	// доедут при следующем старте (bootstrap копирует отсутствующие).
-	if let Some(data) = dirs::data_dir() {
-		let themes_dst = data.join("povly-stream").join("themes");
+	if let Some(data) = crate::infrastructure::paths::data_dir() {
+		let themes_dst = data.join("themes");
 		std::fs::create_dir_all(&themes_dst)?;
 		if let Ok(entries) = std::fs::read_dir(staging.join("themes")) {
 			for entry in entries.flatten() {
@@ -567,4 +622,103 @@ fn cmd_ok(program: &str, args: &[&str]) -> bool {
 		.output()
 		.map(|output| output.status.success())
 		.unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// Одноразовый loopback-сервер: отвечает одним статусом и телом.
+	/// Локальный порт — внешней сети нет.
+	fn serve_once(status_line: &str, body: &[u8]) -> anyhow::Result<String> {
+		let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+		let addr = listener.local_addr()?;
+		let body = body.to_vec();
+		let status_line = status_line.to_owned();
+		std::thread::spawn(move || {
+			if let Ok((mut socket, _)) = listener.accept() {
+				let mut buf = [0u8; 1024];
+				let _ = std::io::Read::read(&mut socket, &mut buf);
+				let head = format!(
+					"{status_line}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+					body.len()
+				);
+				let _ = std::io::Write::write_all(&mut socket, head.as_bytes());
+				let _ = std::io::Write::write_all(&mut socket, &body);
+			}
+		});
+		Ok(format!("http://{addr}/checksums.txt"))
+	}
+
+	fn test_http() -> anyhow::Result<reqwest::Client> {
+		// no_proxy: loopback не должен уходить в системный прокси.
+		reqwest::Client::builder()
+			.no_proxy()
+			.build()
+			.map_err(Into::into)
+	}
+
+	#[tokio::test]
+	async fn checksums_404_is_a_silent_skip() -> anyhow::Result<()> {
+		// B5: 404 — релиз без checksums.txt, штатный пропуск сверки.
+		let url = serve_once("HTTP/1.1 404 Not Found", b"nope")?;
+		let http = test_http()?;
+		let verdict = fetch_checksums_text(&http, &url).await?;
+		assert!(verdict.is_none(), "404 → None (пропуск), а не Err");
+		Ok(())
+	}
+
+	#[tokio::test]
+	async fn checksums_5xx_is_an_error() {
+		// B5: 5xx — Err; раньше молча пропускался → установка без сверки.
+		let url = serve_once("HTTP/1.1 500 Internal Server Error", b"oops").unwrap();
+		let http = test_http().unwrap();
+		let result = fetch_checksums_text(&http, &url).await;
+		assert!(result.is_err(), "5xx → Err, а не тихий пропуск");
+	}
+
+	#[test]
+	fn binary_swap_succeeds_and_keeps_old() -> anyhow::Result<()> {
+		let dir = std::env::temp_dir().join("povly-updater-test-swap");
+		let _ = std::fs::remove_dir_all(&dir);
+		std::fs::create_dir_all(&dir)?;
+		let exe = dir.join("povly-stream");
+		let new_bin = dir.join("new");
+		std::fs::write(&exe, b"old binary")?;
+		std::fs::write(&new_bin, b"new binary")?;
+
+		swap_binary(&new_bin, &exe)?;
+
+		assert_eq!(std::fs::read(&exe)?, b"new binary");
+		assert_eq!(
+			std::fs::read(dir.join("povly-stream.old"))?,
+			b"old binary",
+			"прежний бинарник — в .old до следующего старта"
+		);
+		let _ = std::fs::remove_dir_all(&dir);
+		Ok(())
+	}
+
+	#[test]
+	fn copy_failure_rolls_back_old_binary() -> anyhow::Result<()> {
+		let dir = std::env::temp_dir().join("povly-updater-test-rollback");
+		let _ = std::fs::remove_dir_all(&dir);
+		std::fs::create_dir_all(&dir)?;
+		let exe = dir.join("povly-stream");
+		let new_bin = dir.join("missing"); // не создаём — копия провалится
+		std::fs::write(&exe, b"old binary")?;
+
+		assert!(swap_binary(&new_bin, &exe).is_err(), "провал копии — Err");
+		assert_eq!(
+			std::fs::read(&exe)?,
+			b"old binary",
+			"откат вернул прежний бинарник на место"
+		);
+		assert!(
+			!dir.join("povly-stream.old").exists(),
+			".old переименован обратно"
+		);
+		let _ = std::fs::remove_dir_all(&dir);
+		Ok(())
+	}
 }

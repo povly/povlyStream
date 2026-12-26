@@ -433,7 +433,7 @@ pub fn open_user_card_window(
 	// Центрируем относительно главного окна (запрос 2026-12-23): окно
 	// появляется по центру, но остаётся обычным — можно перетащить.
 	let mut options = crate::ui::settings::centered_window_options(cx, 460.0, 640.0);
-	options.app_id = Some("povly-stream".into());
+	options.app_id = Some(crate::infrastructure::paths::APP_ID.into());
 	open_window(options, cx, move |_, cx| {
 		cx.new(|cx| UserCardView::new(login, display, user_id, platform, cx))
 	})

@@ -122,8 +122,8 @@ fn seed_themes_dirs() -> Vec<PathBuf> {
 		candidates.push(dir.join("themes"));
 		candidates.push(dir.join("../../themes"));
 	}
-	if let Some(data) = dirs::data_dir() {
-		candidates.push(data.join("povly-stream").join("themes"));
+	if let Some(data) = crate::infrastructure::paths::data_dir() {
+		candidates.push(data.join("themes"));
 	}
 	// FHS-пакеты (.deb/.rpm): бинарник в /usr/bin, темы в /usr/share.
 	// На Windows/macOS путь не существует — кандидат тихо пропускается.
@@ -137,7 +137,7 @@ fn seed_themes_dirs() -> Vec<PathBuf> {
 /// Каталог тем пользователя: `<config_dir>/povly-stream/themes` —
 /// единственный источник наборов в реестре.
 fn user_themes_dir() -> Option<PathBuf> {
-	dirs::config_dir().map(|dir| dir.join("povly-stream").join("themes"))
+	crate::infrastructure::paths::config_dir().map(|dir| dir.join("themes"))
 }
 
 /// Bootstrap «как в кеш»: недостающие JSON из поставки копируются в
@@ -223,7 +223,7 @@ fn load_dir_themes(cx: &mut App, dir: &Path) -> (usize, usize) {
 
 /// Путь файла выбора темы; `None` — config_dir недоступен.
 fn preference_path() -> Option<PathBuf> {
-	dirs::config_dir().map(|dir| dir.join("povly-stream").join(PREFERENCE_FILE))
+	crate::infrastructure::paths::config_dir().map(|dir| dir.join(PREFERENCE_FILE))
 }
 
 /// Сохранённое имя темы; `None` — файла нет или не разобрался (штатно до

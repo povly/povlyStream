@@ -991,7 +991,7 @@ impl Render for SettingsView {
 pub fn open_settings_window(cx: &mut App) {
 	tracing::info!("[ui.settings] открытие окна настроек");
 	let mut options = centered_window_options(cx, 500.0, 680.0);
-	options.app_id = Some("povly-stream".into());
+	options.app_id = Some(crate::infrastructure::paths::APP_ID.into());
 	open_window(options, cx, |_, cx| cx.new(|_| SettingsView::new())).detach_and_log_err(cx);
 }
 

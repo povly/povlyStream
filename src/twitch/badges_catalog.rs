@@ -15,6 +15,7 @@
 use rust_i18n::t;
 use std::collections::HashMap;
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use crate::chat::models::BadgeImage;
 
@@ -68,6 +69,7 @@ fn lookup(catalog: &Catalog, set_id: &str, version: &str) -> Option<BadgeImage> 
 		.or_else(|| versions.values().next())?
 		.clone();
 	Some(BadgeImage {
+		cache_id: crate::chat::models::badge_cache_id(&url),
 		url,
 		title: localized_title(set_id).unwrap_or_else(|| pretty_set_name(set_id)),
 	})
@@ -164,7 +166,20 @@ pub fn normalize(tracker_json: &str) -> Catalog {
 /// Скачать свежий каталог трекера (токен не нужен). `None` — сеть,
 /// пустой или неофициальный ответ: остаётся встроенный срез.
 pub async fn fetch_runtime() -> Option<Catalog> {
-	let response = match reqwest::get(TRACKER_URL).await {
+	// B9: клиент с таймаутом вместо reqwest::get (без таймаута вообще):
+	// зависание DNS/TLS не подвешивает фоновую загрузку каталога.
+	// Общий клиент придёт с DI-рефакторингом.
+	let http = match reqwest::Client::builder()
+		.timeout(Duration::from_secs(15))
+		.build()
+	{
+		Ok(http) => http,
+		Err(err) => {
+			tracing::warn!(%err, "[twitch.badges] клиент не собран — каталог не скачан");
+			return None;
+		}
+	};
+	let response = match http.get(TRACKER_URL).send().await {
 		Ok(response) => response,
 		Err(err) => {
 			tracing::warn!(url = TRACKER_URL, %err, "[twitch.badges] каталог не скачан");

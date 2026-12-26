@@ -116,8 +116,8 @@ impl HelixCredentials {
 
 	/// Путь файла учётных данных.
 	fn path() -> Result<PathBuf, HelixError> {
-		let dir = dirs::config_dir().ok_or(HelixError::NoConfigDir)?;
-		Ok(dir.join("povly-stream").join(CREDENTIALS_FILE))
+		let dir = crate::infrastructure::paths::config_dir().ok_or(HelixError::NoConfigDir)?;
+		Ok(dir.join(CREDENTIALS_FILE))
 	}
 
 	/// Проверка прав файла (unix): владелец — чтение/запись, группа и
@@ -331,9 +331,7 @@ impl HelixClient {
 	/// `with_client` с общим HTTP-клиентом из Composition Root.
 	#[allow(dead_code)]
 	pub fn new(credentials: HelixCredentials) -> Result<Self, HelixError> {
-		let http = reqwest::Client::builder()
-			.user_agent(concat!("povly-stream/", env!("CARGO_PKG_VERSION")))
-			.timeout(Duration::from_secs(15))
+		let http = crate::infrastructure::http::client_builder()
 			.build()
 			.map_err(|err| {
 				tracing::error!(%err, "[twitch.helix] не удалось собрать reqwest::Client");

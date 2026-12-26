@@ -21,6 +21,7 @@ updater:
   response_body: "response body"
   write_file: "writing %{path}"
   checksum_mismatch: "checksum mismatch: %{err}"
+  checksums_fetch_failed: "failed to fetch checksums.txt"
   file_name: "file name"
   checksum_missing_line: "no line for %{name} in checksums.txt"
   checksum_expected_got: "expected %{expected}, got %{actual}"

@@ -9,6 +9,7 @@ pub mod bttv;
 pub mod cache;
 pub mod ffz;
 pub mod goodgame;
+pub(crate) mod http_util;
 pub mod images;
 pub mod models;
 pub mod provider;

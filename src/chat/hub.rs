@@ -471,10 +471,21 @@ async fn run_connection(
 							// Конец стрима платформы: терминальное событие —
 							// связь закрывается БЕЗ переподключения (фабрика
 							// не вызывается; `return`, не `break`).
-							if event_tx.send(event).await.is_err() {
-								// Приёмник событий дропнут (UI закрылся) — жить незачем.
-								tracing::warn!("[chat.hub] {label}: приёмник событий закрыт");
-								return;
+							// H6: полный канал (256) больше не вешает задачу
+							// связи (Disconnect/shutdown доехали бы только по
+							// таймауту) — дроп с WARN; закрытый приёмник —
+							// жить незачем.
+							match event_tx.try_send(event) {
+								Ok(()) => {}
+								Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
+									tracing::warn!(
+										"[chat.hub] {label}: канал событий переполнен — событие дропнуто"
+									);
+								}
+								Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
+									tracing::warn!("[chat.hub] {label}: приёмник событий закрыт");
+									return;
+								}
 							}
 							tracing::info!(
 								"[chat.hub] {label}: стрим завершён — связь закрыта (без переподключения)"
@@ -487,10 +498,21 @@ async fn run_connection(
 							return;
 						}
 						Ok(Some(event)) => {
-							if event_tx.send(event).await.is_err() {
-								// Приёмник событий дропнут (UI закрылся) — жить незачем.
-								tracing::warn!("[chat.hub] {label}: приёмник событий закрыт");
-								return;
+							// H6: полный канал (256) больше не вешает задачу
+							// связи (Disconnect/shutdown доехали бы только по
+							// таймауту) — дроп с WARN; закрытый приёмник —
+							// жить незачем.
+							match event_tx.try_send(event) {
+								Ok(()) => {}
+								Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
+									tracing::warn!(
+										"[chat.hub] {label}: канал событий переполнен — событие дропнуто"
+									);
+								}
+								Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
+									tracing::warn!("[chat.hub] {label}: приёмник событий закрыт");
+									return;
+								}
 							}
 						}
 						Ok(None) => {

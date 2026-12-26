@@ -130,15 +130,18 @@ pub fn export_logs() -> String {
 /// Сохранить логи в `<cache>/povly-stream/logs/<штамп>.log`;
 /// возвращает путь файла (кнопка «Сохранить в файл», Task 25).
 pub fn save_logs() -> std::io::Result<PathBuf> {
-	let dir = dirs::cache_dir()
-		.map(|base| base.join("povly-stream").join("logs"))
+	let dir = crate::infrastructure::paths::cache_dir()
+		.map(|base| base.join("logs"))
 		.unwrap_or_else(std::env::temp_dir);
 	std::fs::create_dir_all(&dir)?;
 	let stamp = std::time::SystemTime::now()
 		.duration_since(std::time::UNIX_EPOCH)
 		.map(|d| d.as_nanos())
 		.unwrap_or(0);
-	let path = dir.join(format!("povly-stream-{stamp}.log"));
+	let path = dir.join(format!(
+		"{}-{stamp}.log",
+		crate::infrastructure::paths::APP_ID
+	));
 	std::fs::write(&path, export_logs())?;
 	Ok(path)
 }
@@ -206,7 +209,7 @@ pub fn is_enabled() -> bool {
 
 /// Путь `logging.json` (None — config_dir недоступен).
 fn logging_path() -> Option<PathBuf> {
-	dirs::config_dir().map(|dir| dir.join("povly-stream").join(LOGGING_FILE))
+	crate::infrastructure::paths::config_dir().map(|dir| dir.join(LOGGING_FILE))
 }
 
 /// Толерантное чтение из файла: нет файла — дефолт (выключено, тихо,

@@ -38,9 +38,14 @@ use crate::goodgame::models::{Frame, GgJoinData, GgMessageData};
 /// WS-эндпоинт чата GoodGame (v2; v1 `chat.goodgame.ru/chat/websocket` — deprecated).
 const WS_URL: &str = "wss://chat-1.goodgame.ru/chat2/";
 /// Браузерный UA для WS-handshake (эмпирика kick/vk).
-const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+// Ф4.3: единая браузерная UA — реэкспорт из infrastructure::http.
+use crate::infrastructure::http::BROWSER_UA;
 /// Таймаут ожидания кадра в хендшейке (welcome/join).
 const HANDSHAKE_FRAME_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// B9: таймаут WS-подключения — зависание DNS/TLS не подвешивает
+/// «подключается…» без backoff-тика.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// Watchdog неактивности: сервер присылает `channel_counters` регулярно
 /// (проба 2026-12-25); тишина дольше порога — соединение мёртвое.
 const INACTIVITY_TIMEOUT: Duration = Duration::from_secs(90);
@@ -251,7 +256,13 @@ impl GoodGameChatTransport {
 								channel_name = ?channel_name,
 								"[gg.transport] success_join"
 							);
-							return Ok((channel_key, pending));
+							// B10: pending-события мапились с key (ввод
+							// пользователя) — ремап на канонический
+							// channel_key, иначе строки расщепляются.
+							return Ok((
+								channel_key.clone(),
+								remap_pending_channel(pending, &channel_key),
+							));
 						}
 						"message" => {
 							if let Some(event) = map_message(parsed.data, key) {
@@ -289,10 +300,17 @@ impl GoodGameChatTransport {
 		request
 			.headers_mut()
 			.insert("User-Agent", HeaderValue::from_static(BROWSER_UA));
-		let (ws, _) = connect_async(request).await.map_err(|err| {
-			tracing::error!("[gg.connect] WS не открылся: {err}");
-			TransportError::Connection(format!("ws: {err}"))
-		})?;
+		// B9: подключение под таймаутом — зависание DNS/TLS даёт Err.
+		let (ws, _) = tokio::time::timeout(CONNECT_TIMEOUT, connect_async(request))
+			.await
+			.map_err(|_| {
+				tracing::error!("[gg.connect] таймаут WS-подключения ({CONNECT_TIMEOUT:?})");
+				TransportError::Connection("ws: таймаут подключения".to_owned())
+			})?
+			.map_err(|err| {
+				tracing::error!("[gg.connect] WS не открылся: {err}");
+				TransportError::Connection(format!("ws: {err}"))
+			})?;
 		Ok(ws.split())
 	}
 }
@@ -408,6 +426,9 @@ fn status_badge(icon: &str) -> Option<Badge> {
 		version: None,
 		months: None,
 		image: Some(BadgeImage {
+			cache_id: crate::chat::models::badge_cache_id(&format!(
+				"https://goodgame.ru/images/chat-svg-icons/{file}"
+			)),
 			url: format!("https://goodgame.ru/images/chat-svg-icons/{file}"),
 			title: icon_title(icon).to_owned(),
 		}),
@@ -432,6 +453,9 @@ fn channel_premium_badge(channel_id: &str, message: &GgMessageData) -> Option<Ba
 		version: Some(tier.to_string()),
 		months: None,
 		image: Some(BadgeImage {
+			cache_id: crate::chat::models::badge_cache_id(&format!(
+				"https://goodgame.ru/files/icons/{channel_id}-{tier}-48.png"
+			)),
 			url: format!("https://goodgame.ru/files/icons/{channel_id}-{tier}-48.png"),
 			title: "Премиум зритель".to_owned(),
 		}),
@@ -481,6 +505,22 @@ pub(crate) fn map_message(data: serde_json::Value, channel_key: &str) -> Option<
 		.with_id(message.message_id.0.clone())
 		.with_channel_id(message.channel_id.clone());
 	Some(ChatEvent::Message(chat_message))
+}
+
+/// B10: ремап pending-событий хендшейка на канонический `channel_key`.
+/// Они мапились с `key` (ввод пользователя), а после success_join всё
+/// идёт с каноническим — расхождение расщепляло строки между
+/// вкладками/фильтрами.
+fn remap_pending_channel(pending: VecDeque<ChatEvent>, channel_key: &str) -> VecDeque<ChatEvent> {
+	pending
+		.into_iter()
+		.map(|event| match event {
+			ChatEvent::Message(message) => {
+				ChatEvent::Message(message.with_channel(channel_key.to_owned()))
+			}
+			other => other,
+		})
+		.collect()
 }
 
 #[async_trait]
@@ -556,9 +596,10 @@ impl ChatTransport for GoodGameChatTransport {
 				return Some(event);
 			}
 			let state = self.connected.as_mut()?;
-			let key = state.key.clone();
-			let channel_key = state.channel_key.clone();
 
+			// H7: клоны key/channel_key сняты с каждого WS-кадра —
+			// borrow в ветках, owned-строка только где действительно
+			// нужна (System-событие).
 			match next_frame_with_watchdog(&mut state.stream, INACTIVITY_TIMEOUT).await {
 				FrameOrTimeout::Frame(Ok(WsMessage::Text(text))) => {
 					let Some(parsed) = Frame::parse(&text) else {
@@ -567,7 +608,7 @@ impl ChatTransport for GoodGameChatTransport {
 					};
 					match parsed.kind.as_str() {
 						"message" => {
-							if let Some(event) = map_message(parsed.data, &channel_key) {
+							if let Some(event) = map_message(parsed.data, &state.channel_key) {
 								return Some(event);
 							}
 						}
@@ -581,7 +622,7 @@ impl ChatTransport for GoodGameChatTransport {
 							tracing::warn!("[gg.transport] error от платформы: {text}");
 							return Some(ChatEvent::System {
 								platform: Platform::GoodGame,
-								channel: key,
+								channel: state.key.clone(),
 								text,
 								accent: false,
 							});
@@ -637,9 +678,10 @@ impl ChatTransport for GoodGameChatTransport {
 #[cfg(test)]
 mod tests {
 	use super::GoodGameChatTransport;
-	use super::{author_badges, author_color, map_message};
-	use crate::chat::models::{BadgeKind, Platform};
+	use super::{author_badges, author_color, map_message, remap_pending_channel};
+	use crate::chat::models::{BadgeKind, ChatEvent, Platform};
 	use crate::goodgame::models::Frame;
+	use std::collections::VecDeque;
 
 	#[test]
 	fn normalize_input_strips_url_and_trims() {
@@ -715,6 +757,32 @@ mod tests {
 		assert_eq!(premium.version.as_deref(), Some("2"), "tier в версии");
 	}
 
+	#[test]
+	fn pending_events_remap_to_canonical_channel() {
+		// B10: pending хендшейка мапился с key («miker»), после
+		// success_join всё идёт с каноническим channel_key («Miker») —
+		// без ремапа строки расщеплялись по вкладкам/фильтрам.
+		let fixture = include_str!("tests/fixtures/message.json");
+		let frame = Frame::parse(fixture).expect("фикстура разобрана");
+		let event = map_message(frame.data, "miker").expect("событие собрано");
+		let ChatEvent::Message(message) = &event else {
+			panic!("ожидали Message");
+		};
+		assert_eq!(message.channel(), "miker", "мапилось с ввода пользователя");
+
+		let remapped = remap_pending_channel(VecDeque::from(vec![event]), "Miker");
+		let ChatEvent::Message(message) = &remapped[0] else {
+			panic!("ожидали Message");
+		};
+		assert_eq!(message.channel(), "Miker", "канал канонизирован");
+		assert_eq!(
+			message.id(),
+			Some("1798201897326"),
+			"остальные поля не тронуты"
+		);
+	}
+
+	#[test]
 	fn message_fixture_maps_to_chat_event() {
 		let fixture = include_str!("tests/fixtures/message.json");
 		let frame = Frame::parse(fixture).expect("фикстура разобрана");

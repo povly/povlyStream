@@ -532,7 +532,7 @@ fn transport_factory(platform: Platform, _channel: &str) -> TransportFactory {
 pub fn open_connect_window(cx: &mut App, root: WeakEntity<BaseRender>) {
 	tracing::info!("[ui.connect] открытие окна подключения");
 	let mut options = crate::ui::settings::centered_window_options(cx, 420.0, 500.0);
-	options.app_id = Some("povly-stream".into());
+	options.app_id = Some(crate::infrastructure::paths::APP_ID.into());
 	open_window(options, cx, move |_, cx| cx.new(|_| ConnectView::new(root)))
 		.detach_and_log_err(cx);
 }

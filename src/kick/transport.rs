@@ -501,6 +501,7 @@ fn map_badges(
 				// рисуем его, каталог (как у Twitch) не нужен.
 				if let Some(url) = badge.image_url.as_deref().filter(|url| !url.is_empty()) {
 					mapped.image = Some(BadgeImage {
+						cache_id: crate::chat::models::badge_cache_id(url),
 						url: url.to_owned(),
 						title: badge.name.clone(),
 					});
@@ -534,6 +535,7 @@ fn map_badges(
 		};
 		if let Some(url) = subscriber_badges.get(&months) {
 			badge.image = Some(BadgeImage {
+				cache_id: crate::chat::models::badge_cache_id(url),
 				url: url.clone(),
 				title: t!("chat.role.subscriber_months", months = months).to_string(),
 			});
@@ -1335,32 +1337,31 @@ async fn pump(state: &mut Connected) -> Pump {
 
 		match message {
 			WsMessage::Text(text) => {
-				let preview: String = text.chars().take(160).collect();
-				tracing::debug!(bytes = text.len(), frame = %preview, "[kick.transport] кадр получен");
-				for parsed in parse_frames(&text) {
-					match parsed {
-						Ok(CentriFrame::Ping) => {
-							if let Err(err) = state.sink.send(WsMessage::text("{}")).await {
-								tracing::error!("[kick.transport] pong не отправился: {err}");
-								return Pump::Closed;
-							}
-						}
-						Ok(CentriFrame::Pub { event, data, .. }) => {
-							if let Some(chat_event) = dispatch_event(
-								&state.slug,
-								state.chatroom_id,
-								&event,
-								&data,
-								&state.subscriber_badges,
-							) {
-								return Pump::Event(Box::new(chat_event));
-							}
-						}
-						Ok(CentriFrame::Reply { id, kind }) => handle_reply(id, kind),
-						Err(err) => {
-							tracing::warn!("[kick.transport] кадр не разобран: {err}");
+				// H7: превью кадра собирается только при живом DEBUG —
+				// chars().take(160).collect() на каждый кадр не бесплатен.
+				if tracing::enabled!(tracing::Level::DEBUG) {
+					let preview: String = text.chars().take(160).collect();
+					tracing::debug!(bytes = text.len(), frame = %preview, "[kick.transport] кадр получен");
+				}
+				let frames = parse_frames(&text);
+				// Пинги отвечаем сразу — включая хвост кадра: раньше они
+				// терялись при досрочном return Pump::Event (B2).
+				for parsed in &frames {
+					if matches!(parsed, Ok(CentriFrame::Ping)) {
+						if let Err(err) = state.sink.send(WsMessage::text("{}")).await {
+							tracing::error!("[kick.transport] pong не отправился: {err}");
+							return Pump::Closed;
 						}
 					}
+				}
+				if let Some(chat_event) = ingest_publications(
+					&state.slug,
+					state.chatroom_id,
+					&state.subscriber_badges,
+					&mut state.pending,
+					frames,
+				) {
+					return Pump::Event(Box::new(chat_event));
 				}
 			}
 			WsMessage::Ping(payload) => {
@@ -1391,6 +1392,50 @@ async fn pump(state: &mut Connected) -> Pump {
 
 /// Маппинг события чата → доменное; известные-but-не-мапим — DEBUG,
 /// неизвестные — WARN (контракт деградирует тихо).
+/// Ингест публикаций разобранного кадра: первое событие чата — наружу,
+/// последующие Pub — в `pending` (B2: остаток батч-кадра раньше
+/// выбрасывался досрочным `return` из цикла; раздача pending идёт с
+/// вершины насоса). Пинги обрабатывает вызывающая сторона.
+fn ingest_publications(
+	slug: &str,
+	chatroom_id: u64,
+	subscriber_badges: &std::collections::HashMap<u64, String>,
+	pending: &mut VecDeque<(String, serde_json::Value)>,
+	frames: Vec<Result<CentriFrame, KickError>>,
+) -> Option<ChatEvent> {
+	let mut first: Option<ChatEvent> = None;
+	let mut queued = 0usize;
+	for parsed in frames {
+		match parsed {
+			Ok(CentriFrame::Pub { event, data, .. }) => {
+				if first.is_some() {
+					pending.push_back((event, data));
+					queued += 1;
+					continue;
+				}
+				if let Some(chat_event) =
+					dispatch_event(slug, chatroom_id, &event, &data, subscriber_badges)
+				{
+					first = Some(chat_event);
+				}
+			}
+			Ok(CentriFrame::Reply { id, kind }) => handle_reply(id, kind),
+			Ok(CentriFrame::Ping) => {}
+			Err(err) => {
+				tracing::warn!("[kick.transport] кадр не разобран: {err}");
+			}
+		}
+	}
+	if queued > 0 {
+		tracing::debug!(
+			queued,
+			pending_len = pending.len(),
+			"[kick.transport] остаток батч-кадра отложен в pending"
+		);
+	}
+	first
+}
+
 fn dispatch_event(
 	slug: &str,
 	chatroom_id: u64,
@@ -1677,6 +1722,51 @@ mod tests {
 			badges[1].kind
 		);
 		assert!(badges[1].image.is_none(), "у уровня нет картинки");
+	}
+
+	#[test]
+	fn batch_frame_with_two_pubs_delivers_both_events() {
+		// B2: насос возвращал первое событие и выбрасывал остаток кадра;
+		// остаток откладывается в pending и раздаётся на следующем шаге.
+		let mk_pub = |id: &str, content: &str| {
+			Ok(CentriFrame::Pub {
+				channel: "chatrooms.410517".to_owned(),
+				event: "App\\Events\\ChatMessageEvent".to_owned(),
+				data: serde_json::json!({
+					"id": id,
+					"chatroom_id": 410_517,
+					"content": content,
+					"type": "message",
+					"sender": {
+						"id": 9,
+						"username": "tester",
+						"identity": {"color": "#53FC18", "badges": []}
+					}
+				}),
+			})
+		};
+
+		let frames: Vec<Result<CentriFrame, KickError>> =
+			vec![mk_pub("kick-1", "первое"), mk_pub("kick-2", "второе")];
+		let mut pending: VecDeque<(String, serde_json::Value)> = VecDeque::new();
+		let badges = HashMap::new();
+
+		let first = ingest_publications("xqc", 410_517, &badges, &mut pending, frames)
+			.expect("первое событие из кадра");
+		let ChatEvent::Message(m1) = &first else {
+			panic!("ожидали Message");
+		};
+		assert_eq!(m1.text(), "первое");
+		assert_eq!(pending.len(), 1, "остаток кадра — в pending");
+
+		// Следующий шаг насоса: раздача отложенной публикации.
+		let (event, data) = pending.pop_front().expect("отложенная публикация");
+		let second =
+			dispatch_event("xqc", 410_517, &event, &data, &badges).expect("второе событие");
+		let ChatEvent::Message(m2) = second else {
+			panic!("ожидали Message");
+		};
+		assert_eq!(m2.text(), "второе");
 	}
 
 	#[test]

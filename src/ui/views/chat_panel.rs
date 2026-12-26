@@ -16,14 +16,13 @@ use rust_i18n::t;
 
 use crate::app::{EmoteGlobal, TokioGlobal};
 use crate::chat::models::{Badge, BadgeImage, BadgeKind, MessageHighlight, ReplyContext};
-use crate::emotes::images::{ImageCache, ImageRequest, ext_from_url};
+use crate::emotes::images::{ImageCache, ImageRequest, InFlightGuard, ext_from_url};
 use crate::emotes::models::{Emote, Provider};
 use crate::emotes::tokenize::MessageSegment;
 use crate::state::AppState;
 use crate::state::StateGlobal;
 use crate::state::SuperChatChip;
 use crate::ui::main::BaseRender;
-use crate::ui::view_models::Tab;
 use gpui_kit::component::theme::ThemeColor;
 
 /// Колбэк клика по реплай-цитате: (parent_id, window, app) →
@@ -76,22 +75,21 @@ impl PanelColors {
 /// кнопка «вниз» из коробки (Task 15.4).
 pub fn messages_list(
 	state: &AppState,
-	tab: Tab,
 	colors: &PanelColors,
 	scroller: &Entity<MessageScrollerState>,
-	hide_bots: bool,
+	chat_prefs: &std::rc::Rc<crate::ui::preferences::ChatRenderPrefs>,
+	space: Pixels,
+	indices: Rc<Vec<usize>>,
 	flash: Option<usize>,
 	root: WeakEntity<BaseRender>,
 ) -> AnyElement {
 	// Rc-снапшот истории: клонируем только указатель, не сами сообщения
 	// (Task 15.4 — без клона всех текстов/сегментов на каждый кадр).
 	let snapshot = Rc::clone(&state.snapshot);
-	// Индексы — по общей функции фильтрации (`view_models::visible_indices`):
-	// счётчик строк скроллера синхронизируется по ней же в ui/main —
-	// рассинхрон фильтров = паника индексов (репорт 2026-12-24).
-	let indices: Rc<Vec<usize>> = Rc::new(crate::ui::view_models::visible_indices(
-		&snapshot, tab, hide_bots,
-	));
+	// Индексы — по общей функции фильтрации (`view_models::visible_indices`),
+	// считаются ОДИН раз на кадр в BaseRender::render (H3) и приезжают
+	// готовым Rc: счётчик строк скроллера синхронизируется по ней же в
+	// ui/main — рассинхрон фильтров = паника индексов (репорт 2026-12-24).
 
 	if indices.is_empty() {
 		// Пустой чат (запрос 2026-12-22): иконка + подсказка вместо
@@ -206,17 +204,19 @@ pub fn messages_list(
 			},
 		)
 	};
-	MessageScroller::new("messages", scroller.clone(), move |ix, window, cx| {
+	// H1: Rc-снапшот настроек — один снимок на кадр, не на строку;
+	// клон указателя уезжает в замыкание скроллера.
+	let chat_prefs = Rc::clone(chat_prefs);
+	MessageScroller::new("messages", scroller.clone(), move |ix, _window, cx| {
 		let images = cx.global::<EmoteGlobal>().images.clone();
-		// Ширина пробела — зазор между словными чанками (перенос строк,
-		// запрос 2026-12-21); меряется на строку: window доступен только
-		// здесь, шейпинг пробела кешируется системой текста.
-		let space = space_width(window);
+		// Ширина пробела приходит снаружи — один замер на кадр (H7;
+		// перенос строк, запрос 2026-12-21).
 		let message = &snapshot[indices[ix]];
 		let flash = flash == Some(message.id);
 		message_row(
 			message,
 			&colors,
+			&chat_prefs,
 			space,
 			cx,
 			&images,
@@ -241,17 +241,18 @@ pub fn messages_list(
 fn message_row(
 	message: &crate::state::ChatMessageView,
 	colors: &PanelColors,
+	chat_prefs: &crate::ui::preferences::ChatRenderPrefs,
 	space: Pixels,
 	cx: &mut App,
 	images: &Arc<ImageCache>,
 	flash: bool,
 	on_quote_click: Option<QuoteClickFn>,
 ) -> Div {
+	// H7: цвет ника разобран при apply (в поле вьюхи) — hex-парс и
+	// конверсия больше не на строку на кадр.
 	let author_color = message
-		.color
-		.as_deref()
-		.and_then(parse_hex_color)
-		.map(|hex| readable_nick_color(colors.background, Hsla::from(rgb(hex))))
+		.nick_color
+		.map(|nick| readable_nick_color(colors.background, nick))
 		.unwrap_or(colors.foreground);
 
 	// Ник зрителя: клик открывает карточку (Task 19). Системные строки
@@ -364,9 +365,8 @@ fn message_row(
 		);
 
 	// Тело: общая отрисовка сегментов (чат + карточка зрителя). Снимок
-	// настроек чата — ник упоминаний + размер текста (запрос 2026-12-22).
-	let chat_prefs = crate::ui::preferences::chat_render_prefs(cx);
-	let body = message_body(message, *colors, &chat_prefs, space, cx, images);
+	// настроек чата приходит снаружи — один на кадр (H1; запрос 2026-12-22).
+	let body = message_body(message, *colors, chat_prefs, space, cx, images);
 	// Цитата ответа (запрос 2026-12-24 «ответ на кого-то как на твиче»):
 	// приглушённая строка над текстом — реплай VK (`parent`); клик —
 	// скролл к родителю + подсветка (запрос 2026-12-24).
@@ -892,10 +892,12 @@ fn emote_element(
 	// Фикс 2026-12-19: загрузку спавним только когда она стартовала этим
 	// вызовом (Started). Pending = уже летит/в backoff — каждый кадр рендера
 	// иначе порождал дубликаты закачек одного URL (шторм + гонка .part).
-	let request = images.request(url, &path);
+	let (request, guard) = images.request(url, &path);
 	if request != ImageRequest::Ready {
-		if request == ImageRequest::Started {
-			start_image_download(cx, images, url, path);
+		// B6: Some(гвард) ⟺ Started — гвард уезжает в задачу, Drop
+		// снимает in_flight при панике/отмене.
+		if let Some(guard) = guard {
+			start_image_download(cx, images, url, path, guard);
 		}
 		return div()
 			.size(px(28.))
@@ -945,7 +947,13 @@ fn emote_element(
 /// Фоновая загрузка картинки в дисковый кеш: скачивание — в tokio
 /// (reqwest требует tokio-контекст), по завершении — notify состояния,
 /// чтобы перерисоваться уже с файлом. Дедупликация — в ImageCache.
-fn start_image_download(cx: &mut App, images: &Arc<ImageCache>, url: &str, path: PathBuf) {
+fn start_image_download(
+	cx: &mut App,
+	images: &Arc<ImageCache>,
+	url: &str,
+	path: PathBuf,
+	guard: InFlightGuard,
+) {
 	let images = Arc::clone(images);
 	let url = url.to_owned();
 	let tokio = cx.global::<TokioGlobal>().0.handle().clone();
@@ -953,8 +961,13 @@ fn start_image_download(cx: &mut App, images: &Arc<ImageCache>, url: &str, path:
 	cx.spawn(async move |cx| {
 		let task_images = Arc::clone(&images);
 		let task_url = url.clone();
+		// B6: гвард живёт в задаче загрузки — любое завершение (успех,
+		// паника, отмена будущего) снимает URL из in_flight.
 		let outcome = match tokio
-			.spawn(async move { task_images.download(&task_url, path).await })
+			.spawn(async move {
+				let _guard = guard;
+				task_images.download(&task_url, path).await
+			})
 			.await
 		{
 			Ok(Ok(())) => {
@@ -1314,14 +1327,15 @@ fn badge_image_element(
 	images: &Arc<ImageCache>,
 ) -> AnyElement {
 	let url = image.url.clone();
-	let path = images.path_for(Provider::Twitch, &badge_cache_id(&url), 2, "png");
+	let path = images.path_for(Provider::Twitch, &image.cache_id, 2, "png");
 
 	// Дедупликация как у смайлов (фикс 2026-12-19): загрузку спавнит
 	// только Started — Pending уже летит или в окне backoff.
-	let request = images.request(&url, &path);
+	let (request, guard) = images.request(&url, &path);
 	if request != ImageRequest::Ready {
-		if request == ImageRequest::Started {
-			start_image_download(cx, images, &url, path);
+		// B6: Some(гвард) ⟺ Started — гвард уезжает в задачу загрузки.
+		if let Some(guard) = guard {
+			start_image_download(cx, images, &url, path, guard);
 		}
 		return div()
 			.size(px(18.))
@@ -1341,7 +1355,7 @@ fn badge_image_element(
 		_ => image.title.clone(),
 	};
 	let tooltip_url = url.clone();
-	let zoom_id = badge_cache_id(&url);
+	let zoom_id = image.cache_id.clone();
 	img(path)
 		.id(format!("badge-{unique_id}"))
 		.size(px(18.))
@@ -1384,64 +1398,16 @@ fn badge_image_element(
 		.into_any_element()
 }
 
-/// Стабильный id файла кеша из URL бейджа: uuid-подобный сегмент пути
-/// (Twitch `…/badges/v1/<uuid>/2` — предпоследний; VK
-/// `…/badge/<uuid>/icon/size/medium?change_time=N` — uuid глубже, query
-/// отсекается — репорт 2026-12-24: без этого все VK-бейджи делили один
-/// файл кеша `size-2x.png`). Неожиданный формат — FNV-хэш URL
-/// (детерминированный между запусками).
-fn badge_cache_id(url: &str) -> String {
-	// Query (VK `?change_time=…`) не участвует ни в сегментах, ни в хэше.
-	let path = url.split('?').next().unwrap_or(url);
-	let looks_like_uuid = |segment: &str| {
-		segment.len() == 36 && segment.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
-	};
-	if let Some(candidate) = path.rsplit('/').find(|segment| looks_like_uuid(segment)) {
-		return candidate.to_owned();
-	}
-	// Прежнее поведение для форматов без uuid: предпоследний сегмент.
-	let candidate = path.rsplit('/').nth(1).unwrap_or(path);
-	let filename_safe = !candidate.is_empty()
-		&& candidate
-			.chars()
-			.all(|c| c.is_ascii_alphanumeric() || c == '-');
-	if filename_safe {
-		candidate.to_owned()
-	} else {
-		format!("badge-{:x}", fnv1a(url))
-	}
-}
-
-/// FNV-1a 64: стабильный хэш для имён файлов кеша.
-fn fnv1a(value: &str) -> u64 {
-	let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-	for byte in value.as_bytes() {
-		hash ^= u64::from(*byte);
-		hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-	}
-	hash
-}
-
-/// "#RRGGBB" → u32 для `rgb(...)`; невалидные значения → None (fallback).
-fn parse_hex_color(hex: &str) -> Option<u32> {
-	let raw = hex.strip_prefix('#')?;
-	if raw.len() != 6 {
-		return None;
-	}
-	u32::from_str_radix(raw, 16).ok()
-}
-
 #[cfg(test)]
 mod tests {
 	// Без glob `use super::*`: он тянет re-exports gpui_kit, и раскрытие
 	// #[test] в этом модуле падает по recursion limit (наблюдение Task 18).
-	use super::badge_cache_id;
+	use crate::chat::models::badge_cache_id;
 	use gpui_kit::{Hsla, rgb};
 	use rust_i18n::t;
 
 	/// Колбэк клика по реплай-цитате: (parent_id, window, app) →
 	/// скролл к родителю и подсветка (зеркало reply_flash).
-	type QuoteClickFn = super::QuoteClickFn;
 
 	#[test]
 	fn subscriber_role_title_uses_months_over_version() {

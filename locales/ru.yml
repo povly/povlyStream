@@ -21,6 +21,7 @@ updater:
   response_body: "тело ответа"
   write_file: "запись %{path}"
   checksum_mismatch: "контрольная сумма не совпала: %{err}"
+  checksums_fetch_failed: "не удалось получить checksums.txt"
   file_name: "имя файла"
   checksum_missing_line: "в checksums.txt нет строки для %{name}"
   checksum_expected_got: "ожидался %{expected}, получен %{actual}"

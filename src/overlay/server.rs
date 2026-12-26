@@ -146,7 +146,9 @@ pub(crate) struct ServerState {
 	/// скачанное кладётся в дисковый кеш, переживает перезапуск.
 	http: reqwest::Client,
 	/// Исходящий фид страницам: живые события + Style-push редактора.
-	push_tx: broadcast::Sender<OverlayPush>,
+	/// H5: готовые JSON-толчки (Arc<str>) — сериализация один раз в
+	/// насосе, клиенты бродкастят без повторной to_string.
+	push_tx: broadcast::Sender<Arc<str>>,
 }
 
 impl ServerState {
@@ -159,7 +161,7 @@ impl ServerState {
 		event_tx: broadcast::Sender<OverlayEvent>,
 	) -> Arc<Self> {
 		let keepalive = event_tx.subscribe();
-		let (push_tx, _) = broadcast::channel(128);
+		let (push_tx, _) = broadcast::channel::<Arc<str>>(128);
 		Arc::new(Self {
 			prefs: Mutex::new(prefs),
 			prefs_path,
@@ -191,7 +193,6 @@ impl ServerState {
 				event = event_rx.recv() => match event {
 					Ok(OverlayEvent::Message(view)) => {
 						let scale = self.prefs.lock().unwrap().style.emote_scale;
-						let mention_nicks = self.mention_nicks.lock().unwrap().clone();
 						{
 							let mut history = self.history.lock().unwrap();
 							history.push_back(Arc::clone(&view));
@@ -199,9 +200,18 @@ impl ServerState {
 								history.pop_front();
 							}
 						}
-						let _ = self.push_tx.send(OverlayPush::Message {
-							message: OverlayMessage::from_view(&view, scale, &mention_nicks),
-						});
+						// H5: без WS-подписчиков не строим OverlayMessage
+						// (клоны строк, локали) и не сериализуем впустую —
+						// снапшот нового клиента соберётся из истории.
+						if self.push_tx.receiver_count() > 0 {
+							let mention_nicks = self.mention_nicks.lock().unwrap().clone();
+							let push = OverlayPush::Message {
+								message: OverlayMessage::from_view(&view, scale, &mention_nicks),
+							};
+							if let Ok(body) = serde_json::to_string(&push) {
+								let _ = self.push_tx.send(Arc::from(body));
+							}
+						}
 					}
 					Ok(OverlayEvent::Status {
 						platform,
@@ -212,13 +222,19 @@ impl ServerState {
 							.lock()
 							.unwrap()
 							.insert((platform, channel.clone()), online);
-						let _ = self.push_tx.send(OverlayPush::Status {
-							status: OverlayStatus {
-								platform: platform_slug(platform).to_owned(),
-								channel,
-								online,
-							},
-						});
+						// H5: сериализуем и шлём только при живых клиентах.
+						if self.push_tx.receiver_count() > 0 {
+							let push = OverlayPush::Status {
+								status: OverlayStatus {
+									platform: platform_slug(platform).to_owned(),
+									channel,
+									online,
+								},
+							};
+							if let Ok(body) = serde_json::to_string(&push) {
+								let _ = self.push_tx.send(Arc::from(body));
+							}
+						}
 					}
 					Ok(OverlayEvent::Deleted {
 						platform,
@@ -230,9 +246,15 @@ impl ServerState {
 							!(view.platform == platform
 								&& view.message_id.as_deref() == Some(message_id.as_str()))
 						});
-						let _ = self.push_tx.send(OverlayPush::Delete {
-							message_id: message_id.clone(),
-						});
+						// H5: шлём только при живых клиентах.
+						if self.push_tx.receiver_count() > 0 {
+							let push = OverlayPush::Delete {
+								message_id: message_id.clone(),
+							};
+							if let Ok(body) = serde_json::to_string(&push) {
+								let _ = self.push_tx.send(Arc::from(body));
+							}
+						}
 					}
 					Err(broadcast::error::RecvError::Lagged(n)) => {
 						tracing::warn!("[overlay.server] pump отстал на {n} событий шины");
@@ -380,11 +402,10 @@ async fn ws_conn(state: Arc<ServerState>, mut socket: WebSocket) {
 	loop {
 		tokio::select! {
 			push = push_rx.recv() => match push {
-				Ok(push) => {
-					let Ok(body) = serde_json::to_string(&push) else {
-						continue;
-					};
-					if socket.send(Message::text(body)).await.is_err() {
+				Ok(body) => {
+					// H5: JSON сериализован насосом один раз — клиенты
+					// отправляют готовый Arc<str>.
+					if socket.send(Message::text(body.as_ref())).await.is_err() {
 						break;
 					}
 				}
@@ -448,10 +469,16 @@ async fn post_prefs(
 	);
 	let style = prefs.style.clone();
 	*state.prefs.lock().unwrap() = prefs.clone();
-	let _ = state.push_tx.send(OverlayPush::Style {
-		style: style.clone(),
-		palette: Some(palette_for(&state, &style)),
-	});
+	// H5: сериализуем и шлём только при живых клиентах.
+	if state.push_tx.receiver_count() > 0 {
+		let push = OverlayPush::Style {
+			style: style.clone(),
+			palette: Some(palette_for(&state, &style)),
+		};
+		if let Ok(body) = serde_json::to_string(&push) {
+			let _ = state.push_tx.send(Arc::from(body));
+		}
+	}
 	Json(prefs).into_response()
 }
 
@@ -683,7 +710,7 @@ async fn badge(State(state): State<Arc<ServerState>>, Path(role): Path<String>) 
 /// Переживает перезапуск приложения (фидбек 2026-12-24: бейджи
 /// перекачивались с CDN при каждом старте).
 fn badges_dir() -> Option<PathBuf> {
-	dirs::cache_dir().map(|dir| dir.join("povly-stream").join("badges"))
+	crate::infrastructure::paths::cache_dir().map(|dir| dir.join("badges"))
 }
 
 // ─── Кеш картинок: реальные смайлы в превью (запрос 2026-12-24) ───
@@ -814,7 +841,7 @@ mod tests {
 	use crate::state::ChatMessageView;
 	use std::net::{Ipv4Addr, SocketAddr};
 	use std::path::PathBuf;
-	use std::sync::{Arc, Mutex};
+	use std::sync::Arc;
 	use std::time::Duration;
 
 	use futures::StreamExt;
@@ -832,6 +859,7 @@ mod tests {
 			author_login: String::new(),
 			author_id: None,
 			color: None,
+			nick_color: None,
 			text: text.to_owned(),
 			native_emotes: Vec::new(),
 			segments: Vec::new(),

@@ -42,7 +42,7 @@ const BUILTIN_PRESETS: &[(&str, &str)] = &[
 /// работать, пользовательские не сохраняются. pub: сервер отдаёт
 /// каталог списку/сохранению (Plan Task 6).
 pub fn user_presets_dir() -> Option<PathBuf> {
-	dirs::config_dir().map(|dir| dir.join("povly-stream").join("overlay").join("presets"))
+	crate::infrastructure::paths::config_dir().map(|dir| dir.join("overlay").join("presets"))
 }
 
 /// Разобрать пресет из JSON (толерантно, урок патча 2026-12-22):

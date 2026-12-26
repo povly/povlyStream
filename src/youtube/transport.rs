@@ -80,6 +80,9 @@ impl RetryPolicy {
 	}
 }
 
+/// Лимит памяти дедупликации: последних N id сообщений (B7) — как у VK.
+const SEEN_IDS_CAP: usize = 512;
+
 /// Подключённое состояние: всё, что нужно poll-циклу.
 struct Connected {
 	/// Исходная цель — для повторного bootstrap при невалидном continuation.
@@ -93,6 +96,9 @@ struct Connected {
 	next_poll_at: Option<Instant>,
 	/// События разобранной страницы, ожидающие выдачи через `next_event`.
 	queue: VecDeque<ChatEvent>,
+	/// B7: недавно виденные id сообщений — дедуп пересекающейся истории
+	/// после re-bootstrap. Переживает re-bootstrap намеренно.
+	seen_ids: VecDeque<String>,
 	/// Подряд неудачных poll (временные ошибки): сброс при успехе,
 	/// teardown по бюджету `RetryPolicy`.
 	consecutive_poll_errors: u32,
@@ -146,10 +152,7 @@ impl YouTubeChatTransport {
 	/// Фабрика в Composition Root строит клиент один раз и переиспользует
 	/// его между попытками reconnect (клон дёшев — внутренний Arc).
 	pub fn build_http_client() -> Result<reqwest::Client, reqwest::Error> {
-		reqwest::Client::builder()
-			.user_agent(concat!("povly-stream/", env!("CARGO_PKG_VERSION")))
-			.timeout(Duration::from_secs(15))
-			.build()
+		crate::infrastructure::http::client_builder().build()
 	}
 
 	/// Клиент с UA приложения. Инфаллибельный (Task 12): при неудаче
@@ -255,12 +258,7 @@ impl YouTubeChatTransport {
 			return Ok(PollOutcome::InvalidContinuation);
 		};
 
-		let mut events = VecDeque::new();
-		for action in &chat.actions {
-			if let Some(event) = map_action(action, &state.video_id) {
-				events.push_back(event);
-			}
-		}
+		let events = page_events(&chat.actions, &state.video_id, &mut state.seen_ids);
 		tracing::debug!(
 			events = events.len(),
 			"[youtube.transport] страница разобрана"
@@ -363,14 +361,19 @@ fn map_action(action: &LiveChatAction, video_id: &str) -> Option<ChatEvent> {
 				continue;
 			};
 			let start = content.chars().count();
+			// B1: маркер отката — truncate принимает БАЙТЫ, а не символы;
+			// обратный отсчёт по символам ранил кириллицу (паника на границе).
+			let mark = content.len();
 			content.push_str(&placeholder);
 			let end = content.chars().count();
 			match NativeEmote::new(emoji.emoji_id.clone(), start, end) {
 				Ok(annotation) => native.push(annotation.with_url(url)),
 				Err(err) => {
 					tracing::warn!("[youtube.transport] аннотация эмодзи отбракована: {err}");
-					// Аннотации нет — заместителя оставляем текстом.
-					content.truncate(content.chars().count() - placeholder.chars().count());
+					// Аннотации нет — заместителя откатываем целиком: битый
+					// смайл не оставляем текстом (поведение исходного кода;
+					// комментарий ранее врал, описывая соседнюю ветку).
+					content.truncate(mark);
 				}
 			}
 		}
@@ -509,6 +512,45 @@ fn value_text(value: &serde_json::Value) -> String {
 		.unwrap_or_default()
 }
 
+/// Разобрать действия страницы в события с дедупликацией id (B7):
+/// начальный continuation после re-bootstrap отдаёт историю,
+/// пересекающуюся с уже выданной — повтор id отбрасывается. Вынесено
+/// из poll для юнит-тестов без сети.
+fn page_events(
+	actions: &[LiveChatAction],
+	video_id: &str,
+	seen: &mut VecDeque<String>,
+) -> VecDeque<ChatEvent> {
+	let mut events = VecDeque::new();
+	for action in actions {
+		if let Some(event) = map_action(action, video_id) {
+			if let ChatEvent::Message(message) = &event {
+				if let Some(id) = message.id() {
+					if !seen_new(seen, id) {
+						tracing::debug!(id = %id, "[youtube.transport] дубликат id — пропущен");
+						continue;
+					}
+				}
+			}
+			events.push_back(event);
+		}
+	}
+	events
+}
+
+/// B7: первый раз виден id — запомнить и вернуть true. Кольцевой
+/// буфер: переполнение выталкивает старейший (лимит памяти дедупа).
+fn seen_new(seen: &mut VecDeque<String>, id: &str) -> bool {
+	if seen.iter().any(|seen_id| seen_id == id) {
+		return false;
+	}
+	if seen.len() >= SEEN_IDS_CAP {
+		seen.pop_front();
+	}
+	seen.push_back(id.to_owned());
+	true
+}
+
 #[async_trait]
 impl ChatTransport for YouTubeChatTransport {
 	async fn connect(&mut self, channel: &str) -> Result<(), TransportError> {
@@ -544,6 +586,7 @@ impl ChatTransport for YouTubeChatTransport {
 			continuation: boot.continuation,
 			next_poll_at: None,
 			queue: VecDeque::new(),
+			seen_ids: VecDeque::new(),
 			consecutive_poll_errors: 0,
 			rebootstrap_streak: 0,
 			last_timeout_ms: 5000,
@@ -668,6 +711,7 @@ mod tests {
 
 	const CHAT_TEXT: &str = include_str!("tests/fixtures/chat-text.json");
 	const CHAT_EMOJI: &str = include_str!("tests/fixtures/chat-emoji.json");
+	const CHAT_EMOJI_BAD: &str = include_str!("tests/fixtures/chat-emoji-bad-annotation.json");
 	const CHAT_SUPERCHAT: &str = include_str!("tests/fixtures/chat-superchat.json");
 	const CHAT_STICKER: &str = include_str!("tests/fixtures/chat-sticker.json");
 	const CHAT_MEMBERSHIP: &str = include_str!("tests/fixtures/chat-membership.json");
@@ -700,6 +744,7 @@ mod tests {
 			continuation: "x".to_owned(),
 			next_poll_at: None,
 			queue: VecDeque::new(),
+			seen_ids: VecDeque::new(),
 			consecutive_poll_errors: 0,
 			rebootstrap_streak: 0,
 			last_timeout_ms: 5000,
@@ -742,6 +787,37 @@ mod tests {
 			Some("https://yt3.ggpht.com/big.png"),
 			"последний thumbnail — самый крупный"
 		);
+	}
+
+	#[test]
+	fn cyrillic_with_invalid_annotation_does_not_panic() {
+		// B1: кириллица + невалидная аннотация (пустой emojiId при живой
+		// картинке) — раньше паника «byte index is not a char boundary»,
+		// обрывавшая tokio-задачу связи.
+		let event = map_action(&parse_action(CHAT_EMOJI_BAD), "vid").expect("событие");
+		let ChatEvent::Message(message) = &event else {
+			panic!("ожидали Message");
+		};
+
+		assert_eq!(
+			message.text(),
+			"привет, чайник! конец",
+			"битая аннотация откатывается целиком (truncate по байтовому маркеру)"
+		);
+		assert!(message.emotes().is_empty(), "аннотация отбракована");
+	}
+
+	#[test]
+	fn repeated_id_after_rebootstrap_is_deduplicated() {
+		// B7: история после re-bootstrap пересекается с уже выданной —
+		// повтор строки с тем же id отбрасывается.
+		let action = parse_action(CHAT_EMOJI);
+		let mut seen = VecDeque::new();
+		let first = page_events(std::slice::from_ref(&action), "vid", &mut seen);
+		assert_eq!(first.len(), 1, "первый раз — событие выдаётся");
+		let second = page_events(std::slice::from_ref(&action), "vid", &mut seen);
+		assert!(second.is_empty(), "повтор id — дубликат отброшен");
+		assert_eq!(seen.len(), 1, "seen-set хранит один id");
 	}
 
 	#[test]

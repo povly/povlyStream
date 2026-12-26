@@ -46,7 +46,7 @@ pub struct ChatPrefs {
 }
 
 fn preference_path() -> Option<std::path::PathBuf> {
-	dirs::config_dir().map(|dir| dir.join("povly-stream").join(PREFERENCE_FILE))
+	crate::infrastructure::paths::config_dir().map(|dir| dir.join(PREFERENCE_FILE))
 }
 
 /// Толерантное чтение из файла: нет файла — дефолты (тихо, первый запуск),
@@ -113,9 +113,8 @@ pub fn save(prefs: &ChatPrefs) {
 }
 
 /// Снимок настроек чата, нужных рендеру строки сообщения (запрос
-/// 2026-12-22): ники для упоминаний и размер текста. Копия делается
-/// один раз на строку/окно — render остаётся чистой функцией от
-/// снапшотов.
+/// 2026-12-22): ники для упоминаний и размер текста. Снимается один раз
+/// на кадр (H1) — render остаётся чистой функцией от снапшотов.
 #[derive(Debug, Clone, Default)]
 pub struct ChatRenderPrefs {
 	/// Логины подключённых Twitch-каналов (фидбек 2026-12-22: «свой

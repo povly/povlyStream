@@ -1,0 +1,29 @@
+{
+  "addChatItemAction": {
+    "item": {
+      "liveChatTextMessageRenderer": {
+        "id": "msg-6",
+        "message": {
+          "runs": [
+            {"text": "привет, чайник!"},
+            {
+              "emoji": {
+                "emojiId": "",
+                "shortcuts": [":сломанный:"],
+                "image": {
+                  "thumbnails": [
+                    {"url": "https://yt3.ggpht.com/broken.png"}
+                  ]
+                },
+                "isCustomEmoji": true
+              },
+              "text": ":сломанный:"
+            },
+            {"text": " конец"}
+          ]
+        },
+        "authorName": {"simpleText": "Ломатель"}
+      }
+    }
+  }
+}

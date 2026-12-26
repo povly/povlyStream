@@ -239,9 +239,8 @@ impl KickRealtimeApi {
 
 	/// `None` — если TLS-бэкенд reqwest не поднялся: тогда только curl.
 	fn build_http() -> Option<reqwest::Client> {
-		reqwest::Client::builder()
+		crate::infrastructure::http::client_builder()
 			.user_agent(super::api::BROWSER_UA)
-			.timeout(std::time::Duration::from_secs(15))
 			.build()
 			.ok()
 	}

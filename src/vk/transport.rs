@@ -39,7 +39,10 @@ const API_BASE: &str = "https://api.live.vkvideo.ru/v1";
 const WS_URL: &str = "wss://pubsub.live.vkvideo.ru/connection/websocket?cf_protocol_version=v2";
 /// VK сверяет Origin с доменом веб-клиента.
 const ORIGIN: &str = "https://live.vkvideo.ru";
-/// Браузерный UA — без него REST отвечает 403 на части хостов (эмпирика Kick).
+/// Браузерный UA — без него REST отвечает 403 на части хостов (эмпирика
+/// Kick). Осознанное отличие от общего `BROWSER_UA` (Ф4.3): X11-вариант
+/// Chromium подделывает «рабочий стол Linux», а не Windows-браузер;
+/// на 403-поведение VK с общим UA не проверялось — НЕ менять без пробы.
 const BROWSER_UA: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 /// Половинка WS для отправки (connect/subscribe/pong) после `split()`.
@@ -58,6 +61,10 @@ type WsStream = futures::stream::SplitStream<
 /// (NAT timeout, тихий обрыв): обрываем связь, хаб переподключит
 /// с backoff.
 const INACTIVITY_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// Таймаут одного кадра в хендшейке (B3): молчащий сервер больше не
+/// вешает подключение навсегда (образец — kick).
+const HANDSHAKE_FRAME_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Исход чтения кадра с watchdog (Task 3).
 enum FrameOrTimeout {
@@ -92,6 +99,8 @@ struct Connected {
 	slug: String,
 	sink: WsSink,
 	stream: WsStream,
+	/// B4: публикации, пришедшие до ack подписки; раздаёт насос.
+	pending: VecDeque<serde_json::Value>,
 }
 
 /// Лимит памяти дедупликации: последних N id сообщений.
@@ -114,9 +123,8 @@ impl VkChatTransport {
 	/// (Task 12): при неудаче сборки клиент транспорт уходит в состояние
 	/// ошибки вместо паники в tokio-задаче связи.
 	pub fn new() -> Self {
-		match reqwest::Client::builder()
+		match crate::infrastructure::http::client_builder()
 			.user_agent(BROWSER_UA)
-			.timeout(Duration::from_secs(15))
 			.build()
 		{
 			Ok(http) => {
@@ -282,7 +290,7 @@ impl VkChatTransport {
 	async fn open_and_subscribe(
 		token: String,
 		ws_channel: &str,
-	) -> Result<(WsSink, WsStream), TransportError> {
+	) -> Result<(WsSink, WsStream, VecDeque<serde_json::Value>), TransportError> {
 		// Ключевой момент: Request::builder() вручную даёт запрос БЕЗ
 		// Sec-WebSocket-Key (tungstenite генерирует его только при
 		// конвертации из URI) → «Missing, duplicated or incorrect header
@@ -301,6 +309,7 @@ impl VkChatTransport {
 			TransportError::Connection(format!("ws: {err}"))
 		})?;
 		let (mut sink, mut stream) = ws.split();
+		let mut pending: VecDeque<serde_json::Value> = VecDeque::new();
 
 		let connect_frame = serde_json::json!({
 			"connect": {"token": token, "name": "js"},
@@ -314,7 +323,14 @@ impl VkChatTransport {
 			})?;
 
 		// Ждём ответ connect (id 1), попутно отвечая на ping {} → {}.
-		wait_method_reply(&mut sink, &mut stream, 1).await?;
+		wait_method_reply(
+			&mut sink,
+			&mut stream,
+			1,
+			&mut pending,
+			HANDSHAKE_FRAME_TIMEOUT,
+		)
+		.await?;
 
 		let subscribe = serde_json::json!({
 			"subscribe": {"channel": format!("public-chat:{ws_channel}")},
@@ -326,7 +342,14 @@ impl VkChatTransport {
 				tracing::error!("[vk.connect] subscribe не отправился: {err}");
 				TransportError::Connection(format!("ws subscribe: {err}"))
 			})?;
-		wait_method_reply(&mut sink, &mut stream, 2).await?;
+		wait_method_reply(
+			&mut sink,
+			&mut stream,
+			2,
+			&mut pending,
+			HANDSHAKE_FRAME_TIMEOUT,
+		)
+		.await?;
 
 		// Task 14: публичный фид статуса стрима (stream_online_status:
 		// isOnline, viewers) — источник live-статуса вкладки.
@@ -340,13 +363,21 @@ impl VkChatTransport {
 				tracing::error!("[vk.connect] subscribe channel-info не отправился: {err}");
 				TransportError::Connection(format!("ws subscribe: {err}"))
 			})?;
-		if let Err(err) = wait_method_reply(&mut sink, &mut stream, 3).await {
+		if let Err(err) = wait_method_reply(
+			&mut sink,
+			&mut stream,
+			3,
+			&mut pending,
+			HANDSHAKE_FRAME_TIMEOUT,
+		)
+		.await
+		{
 			// channel-info публичен, но его отсутствие не должно валить чат.
 			tracing::warn!("[vk.connect] подписка channel-info не подтверждена (чат живёт): {err}");
 		}
 
 		tracing::info!(ws_channel = %ws_channel, "[vk.connect] подписки public-chat + channel-info отправлены");
-		Ok((sink, stream))
+		Ok((sink, stream, pending))
 	}
 
 	/// Разбор кадра события (`push.pub.data`) → `ChatEvent`; `None` — кадр
@@ -472,18 +503,40 @@ impl VkChatTransport {
 }
 
 /// Читает кадры до ответа метода с данным `id`; `{}` — pong.
-/// Ответ с `error` — смена контракта/отказ: Connection-ошибка.
-async fn wait_method_reply(
-	sink: &mut WsSink,
-	stream: &mut WsStream,
+/// Публикации до ack (чат публикует раньше подтверждения подписки)
+/// буферизуются в `pending` (B4) — раньше выбрасывались. Кадр читается
+/// с таймаутом (B3): молчащий сервер даёт Err вместо вечного
+/// «подключается…». Ответ с `error` — смена контракта: Connection-ошибка.
+async fn wait_method_reply<Si, St>(
+	sink: &mut Si,
+	stream: &mut St,
 	id: u64,
-) -> Result<(), TransportError> {
+	pending: &mut VecDeque<serde_json::Value>,
+	frame_timeout: Duration,
+) -> Result<(), TransportError>
+where
+	Si: futures::Sink<WsMessage> + Unpin,
+	St: futures::Stream<Item = Result<WsMessage, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
 	loop {
-		let Some(frame) = stream.next().await else {
-			tracing::error!("[vk.connect] поток WS закрыт до ответа метода {id}");
-			return Err(TransportError::Connection(format!(
-				"ws: поток закрыт до ответа {id}"
-			)));
+		let frame = match tokio::time::timeout(frame_timeout, stream.next()).await {
+			Ok(Some(frame)) => frame,
+			Ok(None) => {
+				tracing::error!("[vk.connect] поток WS закрыт до ответа метода {id}");
+				return Err(TransportError::Connection(format!(
+					"ws: поток закрыт до ответа {id}"
+				)));
+			}
+			Err(_elapsed) => {
+				tracing::error!(
+					id,
+					timeout = ?frame_timeout,
+					"[vk.connect] таймаут кадра в хендшейке"
+				);
+				return Err(TransportError::Connection(format!(
+					"ws: таймаут ответа {id}"
+				)));
+			}
 		};
 		let WsMessage::Text(text) = frame.map_err(|err| {
 			tracing::error!("[vk.connect] обрыв WS при ожидании ответа {id}: {err}");
@@ -511,6 +564,16 @@ async fn wait_method_reply(
 				)));
 			}
 			return Ok(());
+		}
+		// B4: публикация до нужного ответа — в буфер; раздача после
+		// подписки, в насосе. Раньше кадр выбрасывался.
+		if value.pointer("/push/pub").is_some() {
+			tracing::debug!(
+				buffered = pending.len() + 1,
+				"[vk.connect] публикация до ack — отложена"
+			);
+			pending.push_back(value);
+			continue;
 		}
 		tracing::debug!(frame = %text, "[vk.connect] кадр до нужного ответа — пропущен");
 	}
@@ -772,6 +835,7 @@ fn badge_image(image: Option<&VkImage>, title: &str) -> Option<BadgeImage> {
 		return None;
 	}
 	Some(BadgeImage {
+		cache_id: crate::chat::models::badge_cache_id(&url),
 		url,
 		title: title.to_owned(),
 	})
@@ -1253,12 +1317,13 @@ impl ChatTransport for VkChatTransport {
 		}
 		let ws_channel = self.blog_ws_channel(&slug).await?;
 		let token = self.ws_connect_token().await?;
-		let (sink, stream) = Self::open_and_subscribe(token, &ws_channel).await?;
+		let (sink, stream, pending) = Self::open_and_subscribe(token, &ws_channel).await?;
 
 		self.connected = Some(Connected {
 			slug: slug.clone(),
 			sink,
 			stream,
+			pending,
 		});
 		tracing::info!(slug = %slug, "[vk.connect] подключено (чтение анонимно)");
 		Ok(())
@@ -1286,6 +1351,18 @@ impl ChatTransport for VkChatTransport {
 			// Локальная копия slug: seen_new (&mut self) в arm'ах дедупа не
 			// должен пересекаться с заимствованием state.
 			let slug = state.slug.clone();
+
+			// B4: раздача публикаций, отложенных до ack подписки.
+			if let Some(frame) = state.pending.pop_front() {
+				if let Some(event) = frame.pointer("/push/pub/data") {
+					if let Some(chat_event) = self.handle_event(event, &slug) {
+						return Some(chat_event);
+					}
+				} else {
+					tracing::debug!("[vk.transport] отложенный кадр без push.pub.data — пропущен");
+				}
+				continue;
+			}
 
 			// Task 3: watchdog неактивности — тишина дольше порога считается
 			// мёртвым соединением; обрыв вернёт None → хаб переподключит с backoff.
@@ -2148,5 +2225,105 @@ mod tests {
 			next_frame_with_watchdog(&mut stream, Duration::from_secs(1)).await,
 			FrameOrTimeout::Closed
 		));
+	}
+
+	/// Пустая раковина: в тестах хендшейка пинги не ходят, кадры никуда
+	/// не отправляются — достаточна no-op реализация Sink.
+	struct NullSink;
+	impl futures::Sink<WsMessage> for NullSink {
+		type Error = tokio_tungstenite::tungstenite::Error;
+
+		fn poll_ready(
+			self: std::pin::Pin<&mut Self>,
+			_: &mut std::task::Context<'_>,
+		) -> std::task::Poll<Result<(), Self::Error>> {
+			std::task::Poll::Ready(Ok(()))
+		}
+		fn start_send(self: std::pin::Pin<&mut Self>, _: WsMessage) -> Result<(), Self::Error> {
+			Ok(())
+		}
+		fn poll_flush(
+			self: std::pin::Pin<&mut Self>,
+			_: &mut std::task::Context<'_>,
+		) -> std::task::Poll<Result<(), Self::Error>> {
+			std::task::Poll::Ready(Ok(()))
+		}
+		fn poll_close(
+			self: std::pin::Pin<&mut Self>,
+			_: &mut std::task::Context<'_>,
+		) -> std::task::Poll<Result<(), Self::Error>> {
+			std::task::Poll::Ready(Ok(()))
+		}
+	}
+
+	#[tokio::test]
+	async fn publications_before_reply_are_buffered() {
+		// B4: публикация чата между subscribe и его ack не теряется —
+		// буферизуется и раздаётся насосом после подписки.
+		let publication = serde_json::json!({
+			"push": {
+				"pub": {
+					"channel": "public-chat:123",
+					"data": {
+						"type": "message",
+						"id": "42",
+						"author": { "id": 1, "nick": "viewer" },
+						"textData": [{ "text": { "content": "до ack" } }]
+					}
+				}
+			}
+		})
+		.to_string();
+		let reply = serde_json::json!({ "id": 2, "subscribe": {} }).to_string();
+		let mut stream = futures::stream::iter(vec![
+			Ok(WsMessage::text(publication)),
+			Ok(WsMessage::text(reply)),
+		]);
+		let mut pending: VecDeque<serde_json::Value> = VecDeque::new();
+		let mut sink = NullSink;
+
+		wait_method_reply(
+			&mut sink,
+			&mut stream,
+			2,
+			&mut pending,
+			Duration::from_secs(1),
+		)
+		.await
+		.expect("ack подписки");
+
+		assert_eq!(pending.len(), 1, "публикация до ack — в буфере");
+		let event = pending.front().expect("буфер не пуст");
+		assert_eq!(
+			event
+				.pointer("/push/pub/data/type")
+				.and_then(|v| v.as_str()),
+			Some("message"),
+			"буфер хранит целый кадр — насос достанет push.pub/data"
+		);
+	}
+
+	#[tokio::test]
+	async fn silent_handshake_times_out() {
+		// B3: молчащий сокет в хендшейке — Err за таймаут, а не вечное
+		// «подключается…» (реконнект хаба не срабатывал).
+		let mut stream =
+			futures::stream::pending::<Result<WsMessage, tokio_tungstenite::tungstenite::Error>>();
+		let mut pending: VecDeque<serde_json::Value> = VecDeque::new();
+		let mut sink = NullSink;
+		let started = std::time::Instant::now();
+
+		let err = wait_method_reply(
+			&mut sink,
+			&mut stream,
+			1,
+			&mut pending,
+			Duration::from_millis(50),
+		)
+		.await
+		.unwrap_err();
+		assert!(matches!(err, TransportError::Connection(_)));
+		assert!(started.elapsed() < Duration::from_secs(2), "не висим");
+		assert!(pending.is_empty(), "молчание ничего не буферизует");
 	}
 }

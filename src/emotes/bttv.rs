@@ -9,11 +9,10 @@
 //! Битые записи (пустой код/id) пропускаются с WARN: один кривой
 //! смайл не должен ронять весь набор.
 
-use std::time::Duration;
-
 use async_trait::async_trait;
 use serde::Deserialize;
 
+use crate::emotes::http_util;
 use crate::emotes::models::{Emote, EmoteError, EmoteScope, EmoteSet, Provider};
 use crate::emotes::provider::EmoteProvider;
 
@@ -53,9 +52,7 @@ impl BttvProvider {
 	/// `with_client` из Composition Root; конструктор — паттерн порта).
 	#[allow(dead_code)]
 	pub fn new() -> Result<Self, EmoteError> {
-		let http = reqwest::Client::builder()
-			.user_agent(concat!("povly-stream/", env!("CARGO_PKG_VERSION")))
-			.timeout(Duration::from_secs(15))
+		let http = crate::infrastructure::http::client_builder()
 			.build()
 			.map_err(|err| {
 				tracing::error!(%err, "[emotes.bttv] не удалось собрать reqwest::Client");
@@ -67,59 +64,6 @@ impl BttvProvider {
 	/// Подменить HTTP-клиент (переиспользование, тесты).
 	pub fn with_client(http: reqwest::Client) -> Self {
 		Self { http }
-	}
-
-	/// GET → JSON; HTTP 404 — «канала нет у провайдера»: `Ok(None)` без
-	/// ERROR. Пустой набор кешируется как любой другой — иначе 404
-	/// спамил ERROR и дёргал сеть на каждое сообщение канала
-	/// (репорт 2026-12-24: канал без BTTV/FFZ смайлов).
-	async fn fetch_json_optional<T: serde::de::DeserializeOwned>(
-		&self,
-		url: &str,
-	) -> Result<Option<T>, EmoteError> {
-		let response = self.http.get(url).send().await.map_err(|err| {
-			tracing::error!(url, %err, "[emotes.bttv] HTTP-ошибка запроса");
-			EmoteError::Provider(format!("BTTV {url}: {err}"))
-		})?;
-		if response.status() == reqwest::StatusCode::NOT_FOUND {
-			tracing::info!(url, "[emotes.bttv] 404 — канала нет, пустой набор");
-			return Ok(None);
-		}
-		let response = response.error_for_status().map_err(|err| {
-			tracing::error!(url, %err, "[emotes.bttv] HTTP-статус не 2xx");
-			EmoteError::Provider(format!("BTTV {url}: {err}"))
-		})?;
-
-		let json = response.json::<T>().await.map_err(|err| {
-			tracing::error!(url, %err, "[emotes.bttv] не удалось разобрать JSON");
-			EmoteError::Provider(format!("BTTV {url}: {err}"))
-		})?;
-		Ok(Some(json))
-	}
-
-	/// GET → проверка статуса → JSON. HTTP и десериализация
-	/// логируются ERROR (требования задачи) и возвращаются как
-	/// `EmoteError::Provider`.
-	async fn fetch_json<T: serde::de::DeserializeOwned>(&self, url: &str) -> Result<T, EmoteError> {
-		let response = self
-			.http
-			.get(url)
-			.send()
-			.await
-			.map_err(|err| {
-				tracing::error!(url, %err, "[emotes.bttv] HTTP-ошибка запроса");
-				EmoteError::Provider(format!("BTTV {url}: {err}"))
-			})?
-			.error_for_status()
-			.map_err(|err| {
-				tracing::error!(url, %err, "[emotes.bttv] HTTP-статус не 2xx");
-				EmoteError::Provider(format!("BTTV {url}: {err}"))
-			})?;
-
-		response.json::<T>().await.map_err(|err| {
-			tracing::error!(url, %err, "[emotes.bttv] не удалось разобрать JSON");
-			EmoteError::Provider(format!("BTTV {url}: {err}"))
-		})
 	}
 }
 
@@ -170,7 +114,8 @@ impl EmoteProvider for BttvProvider {
 		let url = format!("{API_BASE}/cached/emotes/global");
 		tracing::debug!("[emotes.bttv] запрос глобального набора");
 
-		let emotes: Vec<ApiEmote> = self.fetch_json(&url).await?;
+		let emotes: Vec<ApiEmote> =
+			http_util::get_json(&self.http, "emotes.bttv", "BTTV", &url).await?;
 		let mapped = map_emotes(&emotes);
 
 		if mapped.is_empty() {
@@ -192,7 +137,9 @@ impl EmoteProvider for BttvProvider {
 			"[emotes.bttv] запрос набора канала"
 		);
 
-		let user: ApiUser = self.fetch_json_optional(&url).await?.unwrap_or_default();
+		let user: ApiUser = http_util::get_json_optional(&self.http, "emotes.bttv", "BTTV", &url)
+			.await?
+			.unwrap_or_default();
 		let mapped = map_user_response(&user);
 
 		if mapped.is_empty() {

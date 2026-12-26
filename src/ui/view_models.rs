@@ -130,7 +130,19 @@ pub fn dedupe_history(
 /// или отображаемом имени. Эвристика только для метки 🤖, не для
 /// логики. Чистая функция — тесты ниже.
 pub fn is_bot_author(login: &str, display: &str) -> bool {
-	login.to_lowercase().contains("bot") || display.to_lowercase().contains("bot")
+	// H7: без to_lowercase — 2 аллокации на строку на кадр; ASCII «bot»
+	// ищем по байтам с приведением регистра (байты UTF-8 вне ASCII ≥
+	// 0x80 и совпасть с "bot" не могут — срезы безопасны).
+	contains_bot_ascii(login) || contains_bot_ascii(display)
+}
+
+/// Регистронезависимый поиск ASCII «bot» без аллокаций.
+fn contains_bot_ascii(s: &str) -> bool {
+	s.as_bytes().windows(3).any(|w| {
+		w[0].to_ascii_lowercase() == b'b'
+			&& w[1].to_ascii_lowercase() == b'o'
+			&& w[2].to_ascii_lowercase() == b't'
+	})
 }
 
 /// Видима ли строка в чате (запрос 2026-12-24 «не показывать бота»):
@@ -173,6 +185,7 @@ mod tests {
 			author_login: login.to_owned(),
 			author_id: id.map(|s| s.to_owned()),
 			color: None,
+			nick_color: None,
 			text: "текст".to_owned(),
 			native_emotes: Vec::new(),
 			segments: Vec::new(),

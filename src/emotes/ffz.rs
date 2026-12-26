@@ -11,11 +11,11 @@
 //! Битые записи (пустой код/id) пропускаются с WARN.
 
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 use async_trait::async_trait;
 use serde::Deserialize;
 
+use crate::emotes::http_util;
 use crate::emotes::models::{Emote, EmoteError, EmoteScope, EmoteSet, Provider};
 use crate::emotes::provider::EmoteProvider;
 
@@ -66,9 +66,7 @@ impl FfzProvider {
 	/// `with_client` из Composition Root; конструктор — паттерн порта).
 	#[allow(dead_code)]
 	pub fn new() -> Result<Self, EmoteError> {
-		let http = reqwest::Client::builder()
-			.user_agent(concat!("povly-stream/", env!("CARGO_PKG_VERSION")))
-			.timeout(Duration::from_secs(15))
+		let http = crate::infrastructure::http::client_builder()
 			.build()
 			.map_err(|err| {
 				tracing::error!(%err, "[emotes.ffz] не удалось собрать reqwest::Client");
@@ -80,56 +78,6 @@ impl FfzProvider {
 	/// Подменить HTTP-клиент (переиспользование, тесты).
 	pub fn with_client(http: reqwest::Client) -> Self {
 		Self { http }
-	}
-
-	/// GET → JSON; HTTP 404 — «канала нет у провайдера»: `Ok(None)` без
-	/// ERROR (пустой набор кешируется — сеть не дёргается на каждое
-	/// сообщение канала, репорт 2026-12-24).
-	async fn fetch_json_optional<T: serde::de::DeserializeOwned>(
-		&self,
-		url: &str,
-	) -> Result<Option<T>, EmoteError> {
-		let response = self.http.get(url).send().await.map_err(|err| {
-			tracing::error!(url, %err, "[emotes.ffz] HTTP-ошибка запроса");
-			EmoteError::Provider(format!("FFZ {url}: {err}"))
-		})?;
-		if response.status() == reqwest::StatusCode::NOT_FOUND {
-			tracing::info!(url, "[emotes.ffz] 404 — канала нет, пустой набор");
-			return Ok(None);
-		}
-		let response = response.error_for_status().map_err(|err| {
-			tracing::error!(url, %err, "[emotes.ffz] HTTP-статус не 2xx");
-			EmoteError::Provider(format!("FFZ {url}: {err}"))
-		})?;
-
-		let json = response.json::<T>().await.map_err(|err| {
-			tracing::error!(url, %err, "[emotes.ffz] не удалось разобрать JSON");
-			EmoteError::Provider(format!("FFZ {url}: {err}"))
-		})?;
-		Ok(Some(json))
-	}
-
-	/// GET → проверка статуса → JSON (ERROR + `EmoteError::Provider`).
-	async fn fetch_json<T: serde::de::DeserializeOwned>(&self, url: &str) -> Result<T, EmoteError> {
-		let response = self
-			.http
-			.get(url)
-			.send()
-			.await
-			.map_err(|err| {
-				tracing::error!(url, %err, "[emotes.ffz] HTTP-ошибка запроса");
-				EmoteError::Provider(format!("FFZ {url}: {err}"))
-			})?
-			.error_for_status()
-			.map_err(|err| {
-				tracing::error!(url, %err, "[emotes.ffz] HTTP-статус не 2xx");
-				EmoteError::Provider(format!("FFZ {url}: {err}"))
-			})?;
-
-		response.json::<T>().await.map_err(|err| {
-			tracing::error!(url, %err, "[emotes.ffz] не удалось разобрать JSON");
-			EmoteError::Provider(format!("FFZ {url}: {err}"))
-		})
 	}
 }
 
@@ -206,7 +154,7 @@ impl EmoteProvider for FfzProvider {
 		let url = format!("{API_BASE}/set/global");
 		tracing::debug!("[emotes.ffz] запрос глобального набора");
 
-		let sets: ApiSets = self.fetch_json(&url).await?;
+		let sets: ApiSets = http_util::get_json(&self.http, "emotes.ffz", "FFZ", &url).await?;
 		let mapped = map_sets(&sets);
 
 		if mapped.is_empty() {
@@ -228,7 +176,9 @@ impl EmoteProvider for FfzProvider {
 			"[emotes.ffz] запрос набора канала"
 		);
 
-		let sets: ApiSets = self.fetch_json_optional(&url).await?.unwrap_or_default();
+		let sets: ApiSets = http_util::get_json_optional(&self.http, "emotes.ffz", "FFZ", &url)
+			.await?
+			.unwrap_or_default();
 		let mapped = map_sets(&sets);
 
 		if mapped.is_empty() {

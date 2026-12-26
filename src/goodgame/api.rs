@@ -14,7 +14,8 @@ use std::time::Duration;
 use thiserror::Error;
 
 /// Браузерный UA (эмпирика kick/vk: часть хостов режет не-браузерных клиентов).
-const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+// Ф4.3: единая браузерная UA — реэкспорт из infrastructure::http.
+use crate::infrastructure::http::BROWSER_UA;
 
 /// Таймаут REST-запроса резолва.
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -41,7 +42,7 @@ pub struct GoodGameApi {
 impl GoodGameApi {
 	/// Сборка клиента с UA и таймаутом; ошибка — наружу (Task 12: не паника).
 	pub fn new() -> Result<Self, GoodGameError> {
-		let http = reqwest::Client::builder()
+		let http = crate::infrastructure::http::client_builder()
 			.user_agent(BROWSER_UA)
 			.timeout(RESOLVE_TIMEOUT)
 			.build()

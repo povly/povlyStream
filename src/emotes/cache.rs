@@ -77,7 +77,7 @@ impl Default for EmoteCache {
 impl EmoteCache {
 	/// Кеш с TTL по умолчанию и диском в `<cache_dir()/povly-stream/emotes>`.
 	pub fn new() -> Self {
-		let disk_root = dirs::cache_dir().map(|dir| dir.join("povly-stream").join("emotes"));
+		let disk_root = crate::infrastructure::paths::cache_dir().map(|dir| dir.join("emotes"));
 		match &disk_root {
 			Some(root) => tracing::debug!(
 				root = %root.display(),

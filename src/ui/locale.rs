@@ -24,12 +24,27 @@ fn default_language() -> String {
 }
 
 fn preference_path() -> Option<PathBuf> {
-	dirs::config_dir().map(|dir| dir.join("povly-stream").join(PREFERENCE_FILE))
+	crate::infrastructure::paths::config_dir().map(|dir| dir.join(PREFERENCE_FILE))
 }
 
-/// Текущий язык интерфейса (локаль rust-i18n).
-pub fn current() -> String {
-	rust_i18n::locale().to_string()
+/// Текущий язык интерфейса (H7: кешированная &'static str —
+/// rust_i18n::locale() аллоцирует String на каждый вызов, а current
+/// зовётся из render на каждый кадр). Обновляется в set_locale.
+static CURRENT_LOCALE: std::sync::Mutex<&'static str> = std::sync::Mutex::new("en");
+
+pub fn current() -> &'static str {
+	*CURRENT_LOCALE
+		.lock()
+		.unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// После rust_i18n::set_locale — синхронизировать кеш (утечка строки
+/// ограничена редкими переключениями EN⇄RU).
+fn refresh_locale_cache(lang: &str) {
+	let leaked: &'static str = Box::leak(lang.to_owned().into_boxed_str());
+	*CURRENT_LOCALE
+		.lock()
+		.unwrap_or_else(std::sync::PoisonError::into_inner) = leaked;
 }
 
 /// Восстановить сохранённый язык при старте (до открытия окон).
@@ -44,6 +59,7 @@ pub fn restore() {
 	match serde_json::from_str::<LanguagePreference>(&body) {
 		Ok(pref) => {
 			rust_i18n::set_locale(&pref.language);
+			refresh_locale_cache(&pref.language);
 			tracing::info!("[ui.locale] язык восстановлен: {}", pref.language);
 		}
 		Err(err) => tracing::warn!("[ui.locale] разбор language.json: {err}"),
@@ -53,6 +69,7 @@ pub fn restore() {
 /// Применить язык на лету: set_locale + refresh всех окон + сохранение.
 pub fn apply(lang: &str, cx: &mut App) {
 	rust_i18n::set_locale(lang);
+	refresh_locale_cache(lang);
 	save(lang);
 	for handle in cx.windows() {
 		let _ = handle.update(cx, |_, window, _| window.refresh());

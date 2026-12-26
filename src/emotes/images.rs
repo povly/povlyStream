@@ -15,7 +15,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::emotes::models::{EmoteError, Provider};
@@ -45,7 +45,7 @@ pub const DISK_CACHE_LIMIT: u64 = 512 * 1024 * 1024;
 /// (Plan Task 7: превью берёт реальные смайлы из кеша, запрос
 /// 2026-12-24). `None` — cache_dir недоступен.
 pub fn root_dir() -> Option<PathBuf> {
-	dirs::cache_dir().map(|dir| dir.join("povly-stream").join("images"))
+	crate::infrastructure::paths::cache_dir().map(|dir| dir.join("images"))
 }
 
 /// Файл кеша для чистки (Task 9): путь, размер, время модификации.
@@ -110,7 +110,10 @@ struct FailureState {
 pub struct ImageCache {
 	root: PathBuf,
 	http: reqwest::Client,
-	in_flight: Mutex<HashSet<String>>,
+	in_flight: Arc<Mutex<HashSet<String>>>,
+	/// H2: пути, чьё существование уже подтверждено — stat на кадр
+	/// заменяется lookup'ом по множеству. Инвалидация — evict_disk.
+	known: Mutex<HashSet<PathBuf>>,
 	failures: Mutex<HashMap<String, FailureState>>,
 	/// Стартовая задержка backoff (инъекция для тестов; прод — RETRY_INITIAL).
 	retry_initial: Duration,
@@ -119,13 +122,14 @@ pub struct ImageCache {
 impl ImageCache {
 	/// Кеш с каталогом `<cache_dir()>/povly-stream/images`.
 	pub fn new(http: reqwest::Client) -> Self {
-		let root = dirs::cache_dir()
-			.map(|dir| dir.join("povly-stream").join("images"))
+		let root = crate::infrastructure::paths::cache_dir()
+			.map(|dir| dir.join("images"))
 			.unwrap_or_else(std::env::temp_dir);
 		Self {
 			root,
 			http,
-			in_flight: Mutex::new(HashSet::new()),
+			in_flight: Arc::new(Mutex::new(HashSet::new())),
+			known: Mutex::new(HashSet::new()),
 			failures: Mutex::new(HashMap::new()),
 			retry_initial: RETRY_INITIAL,
 		}
@@ -153,13 +157,51 @@ pub enum ImageRequest {
 	Pending,
 }
 
+/// B6: RAII-гвард полёта загрузки. Drop снимает URL из in_flight: гвард
+/// уезжает в задачу-загрузчик, поэтому паника, отмена будущего или любой
+/// досрочный drop больше не оставляют URL «в полёте навсегда» (вечный
+/// скелетон вместо картинки). `Arc` внутри — гвард статичен и живёт
+/// дольше заимствований кеша.
+pub struct InFlightGuard {
+	in_flight: Arc<Mutex<HashSet<String>>>,
+	url: String,
+}
+
+impl Drop for InFlightGuard {
+	fn drop(&mut self) {
+		let removed = self
+			.in_flight
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.remove(&self.url);
+		if removed {
+			tracing::debug!(url = %self.url, "[emotes.images] in-flight снят деструктором");
+		}
+	}
+}
+
 impl ImageCache {
 	/// Запрос картинки: `Ready` — файл на диске; `Started` — URL взят в
-	/// полёт этим вызовом (загрузку спавнит вызывающий); `Pending` —
-	/// уже летит или в окне backoff (ничего не делаем).
-	pub fn request(&self, url: &str, path: &Path) -> ImageRequest {
+	/// полёт этим вызовом (загрузку спавнит вызывающий, гвард обязан
+	/// доехать до задачи); `Pending` — уже летит или в окне backoff.
+	/// Гвард (`Some` только при `Started`) снимает in-flight в Drop (B6).
+	pub fn request(&self, url: &str, path: &Path) -> (ImageRequest, Option<InFlightGuard>) {
+		// H2: сначала кеш известных путей — stat на каждый смайл/бейдж
+		// на каждый кадр был лишним syscall'ом.
+		if self
+			.known
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.contains(path)
+		{
+			return (ImageRequest::Ready, None);
+		}
 		if path.exists() {
-			return ImageRequest::Ready;
+			self.known
+				.lock()
+				.unwrap_or_else(PoisonError::into_inner)
+				.insert(path.to_owned());
+			return (ImageRequest::Ready, None);
 		}
 		{
 			// Task 6: URL в окне backoff — попытку не начинаем (рендер
@@ -169,7 +211,7 @@ impl ImageCache {
 				.get(url)
 				.is_some_and(|state| Instant::now() < state.next_at)
 			{
-				return ImageRequest::Pending;
+				return (ImageRequest::Pending, None);
 			}
 		}
 		if self
@@ -178,10 +220,16 @@ impl ImageCache {
 			.unwrap_or_else(PoisonError::into_inner)
 			.insert(url.to_owned())
 		{
-			ImageRequest::Started
+			(
+				ImageRequest::Started,
+				Some(InFlightGuard {
+					in_flight: Arc::clone(&self.in_flight),
+					url: url.to_owned(),
+				}),
+			)
 		} else {
 			// Уже в полёте (позвали из соседнего экземпляра смайла/кадра).
-			ImageRequest::Pending
+			(ImageRequest::Pending, None)
 		}
 	}
 
@@ -220,6 +268,11 @@ impl ImageCache {
 			if fs::remove_file(&path).is_ok() {
 				removed += 1;
 				removed_bytes += size;
+				// H2: инвалидация кеша известных путей.
+				self.known
+					.lock()
+					.unwrap_or_else(PoisonError::into_inner)
+					.remove(&path);
 			}
 		}
 		if removed > 0 {
@@ -311,7 +364,15 @@ impl ImageCache {
 		loop {
 			attempt += 1;
 			match self.download_once(url, &path).await {
-				Ok(()) => return Ok(()),
+				Ok(()) => {
+					// H2: файл на диске — путь в кеш известных, кадры
+					// больше не делают stat по нему.
+					self.known
+						.lock()
+						.unwrap_or_else(PoisonError::into_inner)
+						.insert(path.clone());
+					return Ok(());
+				}
 				Err((err, transient)) if transient && attempt < ATTEMPTS => {
 					tracing::debug!(
 						attempt,
@@ -450,7 +511,8 @@ mod tests {
 		let cache = ImageCache {
 			root: root.clone(),
 			http: cache.http,
-			in_flight: Mutex::new(HashSet::new()),
+			in_flight: Arc::new(Mutex::new(HashSet::new())),
+			known: Mutex::new(HashSet::new()),
 			failures: Mutex::new(HashMap::new()),
 			retry_initial: RETRY_INITIAL,
 		};
@@ -459,19 +521,107 @@ mod tests {
 		let url = "https://cdn.test/xyz-2x.png";
 
 		// Первый вызов: файла нет → Started, URL встал в полёт.
-		assert_eq!(cache.request(url, &path), ImageRequest::Started);
+		let (request, guard) = cache.request(url, &path);
+		assert_eq!(request, ImageRequest::Started);
+		assert!(guard.is_some(), "Started даёт гвард");
 		// Второй: тот же URL уже в полёте → Pending (дубликата нет).
-		assert_eq!(cache.request(url, &path), ImageRequest::Pending);
+		let (second, second_guard) = cache.request(url, &path);
+		assert_eq!(second, ImageRequest::Pending);
+		assert!(second_guard.is_none(), "Pending без гварда");
 		assert!(cache.in_flight.lock().unwrap().contains(url));
 
 		// Файл появился → Ready независимо от in-flight.
 		fs::create_dir_all(path.parent().unwrap()).unwrap();
 		fs::write(&path, b"png").unwrap();
-		assert_eq!(cache.request(url, &path), ImageRequest::Ready);
+		let (third, _) = cache.request(url, &path);
+		assert_eq!(third, ImageRequest::Ready);
 
 		cache.mark_done(url);
 		assert!(!cache.in_flight.lock().unwrap().contains(url));
+		drop(guard);
 
+		let _ = fs::remove_dir_all(&root);
+	}
+
+	#[test]
+	fn in_flight_guard_releases_on_task_panic() {
+		// B6: паника задачи между request и mark_done/mark_failed — гвард
+		// снимает URL деструктором, повторная загрузка возможна.
+		let cache = ImageCache {
+			root: std::env::temp_dir().clone(),
+			http: reqwest::Client::new(),
+			in_flight: Arc::new(Mutex::new(HashSet::new())),
+			known: Mutex::new(HashSet::new()),
+			failures: Mutex::new(HashMap::new()),
+			retry_initial: RETRY_INITIAL,
+		};
+		let url = "https://cdn.test/panicked.png";
+		let path = cache.path_for(Provider::Bttv, "panicked", 2, "png");
+
+		let (request, guard) = cache.request(url, &path);
+		assert_eq!(request, ImageRequest::Started);
+		let guard = guard.expect("Started даёт гвард");
+
+		// Задача-загрузчик паникует: гвард разматывается вместе с ней.
+		let prev_hook = std::panic::take_hook();
+		std::panic::set_hook(Box::new(|_| {}));
+		let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+			let _owned = guard;
+			panic!("задача загрузки упала");
+		}));
+		std::panic::set_hook(prev_hook);
+		assert!(panicked.is_err(), "паника воспроизведена");
+
+		assert!(
+			!cache.in_flight.lock().unwrap().contains(url),
+			"URL снят деструктором гварда"
+		);
+		let (retry, retry_guard) = cache.request(url, &path);
+		assert_eq!(retry, ImageRequest::Started, "повторная загрузка возможна");
+		drop(retry_guard);
+	}
+
+	#[test]
+	fn known_paths_skip_stat_and_evict_invalidates() {
+		// H2: существование пути кешируется (stat один раз), evict_disk
+		// инвалидирует удалённые пути — request снова ходит на диск.
+		let root = std::env::temp_dir().join(format!(
+			"povly-images-known-{}-{}",
+			std::process::id(),
+			std::time::SystemTime::now()
+				.duration_since(std::time::UNIX_EPOCH)
+				.map(|d| d.as_nanos())
+				.unwrap_or(0)
+		));
+		let cache = ImageCache {
+			root: root.clone(),
+			http: reqwest::Client::new(),
+			in_flight: Arc::new(Mutex::new(HashSet::new())),
+			known: Mutex::new(HashSet::new()),
+			failures: Mutex::new(HashMap::new()),
+			retry_initial: RETRY_INITIAL,
+		};
+		let url = "https://cdn.test/known-2x.png";
+		let path = cache.path_for(Provider::Ffz, "known", 2, "png");
+		fs::create_dir_all(path.parent().unwrap()).unwrap();
+		fs::write(&path, b"png").unwrap();
+
+		// Первый запрос: файл есть → Ready, путь в кеш известных.
+		assert!(matches!(
+			cache.request(url, &path),
+			(ImageRequest::Ready, None)
+		));
+		assert_eq!(cache.known.lock().unwrap().len(), 1);
+
+		// evict_disk с лимитом 0 удаляет файл и инвалидирует путь.
+		cache.evict_disk(0);
+		assert!(!path.exists(), "файл вытеснен");
+		assert!(cache.known.lock().unwrap().is_empty(), "путь инвалидирован");
+
+		// Теперь request честно видит отсутствие файла → Started.
+		let (request, guard) = cache.request(url, &path);
+		assert_eq!(request, ImageRequest::Started);
+		drop(guard);
 		let _ = fs::remove_dir_all(&root);
 	}
 
@@ -516,7 +666,8 @@ mod tests {
 		let cache = ImageCache {
 			root: root.clone(),
 			http: reqwest::Client::new(),
-			in_flight: Mutex::new(HashSet::new()),
+			in_flight: Arc::new(Mutex::new(HashSet::new())),
+			known: Mutex::new(HashSet::new()),
 			failures: Mutex::new(HashMap::new()),
 			retry_initial: RETRY_INITIAL,
 		};
@@ -565,7 +716,8 @@ mod tests {
 		let cache = ImageCache {
 			root: std::env::temp_dir().clone(),
 			http: reqwest::Client::new(),
-			in_flight: Mutex::new(HashSet::new()),
+			in_flight: Arc::new(Mutex::new(HashSet::new())),
+			known: Mutex::new(HashSet::new()),
 			failures: Mutex::new(HashMap::new()),
 			retry_initial: Duration::from_millis(50),
 		};
@@ -573,22 +725,28 @@ mod tests {
 		let path = cache.path_for(Provider::Bttv, "broken", 2, "png");
 
 		// Первая попытка стартует (URL в in-flight).
-		assert_eq!(cache.request(url, &path), ImageRequest::Started);
+		let (request, guard) = cache.request(url, &path);
+		assert_eq!(request, ImageRequest::Started);
 		assert!(cache.in_flight.lock().unwrap().contains(url));
 
 		// Неудача → негативный кеш: попытка НЕ стартует повторно.
+		drop(guard);
 		cache.mark_failed(url);
-		assert_eq!(cache.request(url, &path), ImageRequest::Pending);
+		let (retry, retry_guard) = cache.request(url, &path);
+		assert_eq!(retry, ImageRequest::Pending);
+		assert!(retry_guard.is_none());
 		assert!(!cache.in_flight.lock().unwrap().contains(url));
 
 		// Backoff истёк → попытка снова разрешена.
 		std::thread::sleep(Duration::from_millis(60));
-		assert_eq!(cache.request(url, &path), ImageRequest::Started);
+		let (again, again_guard) = cache.request(url, &path);
+		assert_eq!(again, ImageRequest::Started);
 		assert!(cache.in_flight.lock().unwrap().contains(url));
 
 		// Успех — backoff сброшен.
 		cache.mark_done(url);
 		assert!(cache.failures.lock().unwrap().is_empty());
+		drop(again_guard);
 	}
 
 	#[test]
@@ -596,7 +754,8 @@ mod tests {
 		let cache = ImageCache {
 			root: std::env::temp_dir().clone(),
 			http: reqwest::Client::new(),
-			in_flight: Mutex::new(HashSet::new()),
+			in_flight: Arc::new(Mutex::new(HashSet::new())),
+			known: Mutex::new(HashSet::new()),
 			failures: Mutex::new(HashMap::new()),
 			retry_initial: RETRY_INITIAL,
 		};
@@ -636,7 +795,8 @@ mod tests {
 		let cache = ImageCache {
 			root: std::env::temp_dir().clone(),
 			http: reqwest::Client::new(),
-			in_flight: Mutex::new(HashSet::new()),
+			in_flight: Arc::new(Mutex::new(HashSet::new())),
+			known: Mutex::new(HashSet::new()),
 			failures: Mutex::new(HashMap::new()),
 			retry_initial: RETRY_INITIAL,
 		};

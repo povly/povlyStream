@@ -61,7 +61,7 @@ impl SavedConnections {
 }
 
 fn connections_path() -> Option<std::path::PathBuf> {
-	dirs::config_dir().map(|dir| dir.join("povly-stream").join(CONNECTIONS_FILE))
+	crate::infrastructure::paths::config_dir().map(|dir| dir.join(CONNECTIONS_FILE))
 }
 
 /// Толерантное чтение из файла: нет файла — пусто (тихо, первый запуск),

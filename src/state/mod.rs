@@ -46,6 +46,10 @@ pub struct ChatMessageView {
 	pub author_id: Option<String>,
 	/// Цвет автора от платформы (hex-строка "#RRGGBB"), если есть.
 	pub color: Option<String>,
+	/// Цвет ника автора, разобранный из hex при apply (H7): render не
+	/// парсит строку и не гонит конверсию на каждый кадр. `None` —
+	/// платформа цвет не отдала.
+	pub nick_color: Option<gpui_kit::Hsla>,
 	pub text: String,
 	/// Позиционные аннотации родных смайлов — хранятся, чтобы пересобрать
 	/// сегменты после обновления словаря (Task 15.1).
@@ -271,6 +275,10 @@ impl AppState {
 			author,
 			author_login,
 			author_id,
+			nick_color: color
+				.as_deref()
+				.and_then(crate::chat::models::parse_hex_color)
+				.map(|hex| gpui_kit::Hsla::from(gpui_kit::rgb(hex))),
 			color,
 			text,
 			native_emotes,
@@ -323,6 +331,7 @@ impl AppState {
 			author_login,
 			author_id,
 			color: None,
+			nick_color: None,
 			text,
 			native_emotes: Vec::new(),
 			segments,
@@ -531,7 +540,7 @@ impl AppState {
 	}
 
 	/// Применить событие хаба к состоянию. Логи отбраковки — WARN.
-	pub fn apply(&mut self, event: &ChatEvent) -> Vec<Arc<ChatMessageView>> {
+	pub fn apply(&mut self, event: ChatEvent) -> Vec<Arc<ChatMessageView>> {
 		// Plan Task 5: созданные вьюхи — в шину оверлея (публикует pump;
 		// статусные ветки вьюх не создают, но перечень единый на выходе).
 		let mut created: Vec<Arc<ChatMessageView>> = Vec::new();
@@ -576,12 +585,16 @@ impl AppState {
 					);
 				}
 
-				// Task 18: картинки бейджей автора — резолв против кеша
-				// наборов (канал → глобальные), если платформа Twitch.
-				let mut author_badges = m.author().badges.clone();
-				if m.platform() == Platform::Twitch && !author_badges.is_empty() {
-					let resolved =
-						self.resolve_author_badges(&mut author_badges, m.channel_id(), m.channel());
+				// H7: разборка owned-сообщения move'ом (после очередей
+				// каналов) — клоны badges/to_vec в apply больше не нужны.
+				let parts = m.into_parts();
+				let mut author_badges = parts.badges;
+				if parts.platform == Platform::Twitch && !author_badges.is_empty() {
+					let resolved = self.resolve_author_badges(
+						&mut author_badges,
+						parts.channel_id.as_deref(),
+						&parts.channel,
+					);
 					if resolved > 0 {
 						tracing::debug!(resolved, "[app.state] картинки бейджей разрешены");
 					}
@@ -592,32 +605,32 @@ impl AppState {
 				// ни разу не писал в канал»), returning-chatter, bits.
 				// Локальная детекция по сессии убрана: постоянные зрители
 				// помечались «первым сообщением» после каждого перезапуска.
-				let highlights = m.highlights().to_vec();
+				let highlights = parts.highlights;
 				if !highlights.is_empty() {
 					tracing::debug!(
-						platform = m.platform().label(),
+						platform = parts.platform.label(),
 						count = highlights.len(),
 						"[app.state] хайлайты сообщения"
 					);
 				}
 
 				created.push(self.push_view(
-					m.platform(),
-					m.channel().to_owned(),
-					m.author().display_name().to_owned(),
-					m.author().login.clone(),
-					Some(m.author().id.clone()),
-					m.author().color.clone(),
-					m.text().to_owned(),
+					parts.platform,
+					parts.channel,
+					parts.author_display,
+					parts.author_login,
+					Some(parts.author_id),
+					parts.color,
+					parts.text,
 					false,
 					false,
-					m.emotes().to_vec(),
+					parts.emotes,
 					author_badges,
 					highlights,
 					// Task 17: платформенный id — ключ реального удаления
 					// (Twitch CLEARMSG, Kick MessageDeleted) — сразу в вьюху.
-					m.id().map(str::to_owned),
-					m.reply().cloned(),
+					parts.id,
+					parts.reply,
 				));
 			}
 			ChatEvent::System {
@@ -632,7 +645,7 @@ impl AppState {
 					"[app.state] системное сообщение"
 				);
 				created.push(self.push_view(
-					*platform,
+					platform,
 					channel.clone(),
 					String::new(),
 					String::new(),
@@ -640,7 +653,7 @@ impl AppState {
 					None,
 					text.clone(),
 					true,
-					*accent,
+					accent,
 					Vec::new(),
 					Vec::new(),
 					Vec::new(),
@@ -659,14 +672,14 @@ impl AppState {
 				// Task 20: структурированный суперчат — автор + плашка
 				// суммы с цветом уровня YouTube.
 				created.push(self.push_superchat(
-					*platform,
+					platform,
 					channel.clone(),
 					author.display_name().to_owned(),
 					author.login.clone(),
 					Some(author.id.clone()),
 					text.clone(),
 					amount.clone(),
-					*color,
+					color,
 				));
 			}
 			ChatEvent::Connected { platform, channel } => {
@@ -682,7 +695,7 @@ impl AppState {
 					"[app.state] стрим завершён"
 				);
 				created.push(self.push_view(
-					*platform,
+					platform,
 					channel.clone(),
 					String::new(),
 					String::new(),
@@ -716,7 +729,8 @@ impl AppState {
 				);
 				let before = self.snapshot.len();
 				Rc::make_mut(&mut self.snapshot).retain(|m| {
-					!(m.platform == *platform && m.message_id.as_deref() == Some(message_id))
+					!(m.platform == platform
+						&& m.message_id.as_deref() == Some(message_id.as_str()))
 				});
 				if self.snapshot.len() != before {
 					tracing::debug!(
@@ -739,10 +753,7 @@ impl AppState {
 					viewers = ?viewers,
 					"[app.state] статус стрима"
 				);
-				self.live[platform.index()] = Some(StreamStatus {
-					live: *live,
-					viewers: *viewers,
-				});
+				self.live[platform.index()] = Some(StreamStatus { live, viewers });
 			}
 		}
 		created
@@ -766,12 +777,12 @@ mod tests {
 			badges: Vec::new(),
 			color: None,
 		};
-		app_state.apply(&ChatEvent::Message(
+		app_state.apply(ChatEvent::Message(
 			ChatMessage::new(Platform::Kick, "xqc", author.clone(), "удаляй меня")
 				.unwrap()
 				.with_id("uuid-1"),
 		));
-		app_state.apply(&ChatEvent::Message(
+		app_state.apply(ChatEvent::Message(
 			ChatMessage::new(Platform::Twitch, "povly", author, "не трогай меня").unwrap(),
 		));
 		assert_eq!(
@@ -784,7 +795,7 @@ mod tests {
 		);
 		let before = app_state.snapshot.len();
 
-		app_state.apply(&ChatEvent::MessageDeleted {
+		app_state.apply(ChatEvent::MessageDeleted {
 			platform: Platform::Kick,
 			channel: "xqc".to_owned(),
 			message_id: "uuid-1".to_owned(),
@@ -819,7 +830,7 @@ mod tests {
 			}],
 			color: None,
 		};
-		app_state.apply(&ChatEvent::Message(
+		app_state.apply(ChatEvent::Message(
 			ChatMessage::new(Platform::Twitch, "povly", author, "с сезонным бейджем").unwrap(),
 		));
 		assert!(
@@ -864,7 +875,7 @@ mod tests {
 			color: None,
 		};
 
-		app_state.apply(&ChatEvent::Message(
+		app_state.apply(ChatEvent::Message(
 			ChatMessage::new(
 				Platform::Twitch,
 				"povly",
@@ -879,7 +890,7 @@ mod tests {
 		);
 
 		// Платформенный хайлайт проходит во вью без изменений.
-		app_state.apply(&ChatEvent::Message(
+		app_state.apply(ChatEvent::Message(
 			ChatMessage::new(Platform::Twitch, "povly", author, "первый раз за всё время")
 				.unwrap()
 				.with_highlights(vec![MessageHighlight::FirstMessage]),
@@ -896,11 +907,11 @@ mod tests {
 		// Task 14/16: PlatformStatus пишет live-измерение, не трогая
 		// состояние подключения (чат онлайн — стрим офлайн).
 		let mut app_state = AppState::new();
-		app_state.apply(&ChatEvent::Connected {
+		app_state.apply(ChatEvent::Connected {
 			platform: Platform::Kick,
 			channel: "xqc".to_owned(),
 		});
-		app_state.apply(&ChatEvent::PlatformStatus {
+		app_state.apply(ChatEvent::PlatformStatus {
 			platform: Platform::Kick,
 			channel: "xqc".to_owned(),
 			live: true,
@@ -916,7 +927,7 @@ mod tests {
 			"подключение не затронуто"
 		);
 
-		app_state.apply(&ChatEvent::PlatformStatus {
+		app_state.apply(ChatEvent::PlatformStatus {
 			platform: Platform::Kick,
 			channel: "xqc".to_owned(),
 			live: false,
@@ -937,11 +948,11 @@ mod tests {
 		// Конец стрима: пользователь видит причину отключения системной
 		// строкой; статусы связи не меняются — `Disconnected` придёт от хаба.
 		let mut app_state = AppState::new();
-		app_state.apply(&ChatEvent::Connected {
+		app_state.apply(ChatEvent::Connected {
 			platform: Platform::YouTube,
 			channel: "dQw4w9WgXcQ".to_owned(),
 		});
-		app_state.apply(&ChatEvent::Ended {
+		app_state.apply(ChatEvent::Ended {
 			platform: Platform::YouTube,
 			channel: "dQw4w9WgXcQ".to_owned(),
 		});
@@ -974,11 +985,11 @@ mod tests {
 			badges: Vec::new(),
 			color: None,
 		};
-		app_state.apply(&ChatEvent::Message(
+		app_state.apply(ChatEvent::Message(
 			ChatMessage::new(Platform::Twitch, "povly", author.clone(), "первое").unwrap(),
 		));
 		let old = Rc::clone(&app_state.snapshot);
-		app_state.apply(&ChatEvent::Message(
+		app_state.apply(ChatEvent::Message(
 			ChatMessage::new(Platform::Twitch, "povly", author, "второе").unwrap(),
 		));
 
@@ -1011,7 +1022,7 @@ mod tests {
 			badges: vec![sub_badge("12")],
 			color: None,
 		};
-		app_state.apply(&ChatEvent::Message(
+		app_state.apply(ChatEvent::Message(
 			ChatMessage::new(Platform::Twitch, "povly", author, "привет")
 				.unwrap()
 				.with_channel_id("111"),

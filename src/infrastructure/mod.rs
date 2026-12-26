@@ -1,10 +1,13 @@
 //! Кросс-модульная инфраструктура: логирование, HTTP-мост gpui→reqwest,
-//! открытие ссылок в системном браузере, проверка обновлений,
-//! спавн дочерних процессов без консольных окон (Windows).
+//! общие пути и сборка HTTP-клиентов, открытие ссылок в системном
+//! браузере, проверка обновлений, спавн дочерних процессов без
+//! консольных окон (Windows).
 
+pub mod http;
 pub mod http_client;
 pub mod logging;
 pub mod opener;
+pub mod paths;
 pub mod process;
 pub mod update_check;
 pub mod updater;

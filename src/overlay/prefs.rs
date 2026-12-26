@@ -16,7 +16,7 @@ const PREFERENCE_FILE: &str = "overlay.json";
 /// Путь конфига оверлея: `<config_dir>/povly-stream/overlay.json`.
 /// pub(crate): сервер держит явный путь (Plan Task 6, инъекция в тестах).
 pub(crate) fn preference_path() -> Option<std::path::PathBuf> {
-	dirs::config_dir().map(|dir| dir.join("povly-stream").join(PREFERENCE_FILE))
+	crate::infrastructure::paths::config_dir().map(|dir| dir.join(PREFERENCE_FILE))
 }
 
 /// Толерантное чтение из файла: нет файла — дефолты (тихо, первый
