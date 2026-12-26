@@ -20,6 +20,14 @@ mod vk;
 mod youtube;
 
 fn main() {
+	// Ф5.5 (M2, эксперимент): аллокатор mimalloc — только за флагом
+	// (--features mimalloc); A/B замер RSS, дефолтная сборка — std.
+	#[cfg(feature = "mimalloc")]
+	{
+		#[global_allocator]
+		static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+	}
+
 	crate::ui::locale::restore();
 	infrastructure::logging::init();
 	tracing::info!(
