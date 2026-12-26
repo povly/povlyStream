@@ -217,9 +217,32 @@ impl<T: ImageCache> ImageCacheProvider for Entity<T> {
 // pool: бюджет на суммарный объём декодированных кадров + LRU-выгрузка
 // с освобождением GPU-текстур (подход Chatterino). Вытесненная картинка
 // возвращается мгновенно: bytes остаются в дисковом кеше приложения.
-const IMAGE_CACHE_BUDGET_BYTES: usize = 96 * 1024 * 1024;
+/// Дефолт бюджета. Публичный: приложение (povly-stream) берёт его
+/// дефолтом настройки `imageCacheMb` (Ф5.3) — источник истины один.
+pub const IMAGE_CACHE_BUDGET_BYTES: usize = 96 * 1024 * 1024;
 /// Не выгружать то, что использовалось совсем недавно (живые элементы).
 const IMAGE_CACHE_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// PATCH(povly-stream): рантайм-переопределение бюджета из приложения
+/// (настройки чата povly-stream, Ф5.3). `0` — дефолт выше; читается в
+/// evict_over_budget без блокировок.
+static IMAGE_CACHE_BUDGET_OVERRIDE: std::sync::atomic::AtomicUsize =
+	std::sync::atomic::AtomicUsize::new(0);
+
+/// PATCH(povly-stream): задать бюджет декодированных кадров (байты).
+/// Приложение вызывает при старте и смене настройки; `0` возвращает
+/// дефолт.
+pub fn set_image_cache_budget_bytes(bytes: usize) {
+	IMAGE_CACHE_BUDGET_OVERRIDE.store(bytes, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// PATCH(povly-stream): действующий бюджет — override или дефолт.
+fn image_cache_budget_bytes() -> usize {
+	match IMAGE_CACHE_BUDGET_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed) {
+		0 => IMAGE_CACHE_BUDGET_BYTES,
+		bytes => bytes,
+	}
+}
 
 /// PATCH(povly-stream): объём декодированных кадров картинки (RGBA на кадр).
 fn image_bytes(image: &RenderImage) -> usize {
@@ -307,7 +330,7 @@ impl RetainAllImageCache {
     /// выгружаем самые давно неиспользуемые изображения (старше
     /// `IMAGE_CACHE_MIN_AGE`, кроме текущего), освобождая GPU-текстуры.
     fn evict_over_budget(&mut self, keep_hash: u64, window: &mut Window, cx: &mut App) {
-        if self.total_bytes <= IMAGE_CACHE_BUDGET_BYTES {
+        if self.total_bytes <= image_cache_budget_bytes() {
             return;
         }
         let now = std::time::Instant::now();
@@ -322,7 +345,7 @@ impl RetainAllImageCache {
         candidates.sort_by_key(|(_, used)| *used);
 
         for (hash, _) in candidates {
-            if self.total_bytes <= IMAGE_CACHE_BUDGET_BYTES {
+            if self.total_bytes <= image_cache_budget_bytes() {
                 break;
             }
             let Some(bytes) = self.decoded_bytes.get(&hash).copied() else {

@@ -281,16 +281,10 @@ pub fn run() {
 
 			// 3.1. Смайлы: кеш + дисковый кеш картинок + провайдеры
 			// (Composition Root). Сама загрузка глобальных наборов —
-			// фоновая, в корневом view (ui/main.rs).
+			// фоновая, в корневом view (ui/main.rs). Чистка дискового
+			// кеша при старте переехала в шаг 3.3 (Ф5.3: лимит берётся
+			// из chat.json, а не из константы).
 			cx.set_global(emote_global(&shared_http));
-			// Task 9: чистка дискового кеша картинок при старте —
-			// блокирующая файловая работа в spawn_blocking, запуск не ждём.
-			let images = cx.global::<EmoteGlobal>().images.clone();
-			cx.global::<TokioGlobal>()
-				.0
-				.handle()
-				.clone()
-				.spawn_blocking(move || images.evict_disk(crate::emotes::images::DISK_CACHE_LIMIT));
 
 			// 3.2. Досье (Task 19): учётные данные Helix. Файла может не
 			// быть — это норма: карточка деградирует до локальной истории;
@@ -314,11 +308,22 @@ pub fn run() {
 			// размер текста, отдельный глобал (ARCHITECTURE: state→ui
 			// не тиражируем). chat.json может отсутствовать — норма.
 			let chat_prefs = crate::ui::preferences::load();
-			let chat_prefs_entity = cx.new(|_| chat_prefs);
+			let chat_prefs_entity = cx.new(|_| chat_prefs.clone());
 			cx.set_global(crate::ui::preferences::ChatPrefsGlobal {
 				prefs: chat_prefs_entity,
 			});
 			tracing::debug!("[app.init] настройки чата загружены");
+
+			// Ф5.3: бюджеты кешей из chat.json — бюджет декодированных
+			// кадров движка gpui (vendor-патч image_cache) и чистка
+			// дискового кеша картинок при старте (Task 9: spawn_blocking,
+			// запуск не ждём). Дефолты chat.json = прежние константы,
+			// поведение без настроек не меняется.
+			crate::ui::preferences::apply_cache_budgets(
+				cx,
+				chat_prefs.image_cache_mb,
+				chat_prefs.disk_cache_mb,
+			);
 
 			// 3.4. OBS-оверлей (Plan Task 6, запрос 2026-12-24): конфиг
 			// overlay.json, пресеты тем, статус-глобал и сервер на

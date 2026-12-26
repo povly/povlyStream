@@ -364,6 +364,30 @@ impl Render for SettingsView {
 				view_refresh.update(cx, |_, cx| cx.notify());
 			});
 
+		// Живая диагностика (Ф5.3): RSS процесса, наборы смайлов в памяти
+		// кеша, сообщения в журнале. Пересчитываются на каждый рендер
+		// окна (открытие/перерисовка) — пересчитывать безопасно: чтение
+		// /proc, короткие lock'и кеша/состояния, без файловой работы.
+		let diagnostics_rows = {
+			let rss = process_rss_mb();
+			let memory_sets = cx
+				.try_global::<crate::app::EmoteGlobal>()
+				.map(|global| global.cache.memory_entries())
+				.unwrap_or(0);
+			let journal_lines = cx
+				.try_global::<crate::state::StateGlobal>()
+				.map(|global| global.state.read(cx).snapshot.len())
+				.unwrap_or(0);
+			div()
+				.flex()
+				.flex_col()
+				.gap_px()
+				.text_color(muted)
+				.child(t!("settings.diagnostics.rss", value = rss))
+				.child(t!("settings.diagnostics.emotes", value = memory_sets))
+				.child(t!("settings.diagnostics.journal", value = journal_lines))
+		};
+
 		// Контакты и поддержка (Task 26): GitHub issues — репозиторий
 		// релизов из единого RELEASES_REPO (updater.rs); Telegram — связь
 		// с автором; Boosty — донаты на поддержку проекта.
@@ -430,19 +454,99 @@ impl Render for SettingsView {
 					});
 				});
 
-		let chat_section = div().flex().flex_col().gap_1().child(
-			div()
-				.flex()
-				.flex_row()
-				.items_center()
-				.gap_2()
-				.child(hide_bots_switch)
-				.child(
-					div()
-						.text_color(muted)
-						.child(t!("settings.chat.hide_bots_hint")),
-				),
-		);
+		// Бюджеты кешей (Ф5.3): числового ввода в настройках нет, поэтому
+		// пресет-кнопки (малый/средний/большой) — клик применяет и сохраняет
+		// сразу (update_global + apply_cache_budgets). Текущие значения —
+		// в подписях строк, обновляются перерисовкой окна после смены.
+		let (image_cache_mb, disk_cache_mb) = {
+			let prefs = cx
+				.global::<crate::ui::preferences::ChatPrefsGlobal>()
+				.prefs
+				.read(cx);
+			(prefs.image_cache_mb, prefs.disk_cache_mb)
+		};
+		// Подсветка активного пресета не делается: текущее значение видно
+		// в подписи строки, кнопки равнозначны (минимум API зависимостей).
+		let cache_preset_buttons =
+			|tag: &'static str, presets: &[u32], pick: fn(&mut App, u32)| -> Div {
+				let mut row = div().flex().flex_row().gap_1();
+				for mb in presets.iter().copied() {
+					row = row.child(
+						Button::new(format!("{tag}-{mb}"))
+							.label(t!("settings.chat.mb_value", value = mb))
+							.on_click(move |_, _, cx| {
+								tracing::info!("[ui.settings] пресет бюджета {tag}: {mb} МБ");
+								pick(cx, mb);
+							}),
+					);
+				}
+				row
+			};
+
+		let chat_section = div()
+			.flex()
+			.flex_col()
+			.gap_1()
+			.child(
+				div()
+					.flex()
+					.flex_row()
+					.items_center()
+					.gap_2()
+					.child(hide_bots_switch)
+					.child(
+						div()
+							.text_color(muted)
+							.child(t!("settings.chat.hide_bots_hint")),
+					),
+			)
+			.child(
+				div()
+					.flex()
+					.flex_col()
+					.gap_1()
+					.child(
+						div()
+							.flex()
+							.flex_row()
+							.items_center()
+							.gap_2()
+							.child(
+								div()
+									.child(t!("settings.chat.image_cache", value = image_cache_mb)),
+							)
+							.child(cache_preset_buttons(
+								"image-cache",
+								&[128, 512, 2048],
+								crate::ui::preferences::set_image_cache_budget,
+							)),
+					)
+					.child(
+						div()
+							.text_color(muted)
+							.child(t!("settings.chat.image_cache_hint")),
+					)
+					.child(
+						div()
+							.flex()
+							.flex_row()
+							.items_center()
+							.gap_2()
+							.child(
+								div().child(t!("settings.chat.disk_cache", value = disk_cache_mb)),
+							)
+							.child(cache_preset_buttons(
+								"disk-cache",
+								&[256, 1024, 4096],
+								crate::ui::preferences::set_disk_cache_budget,
+							)),
+					)
+					.child(
+						div()
+							.text_color(muted)
+							.child(t!("settings.chat.disk_cache_hint")),
+					),
+			);
 
 		// Обновления (infrastructure/updater.rs): проверка по кнопке и
 		// установка с учётом способа установки — portable: самообновление,
@@ -923,6 +1027,7 @@ impl Render for SettingsView {
 										div().text_color(muted).child(t!("settings.logging.hint")),
 									),
 							)
+							.child(diagnostics_rows)
 							.child(
 								div()
 									.text_color(muted)
@@ -932,6 +1037,33 @@ impl Render for SettingsView {
 					),
 			)
 	}
+}
+
+/// RSS процесса для живой диагностики (Ф5.3). Linux: VmRSS из
+/// `/proc/self/status` (VmHWM и счётчики smaps не нужны, зависимостей
+/// не добавляем); прочие ОС и сбой чтения — «н/д». Вызывается из
+/// render(): чтение маленького файла — один быстрый syscall.
+fn process_rss_mb() -> String {
+	#[cfg(target_os = "linux")]
+	{
+		if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+			for line in status.lines() {
+				let Some(rest) = line.strip_prefix("VmRSS:") else {
+					continue;
+				};
+				// Строка вида «VmRSS:\t 123456 kB» — число до единицы.
+				let kb = rest
+					.split_whitespace()
+					.next()
+					.and_then(|value| value.parse::<u64>().ok())
+					.unwrap_or(0);
+				if kb > 0 {
+					return t!("settings.diagnostics.mb", value = kb / 1024).to_string();
+				}
+			}
+		}
+	}
+	t!("settings.diagnostics.na").to_string()
 }
 
 /// Открыть отдельное окно настроек (можно несколько — каждые независимо).

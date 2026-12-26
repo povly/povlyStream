@@ -177,6 +177,11 @@ settings:
     dark_switch: "Dark theme"
   chat:
     hide_bots_hint: "Hide bots in chat (nightbot, streamelements etc. — «bot» in nick)"
+    image_cache: "Decoded emote cache (RAM): %{value} MB"
+    image_cache_hint: "Budget of decoded emote frames in the engine; least recently used are unloaded"
+    disk_cache: "Image disk cache: %{value} MB"
+    disk_cache_hint: "Limit of the image cache directory; oldest files are removed when over budget (at startup and on change)"
+    mb_value: "%{value} MB"
   overlay:
     status_listening: "✅ Running: http://127.0.0.1:%{port}"
     status_disabled: "⬤ Server off"
@@ -209,6 +214,12 @@ settings:
     state_on: "on"
     state_off: "off"
     rust_log_override: "RUST_LOG is set — it overrides this switch"
+  diagnostics:
+    rss: "Process RSS: %{value}"
+    emotes: "Emote sets in memory cache: %{value}"
+    journal: "Messages in journal: %{value}"
+    mb: "%{value} MB"
+    na: "n/a"
   contacts:
     issues: "GitHub Issues — report a problem"
     telegram: "Telegram — contact the author"

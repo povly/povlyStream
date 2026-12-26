@@ -36,13 +36,48 @@ impl Global for ChatPrefsGlobal {}
 /// дублировать не нужно.
 pub const CHAT_TEXT_PX: f32 = 16.0;
 
-/// Настройки чата, живущие в `chat.json`.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+/// Дефолт бюджета декодированных кадров смайлов, МБ (Ф5.3). Источник
+/// истины — константа движка gpui (vendor-патч image_cache), сюда
+/// переносится константной арифметикой, чтобы два места не разъехались.
+pub const DEFAULT_IMAGE_CACHE_MB: u32 = (gpui_kit::IMAGE_CACHE_BUDGET_BYTES / 1024 / 1024) as u32;
+
+/// Дефолт лимита дискового кеша картинок, МБ (Ф5.3). Источник истины —
+/// [`crate::emotes::images::DISK_CACHE_LIMIT`].
+pub const DEFAULT_DISK_CACHE_MB: u32 =
+	(crate::emotes::images::DISK_CACHE_LIMIT / 1024 / 1024) as u32;
+
+/// Настройки чата, живущие в `chat.json`. Контейнерный `serde(default)`:
+/// в файлах старых версий новых полей нет — подставляются дефолты ниже
+/// (константы лимитов, Ф5.3), а не нули.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ChatPrefs {
 	/// Скрывать ботов (запрос 2026-12-24): строки авторов с «bot» в
 	/// логине/имени (nightbot, streamelements, …) не показываются в чате.
 	#[serde(default)]
 	pub hide_bots: bool,
+	/// Бюджет декодированных кадров смайлов в памяти движка gpui, МБ
+	/// (Ф5.3): при превышении выгружаются давно неиспользуемые картинки
+	/// (LRU, vendor-патч image_cache). Ключ camelCase — как в плане.
+	#[serde(rename = "imageCacheMb")]
+	pub image_cache_mb: u32,
+	/// Лимит дискового кеша картинок, МБ (Ф5.3): при превышении
+	/// удаляются старейшие файлы по mtime (при старте и смене лимита).
+	#[serde(rename = "diskCacheMb")]
+	pub disk_cache_mb: u32,
+}
+
+impl Default for ChatPrefs {
+	/// Дефолты — константы лимитов из кода: пока пользователь не задал
+	/// значения, поведение прежнее (96 МБ декодированных кадров, 512 МБ
+	/// диск — vendor-патч и `emotes::images` соответственно).
+	fn default() -> Self {
+		Self {
+			hide_bots: false,
+			image_cache_mb: DEFAULT_IMAGE_CACHE_MB,
+			disk_cache_mb: DEFAULT_DISK_CACHE_MB,
+		}
+	}
 }
 
 fn preference_path() -> Option<std::path::PathBuf> {
@@ -56,8 +91,10 @@ fn read_from(path: &Path) -> ChatPrefs {
 	match crate::infrastructure::config::read_json::<ChatPrefs>(path, "ui.prefs") {
 		Some(prefs) => {
 			tracing::info!(
-				"[ui.prefs] настройки чата загружены: hide_bots={}",
-				prefs.hide_bots
+				"[ui.prefs] настройки чата загружены: hide_bots={}, imageCacheMb={}, diskCacheMb={}",
+				prefs.hide_bots,
+				prefs.image_cache_mb,
+				prefs.disk_cache_mb
 			);
 			prefs
 		}
@@ -145,13 +182,67 @@ pub fn update_global(cx: &mut App, change: impl FnOnce(&mut ChatPrefs)) {
 	entity.update(cx, |prefs, _| {
 		change(prefs);
 		tracing::info!(
-			"[ui.prefs] настройки чата изменены: hide_bots={}",
-			prefs.hide_bots
+			"[ui.prefs] настройки чата изменены: hide_bots={}, imageCacheMb={}, diskCacheMb={}",
+			prefs.hide_bots,
+			prefs.image_cache_mb,
+			prefs.disk_cache_mb
 		);
 	});
 	let snapshot = entity.read(cx).clone();
 	save(&snapshot);
 	crate::ui::locale::refresh_all_windows(cx);
+}
+
+/// Применить бюджеты кешей из настроек (Ф5.3): бюджет декодированных
+/// кадров движка gpui (vendor-патч image_cache, рантайм-override) и
+/// чистка дискового кеша картинок до лимита. Вызывается при старте
+/// (`app::run`, Composition Root) и из окна настроек; файловая работа
+/// чистки — в `spawn_blocking` (ARCHITECTURE.md: не в render).
+/// Значения меньше 1 МБ (ручная правка chat.json) приводятся к 1 —
+/// нулевой бюджет немедленно вытеснял бы всё.
+pub fn apply_cache_budgets(cx: &mut App, image_cache_mb: u32, disk_cache_mb: u32) {
+	let image_bytes = image_cache_mb.max(1) as usize * 1024 * 1024;
+	gpui_kit::set_image_cache_budget_bytes(image_bytes);
+	tracing::info!(
+		image_cache_mb,
+		"[ui.prefs] бюджет декодированных кадров движка применён"
+	);
+
+	let Some(images) = cx
+		.try_global::<crate::app::EmoteGlobal>()
+		.map(|global| global.images.clone())
+	else {
+		return;
+	};
+	let disk_bytes = disk_cache_mb.max(1) as u64 * 1024 * 1024;
+	cx.global::<crate::app::TokioGlobal>()
+		.0
+		.handle()
+		.clone()
+		.spawn_blocking(move || images.evict_disk(disk_bytes));
+	tracing::debug!(disk_cache_mb, "[ui.prefs] чистка дискового кеша запущена");
+}
+
+/// Смена одного бюджета из окна настроек: сохранить через
+/// [`update_global`] (chat.json + перерисовка окон) и немедленно
+/// применить к кешам ([`apply_cache_budgets`]).
+fn set_budget(cx: &mut App, change: impl FnOnce(&mut ChatPrefs)) {
+	update_global(cx, change);
+	let Some(global) = cx.try_global::<ChatPrefsGlobal>() else {
+		return;
+	};
+	let prefs = global.prefs.read(cx).clone();
+	apply_cache_budgets(cx, prefs.image_cache_mb, prefs.disk_cache_mb);
+}
+
+/// Бюджет декодированных смайлов из окна настроек (Ф5.3), МБ.
+pub fn set_image_cache_budget(cx: &mut App, mb: u32) {
+	set_budget(cx, |prefs| prefs.image_cache_mb = mb);
+}
+
+/// Лимит дискового кеша картинок из окна настроек (Ф5.3), МБ.
+pub fn set_disk_cache_budget(cx: &mut App, mb: u32) {
+	set_budget(cx, |prefs| prefs.disk_cache_mb = mb);
 }
 
 #[cfg(test)]
@@ -168,13 +259,56 @@ mod tests {
 
 	#[test]
 	fn save_load_roundtrip_keeps_size() {
-		// Запрос 2026-12-22: размер текста переживает запись/чтение.
+		// Запрос 2026-12-22: размер текста переживает запись/чтение;
+		// Ф5.3: бюджеты кешей тоже переживают roundtrip.
 		let path = temp_prefs_path("roundtrip");
-		let prefs = ChatPrefs { hide_bots: true };
+		let prefs = ChatPrefs {
+			hide_bots: true,
+			image_cache_mb: 256,
+			disk_cache_mb: 1024,
+		};
 		write_to(&path, &prefs);
 		let loaded = read_from(&path);
 		assert_eq!(loaded, prefs, "roundtrip chat.json");
 		assert!(loaded.hide_bots, "hide_bots пережил roundtrip");
+		assert_eq!(loaded.image_cache_mb, 256, "imageCacheMb пережил roundtrip");
+		assert_eq!(loaded.disk_cache_mb, 1024, "diskCacheMb пережил roundtrip");
+		let _ = std::fs::remove_file(&path);
+	}
+
+	#[test]
+	fn budgets_are_camel_case_keys() {
+		// Ф5.3: ключи chat.json — camelCase по плану (imageCacheMb,
+		// diskCacheMb), чтобы не путались с дефолтными snake_case.
+		let json = serde_json::to_string(&ChatPrefs::default()).expect("сериализован");
+		assert!(
+			json.contains("\"imageCacheMb\""),
+			"ключ imageCacheMb: {json}"
+		);
+		assert!(json.contains("\"diskCacheMb\""), "ключ diskCacheMb: {json}");
+		assert!(!json.contains("image_cache_mb"), "нет snake_case: {json}");
+	}
+
+	#[test]
+	fn old_json_without_budgets_gets_constants() {
+		// Ф5.3: chat.json от старой версии без новых полей — дефолты из
+		// констант лимитов (96/512), не нули; дефолтное поведение прежнее.
+		let path = temp_prefs_path("old-json");
+		std::fs::write(&path, r#"{ "hide_bots": true }"#).expect("файл записан");
+		let loaded = read_from(&path);
+		assert!(loaded.hide_bots);
+		assert_eq!(loaded.image_cache_mb, super::DEFAULT_IMAGE_CACHE_MB);
+		assert_eq!(loaded.disk_cache_mb, super::DEFAULT_DISK_CACHE_MB);
+		assert_eq!(
+			super::DEFAULT_IMAGE_CACHE_MB,
+			96,
+			"дефолт = константа движка"
+		);
+		assert_eq!(
+			super::DEFAULT_DISK_CACHE_MB,
+			512,
+			"дефолт = DISK_CACHE_LIMIT"
+		);
 		let _ = std::fs::remove_file(&path);
 	}
 

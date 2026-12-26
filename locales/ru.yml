@@ -177,6 +177,11 @@ settings:
     dark_switch: "Тёмная тема"
   chat:
     hide_bots_hint: "Скрывать ботов в чате (nightbot, streamelements и т.п. — «bot» в нике)"
+    image_cache: "Кеш декодированных смайлов (RAM): %{value} МБ"
+    image_cache_hint: "Бюджет декодированных кадров смайлов в движке; давно неиспользуемые выгружаются"
+    disk_cache: "Дисковый кеш картинок: %{value} МБ"
+    disk_cache_hint: "Лимит каталога кеша картинок; при превышении удаляются старейшие файлы (при старте и смене лимита)"
+    mb_value: "%{value} МБ"
   overlay:
     status_listening: "✅ Работает: http://127.0.0.1:%{port}"
     status_disabled: "⬤ Сервер выключен"
@@ -209,6 +214,12 @@ settings:
     state_on: "включено"
     state_off: "выключено"
     rust_log_override: "Задан RUST_LOG — он перекрывает переключатель"
+  diagnostics:
+    rss: "RSS процесса: %{value}"
+    emotes: "Наборов смайлов в памяти кеша: %{value}"
+    journal: "Сообщений в журнале: %{value}"
+    mb: "%{value} МБ"
+    na: "н/д"
   contacts:
     issues: "GitHub Issues — сообщить о проблеме"
     telegram: "Telegram — связаться с автором"

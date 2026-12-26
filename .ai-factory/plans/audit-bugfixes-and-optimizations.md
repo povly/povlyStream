@@ -186,7 +186,7 @@ Meaning preservation: PASS — находки аудита перенесены 
   (Twitch/Kick/VK/GG подключаются).
 - [x] **Ф5.2 (M1).** tokio worker_threads = env POVLY_TOKIO_WORKERS,
   иначе clamp(ядра, 2..4). Файл: src/app/mod.rs:134.
-- [ ] **Ф5.3 (M3).** Бюджеты кешей в настройки (imageCacheMb, diskCacheMb);
+- [x] **Ф5.3 (M3).** Бюджеты кешей в настройки (imageCacheMb, diskCacheMb);
   в диагностику — живые: RSS, декодированные смайлы, строк в журнале.
 - [ ] **Ф5.4 (M4).** Linux: malloc_trim(0) по таймеру 60 с (cfg-гейт) —
   только если Ф5.5 не принят.
