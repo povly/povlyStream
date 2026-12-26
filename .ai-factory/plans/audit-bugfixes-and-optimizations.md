@@ -141,7 +141,7 @@ Meaning preservation: PASS — находки аудита перенесены 
 - [ ] **Ф3.6.** theme.rs:66-81 — watch_dir не перезаписывает theme.json
   без изменения выбранной темы; server.rs:86 — overlay.json не сохранять
   при старте без правок санитайзера.
-- [ ] **Ф3.7.** goodgame/transport.rs:604 — Err на send(Pong) →
+- [x] **Ф3.7.** goodgame/transport.rs:604 — Err на send(Pong) →
   connected=None, return None (нет 90-с зомби).
 - [ ] **Ф3.8.** images.rs:367-385 — запись гифки в spawn_blocking/tokio::fs.
 - [ ] **Ф3.9.** emotes bttv/ffz/7tv: ретраи загрузки наборов (паттерн

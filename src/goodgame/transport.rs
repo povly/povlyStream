@@ -621,7 +621,13 @@ impl ChatTransport for GoodGameChatTransport {
 					}
 				}
 				FrameOrTimeout::Frame(Ok(WsMessage::Ping(payload))) => {
-					let _ = state.sink.send(WsMessage::Pong(payload)).await;
+					// Ф3.7: провал Pong — WS мёртв; без ручного teardown
+					// связь висела бы зомби до 90-с watchdog.
+					if let Err(err) = state.sink.send(WsMessage::Pong(payload)).await {
+						tracing::error!("[gg.transport] pong не отправился: {err}");
+						self.connected = None;
+						return None;
+					}
 				}
 				FrameOrTimeout::Frame(Ok(WsMessage::Close(reason))) => {
 					tracing::info!(
