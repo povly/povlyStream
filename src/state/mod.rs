@@ -506,6 +506,11 @@ impl AppState {
 		tracing::debug!(resolved, "[app.state] бейджи истории разрешены");
 	}
 
+	/// Лимит памяти статусов suspicious (Ф3.4): переполнение означает
+	/// шторм/дрейф — вытесняем произвольную запись (HashMap без
+	/// порядка; деградация безопасная).
+	const SUSPICIOUS_CAP: usize = 1000;
+
 	/// Обновить статус suspicious зрителя (событие EventSub, Task 18).
 	/// Вызывается из pump-задачи; notify делает вызывающий.
 	pub fn set_suspicious(&mut self, status: SuspiciousStatus) {
@@ -514,6 +519,13 @@ impl AppState {
 			shared_bans = status.shared_ban_channels,
 			"[app.state] статус suspicious обновлён"
 		);
+		// Ф3.4: cap — вытеснение произвольной записи при переполнении.
+		if self.suspicious.len() >= Self::SUSPICIOUS_CAP
+			&& !self.suspicious.contains_key(&status.user_id)
+			&& let Some(oldest) = self.suspicious.keys().next().cloned()
+		{
+			self.suspicious.remove(&oldest);
+		}
 		self.suspicious.insert(status.user_id.clone(), status);
 	}
 
@@ -765,6 +777,36 @@ impl AppState {
 mod tests {
 	use super::*;
 	use crate::chat::models::{Author, ChatMessage, MessageHighlight};
+	use crate::twitch::eventsub::SuspiciousStatus;
+
+	#[test]
+	fn suspicious_map_is_capped() {
+		// Ф3.4: переполнение карты вытесняет записи — память ограничена
+		// даже при шторме EventSub-статусов.
+		let mut app_state = AppState::new();
+		for i in 0..1001 {
+			app_state.set_suspicious(SuspiciousStatus {
+				user_id: format!("user-{i}"),
+				user_login: format!("user{i}"),
+				user_name: format!("User{i}"),
+				broadcaster_login: "povly".to_owned(),
+				low_trust_status: "active_monitoring".to_owned(),
+				types: Vec::new(),
+				shared_ban_channels: 0,
+				ban_evasion_evaluation: String::new(),
+				message_text: None,
+			});
+		}
+		assert!(
+			app_state.suspicious.len() <= AppState::SUSPICIOUS_CAP,
+			"размер ≤ cap: {}",
+			app_state.suspicious.len()
+		);
+		assert!(
+			app_state.suspicious.contains_key("user-1000"),
+			"последняя запись жива"
+		);
+	}
 
 	#[test]
 	fn message_deleted_removes_from_history() {
