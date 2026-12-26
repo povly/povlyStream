@@ -174,7 +174,9 @@ impl ServerState {
 			mention_nicks: Mutex::new(Vec::new()),
 			event_tx,
 			_event_keepalive: keepalive,
-			http: reqwest::Client::new(),
+			http: crate::infrastructure::http::client_builder()
+				.build()
+				.unwrap(),
 			push_tx,
 		})
 	}
@@ -950,7 +952,9 @@ mod tests {
 	async fn http_static_and_health_ok() {
 		// Plan Task 6: страницы и health на 200 c корректным mime.
 		let (addr, _path, _tx, _shutdown) = test_server("http-ok").await;
-		let client = reqwest::Client::new();
+		let client = crate::infrastructure::http::client_builder()
+			.build()
+			.unwrap();
 		let page = client
 			.get(format!("http://{addr}/overlay"))
 			.send()
@@ -1025,7 +1029,9 @@ mod tests {
 
 		// Plan Task 9: цикл правки — POST /api/prefs -> Style-push
 		// с палитрой темы; удаление -> Delete-кадр.
-		let client = reqwest::Client::new();
+		let client = crate::infrastructure::http::client_builder()
+			.build()
+			.unwrap();
 		let resp = client
 			.post(format!("http://{addr}/api/prefs"))
 			.json(&serde_json::json!({
@@ -1063,7 +1069,9 @@ mod tests {
 		// POST /api/prefs: файл записан + GET отдаёт новое + невалидный
 		// порт отклонён (Requirements: порт валидируется до записи).
 		let (addr, prefs_path, _tx, _shutdown) = test_server("post-prefs").await;
-		let client = reqwest::Client::new();
+		let client = crate::infrastructure::http::client_builder()
+			.build()
+			.unwrap();
 		let resp = client
 			.post(format!("http://{addr}/api/prefs"))
 			.json(&serde_json::json!({
@@ -1094,7 +1102,9 @@ mod tests {
 		// Встроенные пресеты отдаются списком; пользовательский
 		// сохраняется и появляется в списке (Plan Task 8 заготовка).
 		let (addr, _path, _tx, _shutdown) = test_server("presets").await;
-		let client = reqwest::Client::new();
+		let client = crate::infrastructure::http::client_builder()
+			.build()
+			.unwrap();
 		let before: Vec<OverlayPreset> = client
 			.get(format!("http://{addr}/api/presets"))
 			.send()
@@ -1161,7 +1171,9 @@ mod tests {
 				.await;
 		});
 
-		let client = reqwest::Client::new();
+		let client = crate::infrastructure::http::client_builder()
+			.build()
+			.unwrap();
 		let list: serde_json::Value = client
 			.get(format!("http://{addr}/api/preview-emotes"))
 			.send()

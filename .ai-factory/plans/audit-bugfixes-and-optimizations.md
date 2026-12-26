@@ -179,7 +179,7 @@ Meaning preservation: PASS — находки аудита перенесены 
 
 ### Ф5. P4 — Размер и память (с замерами до/после)
 
-- [ ] **Ф5.1 (S1).** TLS-провайдер aws-lc-rs → ring: reqwest
+- [x] **Ф5.1 (S1).** TLS-провайдер aws-lc-rs → ring: reqwest
   rustls-no-provider + rustls default-features=false, features =
   ["ring","std","tls12","logging"] + install_default() в app::run().
   Замер: size бинаря до/после. cargo check + полный ручной чат-тест

@@ -531,7 +531,9 @@ mod tests {
 		tokio::runtime::Runtime::new()
 			.expect("runtime")
 			.block_on(async {
-				let client = reqwest::Client::new();
+				let client = crate::infrastructure::http::client_builder()
+					.build()
+					.unwrap();
 				let result = client
 					.post(REALTIME_AUTH_URL)
 					.header("Content-Type", "application/json")

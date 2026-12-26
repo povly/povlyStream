@@ -25,10 +25,20 @@ pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 /// Значение синхронизировано с эмпирикой 2026-12-18 (kick/api.rs).
 pub const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
+/// Ф5.1: TLS-провайдер ring — идемпотентная установка перед любой
+/// сборкой клиента (прод и тесты; rustls-no-provider требует
+/// установленного провайдера). Deprecated «нет post-quantum» —
+/// осознанно: целевые серверы работают на классическом обмене ключами.
+fn install_tls_provider() {
+	#[allow(deprecated)]
+	let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 /// Билдер HTTP-клиента приложения: UA + таймаут уже выставлены.
 /// Пример: `client_builder().build()` / `.user_agent(BROWSER_UA).build()`
 /// (повторный `.user_agent` перекрывает дефолт).
 pub fn client_builder() -> reqwest::ClientBuilder {
+	install_tls_provider();
 	reqwest::Client::builder()
 		.user_agent(APP_USER_AGENT)
 		.timeout(REQUEST_TIMEOUT)

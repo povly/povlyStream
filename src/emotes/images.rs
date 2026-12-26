@@ -491,7 +491,11 @@ mod tests {
 
 	#[test]
 	fn path_is_deterministic_per_provider_id_scale_ext() {
-		let cache = ImageCache::new(reqwest::Client::new());
+		let cache = ImageCache::new(
+			crate::infrastructure::http::client_builder()
+				.build()
+				.unwrap(),
+		);
 		let a = cache.path_for(Provider::Bttv, "abc", 2, "png");
 		let b = cache.path_for(Provider::Bttv, "abc", 2, "png");
 		assert_eq!(a, b, "путь детерминирован");
@@ -518,7 +522,11 @@ mod tests {
 				.map(|d| d.as_nanos())
 				.unwrap_or(0)
 		));
-		let cache = ImageCache::new(reqwest::Client::new());
+		let cache = ImageCache::new(
+			crate::infrastructure::http::client_builder()
+				.build()
+				.unwrap(),
+		);
 		// Не мутируем root кеша — проверяем через собственный путь.
 		let cache = ImageCache {
 			root: root.clone(),
@@ -561,7 +569,9 @@ mod tests {
 		// снимает URL деструктором, повторная загрузка возможна.
 		let cache = ImageCache {
 			root: std::env::temp_dir().clone(),
-			http: reqwest::Client::new(),
+			http: crate::infrastructure::http::client_builder()
+				.build()
+				.unwrap(),
 			in_flight: Arc::new(Mutex::new(HashSet::new())),
 			known: Mutex::new(HashSet::new()),
 			failures: Mutex::new(HashMap::new()),
@@ -607,7 +617,9 @@ mod tests {
 		));
 		let cache = ImageCache {
 			root: root.clone(),
-			http: reqwest::Client::new(),
+			http: crate::infrastructure::http::client_builder()
+				.build()
+				.unwrap(),
 			in_flight: Arc::new(Mutex::new(HashSet::new())),
 			known: Mutex::new(HashSet::new()),
 			failures: Mutex::new(HashMap::new()),
@@ -677,7 +689,9 @@ mod tests {
 		));
 		let cache = ImageCache {
 			root: root.clone(),
-			http: reqwest::Client::new(),
+			http: crate::infrastructure::http::client_builder()
+				.build()
+				.unwrap(),
 			in_flight: Arc::new(Mutex::new(HashSet::new())),
 			known: Mutex::new(HashSet::new()),
 			failures: Mutex::new(HashMap::new()),
@@ -727,7 +741,9 @@ mod tests {
 		// истечения попытка снова стартует; успех сбрасывает backoff.
 		let cache = ImageCache {
 			root: std::env::temp_dir().clone(),
-			http: reqwest::Client::new(),
+			http: crate::infrastructure::http::client_builder()
+				.build()
+				.unwrap(),
 			in_flight: Arc::new(Mutex::new(HashSet::new())),
 			known: Mutex::new(HashSet::new()),
 			failures: Mutex::new(HashMap::new()),
@@ -765,7 +781,9 @@ mod tests {
 	fn backoff_grows_exponentially_and_caps() {
 		let cache = ImageCache {
 			root: std::env::temp_dir().clone(),
-			http: reqwest::Client::new(),
+			http: crate::infrastructure::http::client_builder()
+				.build()
+				.unwrap(),
 			in_flight: Arc::new(Mutex::new(HashSet::new())),
 			known: Mutex::new(HashSet::new()),
 			failures: Mutex::new(HashMap::new()),
@@ -806,7 +824,9 @@ mod tests {
 		// раздувают карту; самая свежая запись вытесняется последней.
 		let cache = ImageCache {
 			root: std::env::temp_dir().clone(),
-			http: reqwest::Client::new(),
+			http: crate::infrastructure::http::client_builder()
+				.build()
+				.unwrap(),
 			in_flight: Arc::new(Mutex::new(HashSet::new())),
 			known: Mutex::new(HashSet::new()),
 			failures: Mutex::new(HashMap::new()),

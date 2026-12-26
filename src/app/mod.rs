@@ -124,6 +124,15 @@ fn emote_global(http: &reqwest::Client) -> EmoteGlobal {
 /// Запуск приложения: платформа gpui → инициализация компонентов →
 /// сборка зависимостей → окно.
 pub fn run() {
+	// Ф5.1: TLS-провайдер ring вместо дефолтного aws-lc-rs — заметно
+	// меньше бинарь (C/asm-бэкенд aws-lc-sys не вэндорится). До первой
+	// сборки HTTP-клиента; повторная установка невозможна (global once).
+	// Deprecated в 0.23 «нет post-quantum» — осознанно: целевые серверы
+	// (Twitch/Kick/VK/GG) работают на классическом обмене ключами.
+	#[allow(deprecated)]
+	rustls::crypto::ring::default_provider()
+		.install_default()
+		.expect("TLS-провайдер ring должен устанавливаться один раз");
 	application()
 		.with_assets(crate::assets::AppAssets)
 		.run(|cx| {

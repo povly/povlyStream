@@ -957,7 +957,11 @@ mod tests {
 
 	#[tokio::test]
 	async fn send_is_unsupported_in_read_only_mvp() {
-		let mut transport = YouTubeChatTransport::with_client(reqwest::Client::new());
+		let mut transport = YouTubeChatTransport::with_client(
+			crate::infrastructure::http::client_builder()
+				.build()
+				.unwrap(),
+		);
 		let err = transport.send("привет").await.unwrap_err();
 		assert!(matches!(err, TransportError::Unsupported));
 	}
@@ -966,7 +970,11 @@ mod tests {
 	async fn connect_rejects_double_connection_state() {
 		// Без сети: connected-состояние ставится вручную — проверяем
 		// контракт «уже подключён», как у остальных адаптеров.
-		let mut transport = YouTubeChatTransport::with_client(reqwest::Client::new());
+		let mut transport = YouTubeChatTransport::with_client(
+			crate::infrastructure::http::client_builder()
+				.build()
+				.unwrap(),
+		);
 		transport.connected = Some(test_connected());
 
 		let err = transport.connect("dQw4w9WgXcQ").await.unwrap_err();
@@ -1039,7 +1047,9 @@ mod tests {
 		// означает teardown на первой же ошибке (дальше хаб со своим
 		// backoff), а не мгновенную горячую петлю.
 		let mut transport = YouTubeChatTransport::with_poll_policy(
-			reqwest::Client::new(),
+			crate::infrastructure::http::client_builder()
+				.build()
+				.unwrap(),
 			RetryPolicy {
 				max_attempts: 0,
 				..RetryPolicy::default()
@@ -1057,7 +1067,11 @@ mod tests {
 		// Дефолтный бюджет 3: три ошибки дают паузы (связь жива, connected
 		// на месте), четвёртая — teardown. Паузы возвращает политика;
 		// sleep делает только next_event, тест сеть не трогает.
-		let mut transport = YouTubeChatTransport::with_client(reqwest::Client::new());
+		let mut transport = YouTubeChatTransport::with_client(
+			crate::infrastructure::http::client_builder()
+				.build()
+				.unwrap(),
+		);
 		transport.connected = Some(test_connected());
 		let err = YoutubeError::Network("тест".to_owned());
 
