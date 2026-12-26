@@ -462,13 +462,7 @@ pub struct OverlayPreset {
 /// Слаг платформы для страницы оверлея (WS-JSON, CSS-классы): строки
 /// стабильны — страница мапит их в иконки/цвета платформ.
 pub fn platform_slug(platform: Platform) -> &'static str {
-	match platform {
-		Platform::Twitch => "twitch",
-		Platform::YouTube => "youtube",
-		Platform::Kick => "kick",
-		Platform::VkLive => "vk",
-		Platform::GoodGame => "goodgame",
-	}
+	platform.slug()
 }
 
 /// Событие шины оверлея: то, что сервер транслирует подключённым

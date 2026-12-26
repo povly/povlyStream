@@ -822,11 +822,12 @@ fn tab_button(
 		}) => format!("{} · {n}", tab.label()),
 		_ => tab.label(),
 	};
-	// H7: статические id — format! на кадр не нужен; вкладки «Все» и
-	// канальная существуют в единственном экземпляре.
+	// Репорт пользователя: у вкладок каналов был один id → клики не
+	// работали. slug платформы — уникальная статическая строка (без
+	// format! на кадр).
 	let button = match tab {
 		Tab::All => Button::new("tab-all").label(label),
-		Tab::Channel(p) => Button::new("tab-channel")
+		Tab::Channel(p) => Button::new(p.slug())
 			.icon(Icon::default().path(p.icon_path()))
 			.label(label),
 	};

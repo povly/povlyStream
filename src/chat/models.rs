@@ -51,6 +51,18 @@ impl Platform {
 		}
 	}
 
+	/// Стабильный слаг платформы (id элементов UI, ключи оверлея) —
+	/// статическая строка: без аллокаций на кадр.
+	pub fn slug(self) -> &'static str {
+		match self {
+			Self::Twitch => "twitch",
+			Self::YouTube => "youtube",
+			Self::Kick => "kick",
+			Self::VkLive => "vk",
+			Self::GoodGame => "goodgame",
+		}
+	}
+
 	/// Разбор платформы из текстового идентификатора (конфиг, CLI,
 	/// адаптеры) — включается с фазой конфигурации/авторизации.
 	#[allow(dead_code)]
