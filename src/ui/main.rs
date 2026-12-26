@@ -792,14 +792,24 @@ impl Render for BaseRender {
 		// (set_image_cache_budget_bytes → evict_over_budget, LRU): кадры
 		// гифок вытесняются за пределом вместо неограниченного роста
 		// (репорт: 555 МБ за 10 минут пяти чатов).
-		gpui::image_cache(gpui::retain_all("chat-frames")).child(
-			div()
-				.flex()
-				.flex_col()
-				.size_full()
-				.child(title_bar)
-				.child(body),
-		)
+		// Ф5.3-активация: движковый кеш декодированных кадров — все img
+		// поддерева используют RetainAllImageCache с бюджетом imageCacheMb
+		// (set_image_cache_budget_bytes → evict_over_budget, LRU): кадры
+		// гифок вытесняются за пределом вместо неограниченного роста
+		// (репорт: 555 МБ за 10 минут пяти чатов). Обёртка наследует
+		// размер/флекс корня — иначе внутренний size_full схлопывается.
+		gpui::image_cache(gpui::retain_all("chat-frames"))
+			.size_full()
+			.flex()
+			.flex_col()
+			.child(
+				div()
+					.flex()
+					.flex_col()
+					.size_full()
+					.child(title_bar)
+					.child(body),
+			)
 	}
 }
 
