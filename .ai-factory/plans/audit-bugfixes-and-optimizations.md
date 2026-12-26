@@ -136,9 +136,9 @@ Meaning preservation: PASS — находки аудита перенесены 
   дефолт) на read_json; NotFound — тихо, прочие ошибки — WARN.
 - [x] **Ф3.4.** state.rs:151,507 — cap `suspicious` HashMap (~1000,
   вытеснение при вставке). Тест: 1001 запись → размер ≤ cap.
-- [ ] **Ф3.5.** logging.rs:108 — AtomicBool-кеш is_enabled; ротация
+- [x] **Ф3.5.** logging.rs:108 — AtomicBool-кеш is_enabled; ротация
   save_logs (удалять старше N дней, паттерн evict_disk).
-- [ ] **Ф3.6.** theme.rs:66-81 — watch_dir не перезаписывает theme.json
+- [x] **Ф3.6.** theme.rs:66-81 — watch_dir не перезаписывает theme.json
   без изменения выбранной темы; server.rs:86 — overlay.json не сохранять
   при старте без правок санитайзера.
 - [x] **Ф3.7.** goodgame/transport.rs:604 — Err на send(Pong) →
@@ -148,7 +148,7 @@ Meaning preservation: PASS — находки аудита перенесены 
   ImageCache::download, 3 попытки) — после Ф4.1 (общий http_util).
 - [x] **Ф3.10.** user_card: подписка на state (cx.observe) либо явный
   снапшот с комментарием; badges.clone() → Arc.
-- [ ] **Ф3.11.** settings.rs:808,841 — установка после закрытия окна:
+- [x] **Ф3.11.** settings.rs:808,841 — установка после закрытия окна:
   уведомление через главное окно (поведение согласовать с пользователем
   при имплементации).
 

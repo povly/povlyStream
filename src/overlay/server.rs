@@ -83,6 +83,8 @@ impl gpui_kit::Global for OverlayGlobal {}
 pub fn apply_from_global(cx: &mut gpui_kit::App) {
 	let global = cx.global::<OverlayGlobal>();
 	let prefs = global.prefs.read(cx).clone();
+	// Ф3.6: при старте конфиг только что прочитан — save пропускает
+	// перезапись, если sanitize-правок не было (файл уже соответствует).
 	prefs::save(&prefs);
 	if let Ok(mut guard) = global.shutdown.lock()
 		&& let Some(tx) = guard.take()

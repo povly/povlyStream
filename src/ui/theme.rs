@@ -238,7 +238,18 @@ fn saved_theme() -> Option<String> {
 }
 
 /// Запомнить выбранную тему (вызывается при каждом успешном применении).
+/// Ф3.6: запись только если выбранная тема реально изменилась —
+/// watch_dir вызывает restore_theme на каждое событие каталога тем,
+/// и прежняя безусловная запись обновляла theme.json без смены выбора.
 fn save_selected_theme(name: &str) {
+	// Ф3.6: сравнение сохранённого имени с текущим выбором перед
+	// записью; файла нет или имя пустое (None) — пишем как раньше.
+	if saved_theme().as_deref() == Some(name) {
+		tracing::debug!(
+			"[ui.theme] выбор темы не изменился: {name} — theme.json не перезаписывается"
+		);
+		return;
+	}
 	let Some(path) = preference_path() else {
 		tracing::debug!("[ui.theme] config_dir недоступен — выбор темы не сохраняется");
 		return;

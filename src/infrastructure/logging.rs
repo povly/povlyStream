@@ -13,7 +13,9 @@
 use std::collections::VecDeque;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use tracing_subscriber::{EnvFilter, fmt, prelude::*, reload};
@@ -34,6 +36,16 @@ const ENABLED_DIRECTIVE: &str = "debug";
 /// повторная установка игнорируется.
 static FILTER_HANDLE: OnceLock<reload::Handle<EnvFilter, tracing_subscriber::Registry>> =
 	OnceLock::new();
+
+/// Ф3.5: кеш переключателя. `is_enabled()` дёргают экспорт логов и
+/// рендер настроек — чтение `logging.json` на каждый вызов было лишним
+/// IO; флаг обновляется при старте (`init`) и переключении
+/// (`set_enabled`), истина остаётся в `logging.json`.
+static LOG_ENABLED: AtomicBool = AtomicBool::new(false);
+
+/// Ротация экспортов логов (Ф3.5): при создании нового файла удаляются
+/// экспорты старше N дней — каталог `<cache>/logs` не растёт бесконечно.
+const LOG_RETENTION_DAYS: u64 = 14;
 
 /// Состояние переключателя логирования, живущее в `logging.json`.
 /// По умолчанию выключено: логи — инструмент разбора багов, а не
@@ -129,6 +141,8 @@ pub fn export_logs() -> String {
 
 /// Сохранить логи в `<cache>/povly-stream/logs/<штамп>.log`;
 /// возвращает путь файла (кнопка «Сохранить в файл», Task 25).
+/// Ф3.5: при создании нового файла — ротация каталога (старые экспорты
+/// старше `LOG_RETENTION_DAYS` дней удаляются).
 pub fn save_logs() -> std::io::Result<PathBuf> {
 	let dir = crate::infrastructure::paths::cache_dir()
 		.map(|base| base.join("logs"))
@@ -143,7 +157,69 @@ pub fn save_logs() -> std::io::Result<PathBuf> {
 		crate::infrastructure::paths::APP_ID
 	));
 	std::fs::write(&path, export_logs())?;
+	// Ф3.5: ротация — старые экспорты удаляются при создании нового
+	// файла; текущий (`keep`) не трогается.
+	evict_old_logs(&dir, &path);
 	Ok(path)
+}
+
+/// Файл экспорта лога для ротации (Ф3.5): путь и время модификации.
+struct LogFile {
+	path: PathBuf,
+	modified: SystemTime,
+}
+
+/// Чистая функция ротации (паттерн `eviction_plan` из
+/// `emotes/images.rs`): файлы старше `retention` — к удалению.
+/// Метка времени из будущего (сбитые часы) считается свежей —
+/// ничего не удаляем.
+fn rotation_plan(files: Vec<LogFile>, now: SystemTime, retention: Duration) -> Vec<PathBuf> {
+	files
+		.into_iter()
+		.filter(|file| now.duration_since(file.modified).unwrap_or_default() > retention)
+		.map(|file| file.path)
+		.collect()
+}
+
+/// Ротация каталога экспорта (Ф3.5): удалить логи старше
+/// `LOG_RETENTION_DAYS` дней. Текущий файл (`keep`) не трогаем;
+/// совпадение — только по имени экспорта приложения
+/// (`<APP_ID>-<штамп>.log`), чужие файлы каталога не удаляются.
+/// Ошибки — warn: чистка не должна ронять экспорт.
+fn evict_old_logs(dir: &Path, keep: &Path) {
+	let Ok(entries) = std::fs::read_dir(dir) else {
+		return;
+	};
+	let prefix = format!("{}-", crate::infrastructure::paths::APP_ID);
+	let mut files = Vec::new();
+	for entry in entries.flatten() {
+		let path = entry.path();
+		if path == keep {
+			continue;
+		}
+		if path.extension().and_then(|ext| ext.to_str()) != Some("log") {
+			continue;
+		}
+		let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+			continue;
+		};
+		if !name.starts_with(&prefix) {
+			continue;
+		}
+		if let Ok(meta) = entry.metadata()
+			&& let Ok(modified) = meta.modified()
+		{
+			files.push(LogFile { path, modified });
+		}
+	}
+	let now = SystemTime::now();
+	let retention = Duration::from_secs(LOG_RETENTION_DAYS * 24 * 60 * 60);
+	for path in rotation_plan(files, now, retention) {
+		match std::fs::remove_file(&path) {
+			Ok(()) => tracing::debug!("[logging] ротация: удалён старый лог {}", path.display()),
+			Err(err) => tracing::warn!("[logging] ротация: не удалён {}: {err}", path.display()),
+		}
+	}
 }
 
 /// Инициализация глобального подписчика `tracing`. Вызывается один раз
@@ -158,6 +234,8 @@ pub fn init() {
 	}
 
 	let enabled = load().enabled;
+	// Ф3.5: кеш переключателя синхронизируется при старте.
+	LOG_ENABLED.store(enabled, Ordering::Relaxed);
 	let filter = EnvFilter::try_from_default_env()
 		.unwrap_or_else(|_| EnvFilter::new(default_directive(enabled)));
 	let (filter_layer, handle) = reload::Layer::new(filter);
@@ -190,6 +268,9 @@ fn default_directive(enabled: bool) -> &'static str {
 /// который перекрывает переключатель.
 pub fn set_enabled(enabled: bool) -> bool {
 	persist(enabled);
+	// Ф3.5: кеш зеркалит logging.json — независимо от RUST_LOG
+	// (переключатель отражает сохранённое состояние, а не живой фильтр).
+	LOG_ENABLED.store(enabled, Ordering::Relaxed);
 	if std::env::var("RUST_LOG").is_ok() {
 		tracing::debug!("[logging] RUST_LOG задан — переключатель не влияет на уровень");
 		return false;
@@ -203,8 +284,9 @@ pub fn set_enabled(enabled: bool) -> bool {
 }
 
 /// Текущее состояние переключателя (для свитча в настройках).
+/// Ф3.5: чтение кеша (AtomicBool) вместо `logging.json` на каждый вызов.
 pub fn is_enabled() -> bool {
-	load().enabled
+	LOG_ENABLED.load(Ordering::Relaxed)
 }
 
 /// Путь `logging.json` (None — config_dir недоступен).
@@ -370,5 +452,72 @@ mod tests {
 		let path = temp_prefs_path("missing-does-not-exist");
 		let _ = std::fs::remove_file(&path);
 		assert_eq!(read_from(&path), LoggingPrefs::default());
+	}
+
+	/// Установить mtime файла N дней назад (`File::set_times`, std).
+	fn set_mtime_days_ago(path: &Path, days: u64) {
+		let ago = SystemTime::now() - Duration::from_secs(days * 24 * 60 * 60);
+		let file = std::fs::OpenOptions::new()
+			.write(true)
+			.open(path)
+			.expect("файл открыт для установки mtime");
+		file.set_times(std::fs::FileTimes::new().set_modified(ago))
+			.expect("mtime установлен");
+	}
+
+	#[test]
+	fn rotation_plan_deletes_only_expired() {
+		// Ф3.5: чистая функция ротации — старше retention удаляются,
+		// свежие и «из будущего» (сбитые часы) остаются.
+		let now = SystemTime::now();
+		let files = vec![
+			LogFile {
+				path: PathBuf::from("old.log"),
+				modified: now - Duration::from_secs((LOG_RETENTION_DAYS + 1) * 24 * 60 * 60),
+			},
+			LogFile {
+				path: PathBuf::from("fresh.log"),
+				modified: now - Duration::from_secs(60),
+			},
+			LogFile {
+				path: PathBuf::from("future.log"),
+				modified: now + Duration::from_secs(60),
+			},
+		];
+		let doomed = rotation_plan(
+			files,
+			now,
+			Duration::from_secs(LOG_RETENTION_DAYS * 24 * 60 * 60),
+		);
+		assert_eq!(doomed, vec![PathBuf::from("old.log")]);
+	}
+
+	#[test]
+	fn evict_old_logs_removes_expired_and_keeps_current() {
+		// Ф3.5: ротация каталога — просроченный экспорт удалён, свежий
+		// и текущий не тронуты, чужой файл без префикса APP_ID не удалён.
+		let dir = std::env::temp_dir().join(format!("povly-logging-rotate-{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&dir);
+		std::fs::create_dir_all(&dir).expect("временный каталог создан");
+
+		let old_path = dir.join(format!("{}-111.log", crate::infrastructure::paths::APP_ID));
+		std::fs::write(&old_path, "старый экспорт").expect("старый лог записан");
+		set_mtime_days_ago(&old_path, LOG_RETENTION_DAYS + 1);
+
+		let fresh_path = dir.join(format!("{}-222.log", crate::infrastructure::paths::APP_ID));
+		std::fs::write(&fresh_path, "свежий экспорт").expect("свежий лог записан");
+		let stranger = dir.join("stranger.log");
+		std::fs::write(&stranger, "чужой файл").expect("чужой файл записан");
+
+		let current = dir.join(format!("{}-333.log", crate::infrastructure::paths::APP_ID));
+		std::fs::write(&current, "текущий экспорт").expect("текущий лог записан");
+
+		evict_old_logs(&dir, &current);
+
+		assert!(!old_path.exists(), "просроченный экспорт удалён");
+		assert!(fresh_path.exists(), "свежий экспорт остался");
+		assert!(current.exists(), "текущий файл не удалён");
+		assert!(stranger.exists(), "чужой файл не удалён");
+		let _ = std::fs::remove_dir_all(&dir);
 	}
 }

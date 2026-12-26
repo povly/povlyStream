@@ -82,12 +82,23 @@ pub fn load() -> OverlayPrefs {
 }
 
 /// Сохранить конфиг оверлея (смена порта в настройках, «Сохранить»
-/// в редакторе стилей).
+/// в редакторе стилей). Ф3.6: запись только при фактическом изменении —
+/// `apply_from_global` вызывается и при каждом старте, и перезапись
+/// одинакового overlay.json меняла mtime файла без нужды. Сравнение —
+/// с «сырым» содержимым файла (до санитизации): sanitize-правки
+/// (значения вне диапазонов) попадают на диск, как и раньше.
 pub fn save(prefs: &OverlayPrefs) {
 	let Some(path) = preference_path() else {
 		tracing::debug!("[overlay.prefs] config_dir недоступен — конфиг оверлея не сохраняется");
 		return;
 	};
+	// Ф3.6: файла нет (первый запуск) или он битый — пишем как раньше.
+	if crate::infrastructure::config::read_json::<OverlayPrefs>(&path, "overlay.prefs").as_ref()
+		== Some(prefs)
+	{
+		tracing::debug!("[overlay.prefs] конфиг не изменился — запись пропущена");
+		return;
+	}
 	write_to(&path, prefs);
 }
 

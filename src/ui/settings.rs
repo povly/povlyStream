@@ -456,13 +456,12 @@ impl Render for SettingsView {
 				} else {
 					t!("settings.updater.check_button")
 				})
-				.on_click(move |_, window, cx| {
+				.on_click(move |_, _window, cx| {
 					// Fn-замыкание: клонируем view на каждый вызов —
 					// внутренняя async-задача забирает свой клон.
 					let view = view.clone();
 					let http = cx.global::<crate::app::HelixGlobal>().http();
 					let tokio = cx.global::<crate::app::TokioGlobal>().0.handle().clone();
-					let window_handle = window.window_handle();
 					view.update(cx, |s, s_cx| {
 						s.update_busy = true;
 						s_cx.notify();
@@ -497,22 +496,19 @@ impl Render for SettingsView {
 							});
 						});
 						if found {
-							notify_window(
-								window_handle,
+							notify_main_window(
 								cx,
 								NotificationType::Info,
 								t!("settings.updater.found"),
 							);
 						} else if has_any {
-							notify_window(
-								window_handle,
+							notify_main_window(
 								cx,
 								NotificationType::Info,
 								t!("settings.updater.none"),
 							);
 						} else {
-							notify_window(
-								window_handle,
+							notify_main_window(
 								cx,
 								NotificationType::Error,
 								t!("settings.updater.check_failed"),
@@ -613,7 +609,6 @@ impl Render for SettingsView {
 									let view = view.clone();
 									let tokio =
 										cx.global::<crate::app::TokioGlobal>().0.handle().clone();
-									let window_handle = window.window_handle();
 									view.update(cx, |s, s_cx| {
 										s.update_busy = true;
 										s_cx.notify();
@@ -633,8 +628,7 @@ impl Render for SettingsView {
 											.await;
 										match result {
 											Ok(Ok(_)) => {
-												notify_window(
-													window_handle,
+												notify_main_window(
 													cx,
 													NotificationType::Success,
 													t!("settings.updater.package_manager_done"),
@@ -657,8 +651,7 @@ impl Render for SettingsView {
 													&channel,
 												) {
 													Ok(()) => {
-														notify_window(
-															window_handle,
+														notify_main_window(
 															cx,
 															NotificationType::Info,
 															t!("settings.updater.polkit_fallback"),
@@ -668,8 +661,7 @@ impl Render for SettingsView {
 														tracing::warn!(
 															"[ui.updates] терминал не открыт: {term_err:#}"
 														);
-														notify_window(
-															window_handle,
+														notify_main_window(
 															cx,
 															NotificationType::Error,
 															t!(
@@ -688,8 +680,7 @@ impl Render for SettingsView {
 												});
 											}
 											Err(join_err) => {
-												notify_window(
-													window_handle,
+												notify_main_window(
 													cx,
 													NotificationType::Error,
 													t!(
@@ -716,7 +707,6 @@ impl Render for SettingsView {
 						let view = view.clone();
 						let http = cx.global::<crate::app::HelixGlobal>().http();
 						let tokio = cx.global::<crate::app::TokioGlobal>().0.handle().clone();
-						let window_handle = window.window_handle();
 						let tag = tag_label.clone();
 						view.update(cx, |s, s_cx| {
 							s.update_busy = true;
@@ -737,8 +727,7 @@ impl Render for SettingsView {
 								Ok(Ok(path)) => path,
 								Ok(Err(err)) => {
 									tracing::warn!("[ui.updates] скачивание не удалось: {err:#}");
-									notify_window(
-										window_handle,
+									notify_main_window(
 										cx,
 										NotificationType::Error,
 										t!("settings.updater.failed", err = err),
@@ -755,8 +744,7 @@ impl Render for SettingsView {
 									tracing::warn!(
 										"[ui.updates] задача скачивания прервана: {err}"
 									);
-									notify_window(
-										window_handle,
+									notify_main_window(
 										cx,
 										NotificationType::Error,
 										t!("settings.updater.download_task_aborted"),
@@ -778,8 +766,7 @@ impl Render for SettingsView {
 									.await;
 								match installed {
 									Ok(Ok(())) => {
-										notify_window(
-											window_handle,
+										notify_main_window(
 											cx,
 											NotificationType::Success,
 											t!("settings.updater.installer_started"),
@@ -787,8 +774,7 @@ impl Render for SettingsView {
 										cx.update(|app| app.quit());
 									}
 									_ => {
-										notify_window(
-											window_handle,
+										notify_main_window(
 											cx,
 											NotificationType::Error,
 											t!("settings.updater.installer_failed"),
@@ -811,8 +797,7 @@ impl Render for SettingsView {
 									.await;
 								match applied {
 									Ok(Ok(())) => {
-										notify_window(
-											window_handle,
+										notify_main_window(
 											cx,
 											NotificationType::Success,
 											t!("settings.updater.installed_restart"),
@@ -823,8 +808,7 @@ impl Render for SettingsView {
 										tracing::warn!(
 											"[ui.updates] установка не удалась: {err:#}"
 										);
-										notify_window(
-											window_handle,
+										notify_main_window(
 											cx,
 											NotificationType::Error,
 											t!("settings.updater.install_failed", err = err),
@@ -837,8 +821,7 @@ impl Render for SettingsView {
 										});
 									}
 									Err(err) => {
-										notify_window(
-											window_handle,
+										notify_main_window(
 											cx,
 											NotificationType::Error,
 											t!("settings.updater.install_task_aborted", err = err),
@@ -985,15 +968,22 @@ pub(crate) fn centered_window_options(cx: &mut App, width: f32, height: f32) -> 
 	options
 }
 
-/// Уведомление в конкретное окно из фоновой задачи обновления.
-fn notify_window(
-	window_handle: gpui_kit::AnyWindowHandle,
+/// Уведомление из фоновой задачи обновления. Ф3.11: уведомление через
+/// главное окно — закрывающееся окно настроек не гарантирует доставку:
+/// задача обновления может пережить окно, чей хендл был захвачен при
+/// клике (update_window на закрытое окно молча теряет уведомление).
+fn notify_main_window(
 	cx: &mut gpui_kit::AsyncApp,
 	kind: NotificationType,
 	text: impl Into<String>,
 ) {
-	use gpui_kit::AppContext as _;
-	let _ = cx.update_window(window_handle, |_, window, cx| {
-		window.push_notification((kind, text.into()), cx);
+	// Главное окно открывается при старте раньше всех дополнительных
+	// (см. centered_window_options) — windows().first() это оно.
+	cx.update(|app| {
+		if let Some(main) = app.windows().first() {
+			let _ = main.update(app, |_, window, cx| {
+				window.push_notification((kind, text.into()), cx);
+			});
+		}
 	});
 }
