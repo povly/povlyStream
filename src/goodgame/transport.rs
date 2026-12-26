@@ -110,7 +110,9 @@ pub struct GoodGameChatTransport {
 }
 
 impl GoodGameChatTransport {
-	/// Новый транспорт: REST-клиент строится сразу (ошибка — состояние ошибки).
+	/// Новый транспорт со своей сборкой REST-клиента (паттерн порта;
+	/// прод — with_api + GoodGameApi::with_client, Ф4.7).
+	#[allow(dead_code)]
 	pub fn new() -> Self {
 		match GoodGameApi::new() {
 			Ok(api) => {
@@ -132,8 +134,8 @@ impl GoodGameChatTransport {
 		}
 	}
 
-	/// API снаружи (инъекция в тестах); фабрика использует `new()`.
-	#[allow(dead_code)]
+	/// API снаружи (Ф4.7): прод-фабрика передаёт GoodGameApi на общем
+	/// браузерном HTTP-клиенте (HttpGlobal); тесты — свою сборку.
 	pub fn with_api(api: GoodGameApi) -> Self {
 		tracing::debug!("[gg.transport] транспорт создан (внешний API)");
 		Self {

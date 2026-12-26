@@ -17,7 +17,8 @@ use thiserror::Error;
 // Ф4.3: единая браузерная UA — реэкспорт из infrastructure::http.
 use crate::infrastructure::http::BROWSER_UA;
 
-/// Таймаут REST-запроса резолва.
+/// Таймаут REST-запроса резолва (на запросе: общий браузерный клиент —
+/// Ф4.7 — имеет дефолт 15 c).
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// REST-база GoodGame.
@@ -34,13 +35,16 @@ pub enum GoodGameError {
 	Network(String),
 }
 
-/// REST-клиент GoodGame (резолв канала).
+/// REST-клиент GoodGame (резолв канала). Клон — общий клиент (Ф4.7).
+#[derive(Clone)]
 pub struct GoodGameApi {
 	http: reqwest::Client,
 }
 
 impl GoodGameApi {
-	/// Сборка клиента с UA и таймаутом; ошибка — наружу (Task 12: не паника).
+	/// Своя сборка клиента (паттерн порта; прод — with_client, Ф4.7);
+	/// ошибка — наружу (Task 12: не паника).
+	#[allow(dead_code)]
 	pub fn new() -> Result<Self, GoodGameError> {
 		let http = crate::infrastructure::http::client_builder()
 			.user_agent(BROWSER_UA)
@@ -50,13 +54,22 @@ impl GoodGameApi {
 		Ok(Self { http })
 	}
 
+	/// Ф4.7: клиент снаружи — общий браузерный клиент из HttpGlobal
+	/// (Composition Root). Таймаут резолва выставляется на запросе.
+	pub fn with_client(http: reqwest::Client) -> Self {
+		Self { http }
+	}
+
 	/// Имя канала (`Miker`, допустимы URL `https://goodgame.ru/Miker`) →
 	/// числовой `channel_id` для `join`.
 	pub async fn resolve_channel(&self, key: &str) -> Result<u64, GoodGameError> {
 		tracing::info!(key = %key, "[gg.api] резолв channel_id");
+		// Ф4.7: таймаут резолва — на запросе (общий браузерный клиент
+		// имеет дефолт 15 c; контракт резолва — 10 c, как раньше).
 		let body = self
 			.http
 			.get(format!("{API_BASE}?id={}", percent_encode(key)))
+			.timeout(RESOLVE_TIMEOUT)
 			.send()
 			.await
 			.map_err(|err| {

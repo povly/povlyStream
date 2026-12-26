@@ -169,7 +169,7 @@ Meaning preservation: PASS — находки аудита перенесены 
 - [x] **Ф4.6.** UI-дедуп: locale_toggle_button() (3 копии),
   refresh_all_windows() (4), updater::open_releases_page() (6 в settings.rs),
   wait_disconnect() (connect.rs:192-366), tinted_row() (chat_panel.rs:391-450).
-- [ ] **Ф4.7.** DI общего клиента: HttpGlobal в app/mod.rs; фабрики
+- [x] **Ф4.7.** DI общего клиента: HttpGlobal в app/mod.rs; фабрики
   connect.rs передают клон; kick → KickRealtimeApi::with_client,
   goodgame → GoodGameApi::with_client, vk/youtube — with_client.
   TlsConnector кешируемый (kick/transport.rs:973).

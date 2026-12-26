@@ -149,15 +149,17 @@ pub struct YouTubeChatTransport {
 impl YouTubeChatTransport {
 	/// Сборка HTTP-клиента YouTube: UA приложения + таймаут 15 с.
 	/// Инфаллибельная: вызывающий решает, что делать при ошибке TLS.
-	/// Фабрика в Composition Root строит клиент один раз и переиспользует
-	/// его между попытками reconnect (клон дёшев — внутренний Arc).
+	/// Ф4.7: прод-фабрика берёт общий клиент из HttpGlobal.app; функция
+	/// остаётся для `new()` (паттерн порта) и тестов.
 	pub fn build_http_client() -> Result<reqwest::Client, reqwest::Error> {
 		crate::infrastructure::http::client_builder().build()
 	}
 
-	/// Клиент с UA приложения. Инфаллибельный (Task 12): при неудаче
+	/// Своя сборка клиента с UA приложения (паттерн порта; прод —
+	/// with_client, Ф4.7). Инфаллибельный (Task 12): при неудаче
 	/// сборки TLS-клиента транспорт уходит в состояние ошибки, а не
 	/// паникует внутри задачи связи.
+	#[allow(dead_code)]
 	pub fn new() -> Self {
 		match Self::build_http_client() {
 			Ok(http) => {

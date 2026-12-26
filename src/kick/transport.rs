@@ -25,6 +25,7 @@
 //! ERROR обрывы. JWT в логи не попадает (маска в `realtime.rs`).
 
 use std::collections::VecDeque;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -55,6 +56,11 @@ const HANDSHAKE_FRAME_TIMEOUT: Duration = Duration::from_secs(15);
 const EVENT_POLL_CAP: Duration = Duration::from_secs(30);
 /// Нет кадров дольше этого — сокет считаем мёртвым (ping 25 + slack 15).
 const DEAD_SOCKET_AFTER: Duration = Duration::from_secs(40);
+
+/// Ф4.7: TLS-коннектор native-tls (OpenSSL) — один на процесс. Раньше
+/// собирался на каждую попытку connect (реконнекты хаба пересоздают
+/// транспорт); `Err` хранит текст первой ошибки (тип ошибки не Clone).
+static TLS_CONNECTOR: OnceLock<Result<native_tls::TlsConnector, String>> = OnceLock::new();
 
 /// Половинка WS для отправки (pong/subscribe/refresh) после `split()`.
 type WsSink = futures::stream::SplitSink<
@@ -103,8 +109,8 @@ pub struct KickChatTransport {
 }
 
 impl KickChatTransport {
-	/// Конструктор по умолчанию (свой KickApi; паттерн порта —
-	/// прод использует фабрику с общим with_api, Ф4.4).
+	/// Конструктор по умолчанию (свой KickApi; паттерн порта;
+	/// прод — with_client, Ф4.7).
 	#[allow(dead_code)]
 	pub fn new() -> Self {
 		tracing::debug!("[kick.transport] транспорт создан (centrifugo)");
@@ -115,13 +121,25 @@ impl KickChatTransport {
 		}
 	}
 
-	/// Транспорт с общим KickApi (тесты; прод — `new()`).
+	/// Транспорт с общим KickApi (тесты; прод — with_client, Ф4.7).
 	#[allow(dead_code)]
 	pub fn with_api(api: KickApi) -> Self {
 		tracing::debug!("[kick.transport] транспорт создан (общий KickApi)");
 		Self {
 			api,
 			realtime: KickRealtimeApi::new(),
+			connected: None,
+		}
+	}
+
+	/// Ф4.7: транспорт с внешними API-клиентами — общий KickApi (Ф4.4)
+	/// и KickRealtimeApi на общем браузерном HTTP-клиенте (HttpGlobal).
+	/// Прод-фабрика (`ui/connect.rs`) использует его.
+	pub fn with_client(api: KickApi, realtime: KickRealtimeApi) -> Self {
+		tracing::debug!("[kick.transport] транспорт создан (общие API-клиенты)");
+		Self {
+			api,
+			realtime,
 			connected: None,
 		}
 	}
@@ -990,10 +1008,14 @@ impl ChatTransport for KickChatTransport {
 		// TLS-коннектор native-tls (OpenSSL): rustls-отпечаток Cloudflare
 		// режет realtime-сокет после первых кадров (наблюдение 2026-12-19,
 		// см. Cargo.toml); curl/python на OpenSSL держат соединение долго.
-		let tls = native_tls::TlsConnector::new().map_err(|err| {
-			tracing::error!("[kick.connect] TLS-коннектор не создан: {err}");
-			TransportError::Connection(format!("tls: {err}"))
-		})?;
+		// Ф4.7: сборка один раз на процесс (OnceLock), далее клон.
+		let tls = TLS_CONNECTOR
+			.get_or_init(|| native_tls::TlsConnector::new().map_err(|err| err.to_string()))
+			.clone()
+			.map_err(|err| {
+				tracing::error!("[kick.connect] TLS-коннектор не создан: {err}");
+				TransportError::Connection(format!("tls: {err}"))
+			})?;
 		let (ws, _) =
 			connect_async_tls_with_config(request, None, false, Some(Connector::NativeTls(tls)))
 				.await

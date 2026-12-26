@@ -25,7 +25,7 @@ use gpui_kit::*;
 use futures::FutureExt as _;
 use rust_i18n::t;
 
-use crate::app::{HubGlobal, TokioGlobal};
+use crate::app::{HttpGlobal, HubGlobal, TokioGlobal};
 use crate::chat::hub::{ConnectionKey, HubError, TransportFactory};
 use crate::state::StateGlobal;
 use crate::ui::connections::SavedConnections;
@@ -360,7 +360,8 @@ fn connect_button(
 				// (connections.json). Disconnect значение не трогает.
 				crate::ui::connections::save_channel(platform, &channel);
 				let key = ConnectionKey::new(platform, channel.clone());
-				let factory = transport_factory(platform, &channel);
+				// Ф4.7: клиенты — из HttpGlobal (собраны один раз в app::run).
+				let factory = transport_factory(platform, &channel, cx.global::<HttpGlobal>());
 
 				let state = cx.global::<StateGlobal>().state.clone();
 				state.update(cx, |s, s_cx| {
@@ -462,47 +463,60 @@ fn connect_button(
 /// Фабрика транспорта по платформе: Twitch — реальный IRC-транспорт;
 /// остальные — реальные адаптеры соответствующих модулей. Перенесено из
 /// `ui/main.rs` вместе с логикой подключения (план platform-connect-modal).
-fn transport_factory(platform: Platform, _channel: &str) -> TransportFactory {
+/// Ф4.7: HTTP-клиенты — из `HttpGlobal` (собраны один раз в app::run):
+/// `app` — YouTube (UA приложения), `browser` — Kick realtime, VK,
+/// GoodGame API (браузерный UA).
+fn transport_factory(platform: Platform, _channel: &str, http: &HttpGlobal) -> TransportFactory {
 	match platform {
 		Platform::Twitch => {
 			Box::new(|| Box::new(crate::twitch::transport::TwitchIrcTransport::new()))
 		}
 		Platform::YouTube => {
 			tracing::debug!("[app.ui] фабрика: реальный innertube-транспорт YouTube");
-			// Общий HTTP-клиент строится один раз на фабрику: reconnect
-			// внутри связи клонирует его (внутренний Arc), а не собирает
-			// новый TLS-клиент на каждую попытку. Ошибка сборки — fallback
-			// на per-attempt new() (транспорт в состоянии ошибки, Task 12).
-			match crate::youtube::transport::YouTubeChatTransport::build_http_client() {
-				Ok(http) => Box::new(move || {
-					Box::new(
-						crate::youtube::transport::YouTubeChatTransport::with_client(http.clone()),
-					)
-				}),
-				Err(err) => {
-					tracing::warn!("[app.ui] клиент фабрики не собран — per-attempt сборка: {err}");
-					Box::new(|| Box::new(crate::youtube::transport::YouTubeChatTransport::new()))
-				}
-			}
+			// Ф4.7: клиент приложения из HttpGlobal — один на все соединения
+			// и реконнекты (клон дёшев — внутренний Arc).
+			let http = http.app.clone();
+			Box::new(move || {
+				Box::new(crate::youtube::transport::YouTubeChatTransport::with_client(http.clone()))
+			})
 		}
 		Platform::Kick => {
 			tracing::debug!("[app.ui] фабрика: реальный Centrifugo-транспорт Kick");
 			// Ф4.4: один KickApi на все соединения и реконнекты — TTL-кеш
 			// channel_ids шарится (клон дёшев — Arc внутри).
 			let kick_api = crate::kick::api::KickApi::new();
+			// Ф4.7: realtime на общем браузерном клиенте (WAF Kick);
+			// curl-fallback сохраняется внутри KickRealtimeApi.
+			let realtime =
+				crate::kick::realtime::KickRealtimeApi::with_client(http.browser.clone());
 			Box::new(move || {
-				Box::new(crate::kick::transport::KickChatTransport::with_api(
+				Box::new(crate::kick::transport::KickChatTransport::with_client(
 					kick_api.clone(),
+					realtime.clone(),
 				))
 			})
 		}
 		Platform::VkLive => {
 			tracing::debug!("[app.ui] фабрика: Centrifugo-транспорт VK");
-			Box::new(|| Box::new(crate::vk::transport::VkChatTransport::new()))
+			// Ф4.7: общий браузерный клиент; X11-UA выставляется на каждом
+			// REST-запросе (Ф4.3 — не подменять, см. vk/transport.rs).
+			let http = http.browser.clone();
+			Box::new(move || {
+				Box::new(crate::vk::transport::VkChatTransport::with_client(
+					http.clone(),
+				))
+			})
 		}
 		Platform::GoodGame => {
 			tracing::debug!("[app.ui] фабрика: WS-транспорт GoodGame (гость)");
-			Box::new(|| Box::new(crate::goodgame::transport::GoodGameChatTransport::new()))
+			// Ф4.7: GoodGameApi на общем браузерном клиенте — один на все
+			// соединения и реконнекты (таймаут резолва — на запросе).
+			let api = crate::goodgame::api::GoodGameApi::with_client(http.browser.clone());
+			Box::new(move || {
+				Box::new(crate::goodgame::transport::GoodGameChatTransport::with_api(
+					api.clone(),
+				))
+			})
 		}
 	}
 }

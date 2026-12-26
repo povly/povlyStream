@@ -226,6 +226,8 @@ impl Default for KickRealtimeApi {
 }
 
 impl KickRealtimeApi {
+	/// Своя сборка клиента (паттерн порта; прод — with_client, Ф4.7).
+	#[allow(dead_code)]
 	pub fn new() -> Self {
 		let http = Self::build_http();
 		tracing::debug!(
@@ -233,6 +235,14 @@ impl KickRealtimeApi {
 			"[kick.realtime] клиент создан (reqwest + curl-fallback)"
 		);
 		Self { http }
+	}
+
+	/// Ф4.7: клиент снаружи — общий браузерный клиент из HttpGlobal
+	/// (Composition Root). curl-fallback сохраняется: WAF может отклонить
+	/// reqwest в рантайме.
+	pub fn with_client(http: reqwest::Client) -> Self {
+		tracing::debug!("[kick.realtime] клиент создан (общий HTTP-клиент + curl-fallback)");
+		Self { http: Some(http) }
 	}
 
 	/// `None` — если TLS-бэкенд reqwest не поднялся: тогда только curl.

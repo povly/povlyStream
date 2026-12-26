@@ -53,6 +53,16 @@ pub struct EmoteGlobal {
 
 impl Global for EmoteGlobal {}
 
+/// Ф4.7: единые HTTP-клиенты приложения: `app` — UA приложения
+/// (gpui-картинки, Helix, YouTube, смайлы), `browser` — браузерный UA
+/// (Kick realtime, GoodGame API). Клон дёшев (Arc внутри).
+pub struct HttpGlobal {
+	pub app: reqwest::Client,
+	pub browser: reqwest::Client,
+}
+
+impl Global for HttpGlobal {}
+
 /// Глобал досье (Task 19): общий HTTP-клиент + учётные данные Helix.
 /// `credentials: None` — токен не настроен: карточка зрителя работает
 /// в режиме деградации (только локальная история). Меняется из окна
@@ -138,17 +148,30 @@ pub fn run() {
 			cx.set_global(TokioGlobal(runtime));
 			tracing::debug!("[app.init] tokio-рантайм поднят");
 
-			// 1.5. Общий HTTP-клиент: провайдеры смайлов + дисковый кеш
-			// картинок + загрузка удалённых картинок gpui (`img(url)` без
-			// зарегистрированного клиента падает с «No HttpClient available»
-			// — наблюдение 2026-12-12). Сборка клиента практически не может
+			// 1.5. Единые HTTP-клиенты (Ф4.7): `app` — UA приложения
+			// (провайдеры смайлов, дисковый кеш картинок, Helix, YouTube,
+			// апдейтер), `browser` — браузерный UA (Kick realtime,
+			// GoodGame API). Каждый строится ОДИН раз здесь — больше
+			// client_builder в проде не вызывается. Клиент gpui для загрузки
+			// удалённых картинок (`img(url)` без зарегистрированного клиента
+			// падает с «No HttpClient available» — наблюдение 2026-12-12)
+			// получает тот же `app`. Сборка клиента практически не может
 			// упасть (TLS-инициализация) — как и tokio runtime, expect.
 			let shared_http = crate::infrastructure::http::client_builder()
 				.build()
-				.expect("reqwest-клиент должен собираться");
+				.expect("reqwest-клиент приложения должен собираться");
+			let browser_http = crate::infrastructure::http::client_builder()
+				.user_agent(crate::infrastructure::http::BROWSER_UA)
+				.build()
+				.expect("браузерный reqwest-клиент должен собираться");
+			cx.set_global(HttpGlobal {
+				app: shared_http.clone(),
+				browser: browser_http,
+			});
 			let tokio = cx.global::<TokioGlobal>().0.handle().clone();
+			// gpui-мост — тот же клиент приложения (HttpGlobal.app).
 			cx.set_http_client(ReqwestHttpClient::new(shared_http.clone(), tokio));
-			tracing::debug!("[app.init] HTTP-клиент gpui зарегистрирован");
+			tracing::debug!("[app.init] HTTP-клиенты app+browser собраны, gpui зарегистрирован");
 
 			// 2. Хаб: единый поток ChatEvent для UI.
 			let (event_tx, event_rx) = tokio::sync::mpsc::channel(256);

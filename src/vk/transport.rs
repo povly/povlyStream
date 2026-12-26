@@ -43,6 +43,8 @@ const ORIGIN: &str = "https://live.vkvideo.ru";
 /// Kick). Осознанное отличие от общего `BROWSER_UA` (Ф4.3): X11-вариант
 /// Chromium подделывает «рабочий стол Linux», а не Windows-браузер;
 /// на 403-поведение VK с общим UA не проверялось — НЕ менять без пробы.
+/// Ф4.7: транспорт ходит через общий браузерный клиент (HttpGlobal),
+/// поэтому X11-UA выставляется на каждом REST-запросе явно.
 const BROWSER_UA: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 /// Половинка WS для отправки (connect/subscribe/pong) после `split()`.
@@ -119,9 +121,11 @@ pub struct VkChatTransport {
 }
 
 impl VkChatTransport {
-	/// Клиент с браузерным UA и таймаутом на REST-запросы. Инфаллибельный
-	/// (Task 12): при неудаче сборки клиент транспорт уходит в состояние
-	/// ошибки вместо паники в tokio-задаче связи.
+	/// Своя сборка клиента с X11-браузерным UA и таймаутом (паттерн
+	/// порта; прод — with_client, Ф4.7). Инфаллибельный (Task 12):
+	/// при неудаче сборки клиент транспорт уходит в состояние ошибки
+	/// вместо паники в tokio-задаче связи.
+	#[allow(dead_code)]
 	pub fn new() -> Self {
 		match crate::infrastructure::http::client_builder()
 			.user_agent(BROWSER_UA)
@@ -150,9 +154,9 @@ impl VkChatTransport {
 		}
 	}
 
-	/// Клиент снаружи (переиспользование общего из Composition Root).
-	/// Контракт Task 25 (по образцу youtube/kick); фабрика использует `new()`.
-	#[allow(dead_code)]
+	/// Клиент снаружи (Ф4.7): общий браузерный клиент из HttpGlobal.
+	/// X11-UA (Ф4.3) выставляется на каждом REST-запросе — значение
+	/// не подменяется общим клиентом.
 	pub fn with_client(http: reqwest::Client) -> Self {
 		tracing::debug!("[vk.transport] транспорт создан (общий HTTP-клиент)");
 		Self {
@@ -214,6 +218,9 @@ impl VkChatTransport {
 			.get(&url)
 			.header("Origin", ORIGIN)
 			.header("Referer", format!("{ORIGIN}/{slug}/"))
+			// Ф4.3/Ф4.7: X11-браузерный UA — на каждом REST-запросе
+			// (клиент общий, UA не подменяется).
+			.header("User-Agent", BROWSER_UA)
 			.send()
 			.await
 			.map_err(|err| {
@@ -257,6 +264,8 @@ impl VkChatTransport {
 		let response = http
 			.get(&url)
 			.header("Origin", ORIGIN)
+			// Ф4.3/Ф4.7: X11-браузерный UA — на каждом REST-запросе.
+			.header("User-Agent", BROWSER_UA)
 			.send()
 			.await
 			.map_err(|err| {
