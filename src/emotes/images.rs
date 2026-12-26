@@ -431,21 +431,33 @@ impl ImageCache {
 				Err(err) => return Err(classify(err)),
 			}
 		}
-		if let Some(parent) = path.parent()
-			&& let Err(err) = fs::create_dir_all(parent)
-		{
-			return Err((EmoteError::Provider(format!("{err}")), false));
-		}
-		let tmp = path.with_extension("part");
-		if let Err(err) = fs::write(&tmp, &bytes) {
-			let _ = fs::remove_file(&tmp);
-			return Err((EmoteError::Provider(format!("{err}")), false));
-		}
-		if let Err(err) = fs::rename(&tmp, path) {
-			let _ = fs::remove_file(&tmp);
-			return Err((EmoteError::Provider(format!("{err}")), false));
-		}
-		Ok(())
+		// Ф3.8: файловая запись (гифка может быть мегабайтом) — в
+		// spawn_blocking, tokio-воркер не блокируется.
+		let write_path = path.to_owned();
+		tokio::task::spawn_blocking(move || -> Result<(), (EmoteError, bool)> {
+			if let Some(parent) = write_path.parent()
+				&& let Err(err) = fs::create_dir_all(parent)
+			{
+				return Err((EmoteError::Provider(format!("{err}")), false));
+			}
+			let tmp = write_path.with_extension("part");
+			if let Err(err) = fs::write(&tmp, &bytes) {
+				let _ = fs::remove_file(&tmp);
+				return Err((EmoteError::Provider(format!("{err}")), false));
+			}
+			if let Err(err) = fs::rename(&tmp, &write_path) {
+				let _ = fs::remove_file(&tmp);
+				return Err((EmoteError::Provider(format!("{err}")), false));
+			}
+			Ok(())
+		})
+		.await
+		.map_err(|err| {
+			(
+				EmoteError::Provider(format!("запись картинки: {err}")),
+				false,
+			)
+		})?
 	}
 }
 
