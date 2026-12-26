@@ -166,7 +166,7 @@ Meaning preservation: PASS — находки аудита перенесены 
   channel_ids → get_status_body; TTL-кеш channel_ids (~10 мин, 404-инвалидация).
 - [x] **Ф4.5.** Kick: ack-циклы ×4 → subscribe_lenient(lenient/fatal);
   счётчик команд вместо ручных +1/+2.
-- [ ] **Ф4.6.** UI-дедуп: locale_toggle_button() (3 копии),
+- [x] **Ф4.6.** UI-дедуп: locale_toggle_button() (3 копии),
   refresh_all_windows() (4), updater::open_releases_page() (6 в settings.rs),
   wait_disconnect() (connect.rs:192-366), tinted_row() (chat_panel.rs:391-450).
 - [ ] **Ф4.7.** DI общего клиента: HttpGlobal в app/mod.rs; фабрики

@@ -758,19 +758,7 @@ impl Render for BaseRender {
 			);
 		}
 		// Язык интерфейса: EN⇄RU на лету (set_locale + refresh всех окон).
-		let current_lang = crate::ui::locale::current();
-		title_bar = title_bar.child(
-			Button::new("locale-toggle")
-				.label(if current_lang == "ru" { "EN" } else { "RU" })
-				.tooltip(if current_lang == "ru" {
-					t!("main.tooltip.locale_switch_to_en")
-				} else {
-					t!("main.tooltip.locale_switch_to_ru")
-				})
-				.on_click(move |_, _window, cx| {
-					crate::ui::locale::toggle(cx);
-				}),
-		);
+		title_bar = title_bar.child(crate::ui::locale::locale_toggle_button());
 		// Окно подключения платформ: отдельное перетаскиваемое окно,
 		// инициализируется по центру (запрос 2026-12-23: Dialog не
 		// перетаскивается). Иконка — plug-zap из каталога Lucide (AllAssets).

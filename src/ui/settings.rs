@@ -136,9 +136,7 @@ impl Render for SettingsView {
 						),
 						cx,
 					);
-					for handle in cx.windows() {
-						let _ = handle.update(cx, |_, window, _| window.refresh());
-					}
+					crate::ui::locale::refresh_all_windows(cx);
 				}
 			});
 
@@ -180,9 +178,7 @@ impl Render for SettingsView {
 						),
 						cx,
 					);
-					for handle in cx.windows() {
-						let _ = handle.update(cx, |_, window, _| window.refresh());
-					}
+					crate::ui::locale::refresh_all_windows(cx);
 				}
 			});
 
@@ -549,10 +545,7 @@ impl Render for SettingsView {
 										),
 										cx,
 									);
-									crate::infrastructure::opener::open_in_browser(&format!(
-										"https://github.com/{}/releases/latest",
-										updater::RELEASES_REPO
-									));
+									updater::open_releases_page();
 									return;
 								}
 								updater::LinuxChannel::Flatpak => {
@@ -561,10 +554,7 @@ impl Render for SettingsView {
 										(NotificationType::Warning, t!("settings.updater.flatpak")),
 										cx,
 									);
-									crate::infrastructure::opener::open_in_browser(&format!(
-										"https://github.com/{}/releases/latest",
-										updater::RELEASES_REPO
-									));
+									updater::open_releases_page();
 									return;
 								}
 								updater::LinuxChannel::Pacman { package, helper } => {
@@ -599,12 +589,7 @@ impl Render for SettingsView {
 												),
 												cx,
 											);
-											crate::infrastructure::opener::open_in_browser(
-												&format!(
-													"https://github.com/{}/releases/latest",
-													updater::RELEASES_REPO
-												),
-											);
+											updater::open_releases_page();
 										}
 									}
 									return;
@@ -617,10 +602,7 @@ impl Render for SettingsView {
 										),
 										cx,
 									);
-									crate::infrastructure::opener::open_in_browser(&format!(
-										"https://github.com/{}/releases/latest",
-										updater::RELEASES_REPO
-									));
+									updater::open_releases_page();
 									return;
 								}
 								updater::LinuxChannel::Dpkg { .. }
@@ -695,10 +677,7 @@ impl Render for SettingsView {
 																err = err
 															),
 														);
-														crate::infrastructure::opener::open_in_browser(&format!(
-															"https://github.com/{}/releases/latest",
-															updater::RELEASES_REPO
-														));
+														updater::open_releases_page();
 													}
 												}
 												cx.update(|app| {
@@ -889,20 +868,8 @@ impl Render for SettingsView {
 			.child(
 				TitleBar::new()
 					.child(Label::new(t!("settings.title")))
-					.child({
-						// Язык интерфейса: EN⇄RU на лету (как в главном окне).
-						let current_lang = crate::ui::locale::current();
-						Button::new("locale-toggle")
-							.label(if current_lang == "ru" { "EN" } else { "RU" })
-							.tooltip(if current_lang == "ru" {
-								t!("main.tooltip.locale_switch_to_en")
-							} else {
-								t!("main.tooltip.locale_switch_to_ru")
-							})
-							.on_click(move |_, _window, cx| {
-								crate::ui::locale::toggle(cx);
-							})
-					}),
+					// Язык интерфейса: EN⇄RU на лету (как в главном окне).
+					.child(crate::ui::locale::locale_toggle_button()),
 			)
 			// Вся страница скроллится с видимым скроллбаром (фидбек
 			// 2026-12-22: overflow_y_scroll рисовал полосу невидимой).

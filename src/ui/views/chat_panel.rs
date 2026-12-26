@@ -390,28 +390,7 @@ fn message_row(
 	// (фидбек 2026-12-24: «слева отступы и снизу не хватает»).
 	if flash {
 		let bg_hex = hsla_to_hex(colors.accent);
-		return div()
-			.flex()
-			.flex_row()
-			.items_stretch()
-			.rounded_md()
-			.overflow_hidden()
-			.mt(px(5.))
-			.bg(gpui::rgba((bg_hex << 8) | 0x38))
-			.child(div().w(px(3.)).bg(colors.accent))
-			.child(
-				div()
-					.flex()
-					.flex_row()
-					.items_start()
-					.gap_1()
-					.flex_1()
-					.min_w_0()
-					.px(px(6.))
-					.pt(px(3.))
-					.pb(px(10.))
-					.child(content.flex_1().min_w_0()),
-			);
+		return tinted_row(bg_hex, 0x38, colors.accent, content, None);
 	}
 
 	// Хайлайты (запрос 2026-12-21): подсветка строки цветом события +
@@ -425,6 +404,26 @@ fn message_row(
 	// периферийным зрением при скролле, не только мелкой плашкой справа.
 	// Внешний отступ сверху 5px и внутренний снизу 10px (фидбек
 	// 2026-12-22) — выделенная строка дышит так же, как обычная.
+	tinted_row(
+		tint,
+		0x2E,
+		Hsla::from(rgb(tint)),
+		content,
+		Some(highlight_chips(&message.highlights, message.id)),
+	)
+}
+
+/// Ф4.6: каркас подкрашенной строки чата — общий для flash-подсветки
+/// (клик по цитате) и хайлайтов событий: полоса 3px слева цветом
+/// события, скругление, отступы (сверху 5px, снизу 10px — фидбек
+/// 2026-12-22), контент + опциональные плашки справа.
+fn tinted_row(
+	tint_hex: u32,
+	tint_alpha: u32,
+	bar: Hsla,
+	content: Div,
+	chips: Option<AnyElement>,
+) -> Div {
 	div()
 		.flex()
 		.flex_row()
@@ -432,8 +431,8 @@ fn message_row(
 		.rounded_md()
 		.overflow_hidden()
 		.mt(px(5.))
-		.bg(gpui::rgba((tint << 8) | 0x2E))
-		.child(div().w(px(3.)).bg(Hsla::from(rgb(tint))))
+		.bg(gpui::rgba((tint_hex << 8) | tint_alpha))
+		.child(div().w(px(3.)).bg(bar))
 		.child(
 			div()
 				.flex()
@@ -446,7 +445,7 @@ fn message_row(
 				.pt(px(3.))
 				.pb(px(10.))
 				.child(content.flex_1().min_w_0())
-				.child(highlight_chips(&message.highlights, message.id)),
+				.children(chips),
 		)
 }
 

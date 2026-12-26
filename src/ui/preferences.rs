@@ -164,9 +164,7 @@ pub fn update_global(cx: &mut App, change: impl FnOnce(&mut ChatPrefs)) {
 	});
 	let snapshot = entity.read(cx).clone();
 	save(&snapshot);
-	for handle in cx.windows() {
-		let _ = handle.update(cx, |_, window, _| window.refresh());
-	}
+	crate::ui::locale::refresh_all_windows(cx);
 }
 
 #[cfg(test)]

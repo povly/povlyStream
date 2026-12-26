@@ -6,6 +6,8 @@
 use std::path::PathBuf;
 
 use gpui_kit::App;
+use gpui_kit::component::button::Button;
+use rust_i18n::t;
 use serde::{Deserialize, Serialize};
 
 const PREFERENCE_FILE: &str = "language.json";
@@ -71,9 +73,7 @@ pub fn apply(lang: &str, cx: &mut App) {
 	rust_i18n::set_locale(lang);
 	refresh_locale_cache(lang);
 	save(lang);
-	for handle in cx.windows() {
-		let _ = handle.update(cx, |_, window, _| window.refresh());
-	}
+	refresh_all_windows(cx);
 	tracing::info!("[ui.locale] язык применён: {lang}");
 }
 
@@ -81,6 +81,32 @@ pub fn apply(lang: &str, cx: &mut App) {
 pub fn toggle(cx: &mut App) {
 	let target = if current() == "ru" { "en" } else { "ru" };
 	apply(target, cx);
+}
+
+/// Ф4.6: refresh всех открытых окон — единый паттерн перерисовки после
+/// глобальных изменений (язык, настройки чата, сервер/порт оверлея).
+pub fn refresh_all_windows(cx: &mut App) {
+	for handle in cx.windows() {
+		let _ = handle.update(cx, |_, window, _| window.refresh());
+	}
+}
+
+/// Ф4.6: кнопка «EN⇄RU» для шапок окон (главное, настройки, подключение):
+/// метка — язык, на который переключит клик; клик — locale::toggle
+/// (set_locale + refresh всех окон). Бывшие 3 копии в
+/// ui/main.rs, ui/settings.rs и ui/connect.rs.
+pub fn locale_toggle_button() -> Button {
+	let current_lang = current();
+	Button::new("locale-toggle")
+		.label(if current_lang == "ru" { "EN" } else { "RU" })
+		.tooltip(if current_lang == "ru" {
+			t!("main.tooltip.locale_switch_to_en")
+		} else {
+			t!("main.tooltip.locale_switch_to_ru")
+		})
+		.on_click(|_, _window, cx| {
+			toggle(cx);
+		})
 }
 
 fn save(lang: &str) {

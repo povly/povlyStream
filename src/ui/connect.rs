@@ -152,20 +152,8 @@ impl Render for ConnectView {
 			.child(
 				TitleBar::new()
 					.child(Label::new(t!("main.connect_window.title")))
-					.child({
-						// Язык интерфейса: EN⇄RU на лету (как в главном окне).
-						let current_lang = crate::ui::locale::current();
-						Button::new("locale-toggle")
-							.label(if current_lang == "ru" { "EN" } else { "RU" })
-							.tooltip(if current_lang == "ru" {
-								t!("main.tooltip.locale_switch_to_en")
-							} else {
-								t!("main.tooltip.locale_switch_to_ru")
-							})
-							.on_click(move |_, _window, cx| {
-								crate::ui::locale::toggle(cx);
-							})
-					}),
+					// Язык интерфейса: EN⇄RU на лету (как в главном окне).
+					.child(crate::ui::locale::locale_toggle_button()),
 			)
 			.child(
 				div()
@@ -175,6 +163,49 @@ impl Render for ConnectView {
 					.overflow_y_scrollbar()
 					.child(div().flex().flex_col().p_3().child(rows)),
 			)
+	}
+}
+
+/// Канал подтверждения Disconnect (Task 4): ответ задачи связи —
+/// `Ok(())` или ошибка транспорта; закрытие канала — задача умерла.
+type DisconnectReply =
+	tokio::sync::oneshot::Receiver<Result<(), crate::chat::transport::TransportError>>;
+
+/// Ф4.6: отправить Disconnect в хаб (короткий lock, Task 4): связь
+/// удаляется из карты хаба, подтверждение ждёт `wait_disconnect`.
+fn hub_disconnect_request(cx: &App, key: &ConnectionKey) -> Result<DisconnectReply, HubError> {
+	cx.global::<HubGlobal>()
+		.hub
+		.lock()
+		.unwrap()
+		.disconnect_request(key)
+}
+
+/// Ф4.6: ожидание подтверждения Disconnect с таймаутом 5 c в gpui-задаче
+/// (общий хвост Online-disconnect и отмены Connecting). Таймер —
+/// исполнитель gpui: tokio::time::timeout в gpui-задаче паникует
+/// «there is no reactor running» (фикс-регрессии, репорт 2026-12-19).
+async fn wait_disconnect(
+	cx: &gpui::AsyncApp,
+	reply: DisconnectReply,
+) -> Result<(), crate::chat::transport::TransportError> {
+	let mut timer = cx
+		.update(|app| {
+			app.background_executor()
+				.timer(std::time::Duration::from_secs(5))
+		})
+		.fuse();
+	let mut reply = reply.fuse();
+	futures::select! {
+		res = reply => match res {
+			Ok(res) => res,
+			Err(_) => Err(crate::chat::transport::TransportError::Connection(
+				t!("main.error.no_reply").into_owned(),
+			)),
+		},
+		() = timer => Err(crate::chat::transport::TransportError::Connection(
+			t!("main.error.disconnect_timeout").into_owned(),
+		)),
 	}
 }
 
@@ -210,12 +241,7 @@ fn connect_button(
 				// связи синхронно (короткий lock), ответ ждём в gpui-задаче
 				// с таймаутом 5 c: UI-поток не блокируется даже при забитом
 				// канале событий.
-				let reply = cx
-					.global::<HubGlobal>()
-					.hub
-					.lock()
-					.unwrap()
-					.disconnect_request(&key);
+				let reply = hub_disconnect_request(cx, &key);
 				match reply {
 					Ok(reply) => {
 						window.push_notification(
@@ -228,32 +254,7 @@ fn connect_button(
 						// Событие Disconnected от задачи связи переведёт в Offline.
 						let window_handle = window.window_handle();
 						cx.spawn(async move |cx| {
-							// Фикс-регрессии (репорт 2026-12-19): tokio::time::timeout
-							// требует tokio-контекст, которого в gpui-задаче нет —
-							// паника «there is no reactor running». Таймер —
-							// исполнителя gpui (как в helix-контроллере app/mod.rs).
-							let mut timer = cx
-								.update(|app| {
-									app.background_executor()
-										.timer(std::time::Duration::from_secs(5))
-								})
-								.fuse();
-							let mut reply = reply.fuse();
-							let result = futures::select! {
-								res = reply => match res {
-									Ok(res) => res,
-									Err(_) => {
-										Err(crate::chat::transport::TransportError::Connection(
-											t!("main.error.no_reply").into_owned(),
-										))
-									}
-								},
-								() = timer => {
-									Err(crate::chat::transport::TransportError::Connection(
-										t!("main.error.disconnect_timeout").into_owned(),
-									))
-								}
-							};
+							let result = wait_disconnect(cx, reply).await;
 							if let Err(err) = result {
 								tracing::warn!("[app] отключение не удалось: {err}");
 								cx.update(|app| {
@@ -305,12 +306,7 @@ fn connect_button(
 				tracing::info!("[app] отмена подключения {}", key.label());
 				// Task 4 (плана MVP): без block_on — команда синхронно,
 				// ответ в gpui-задаче.
-				let reply = cx
-					.global::<HubGlobal>()
-					.hub
-					.lock()
-					.unwrap()
-					.disconnect_request(&key);
+				let reply = hub_disconnect_request(cx, &key);
 				// Точка в Offline независимо от ответа: задача связи
 				// закроется по команде; парный Disconnected придёт из хаба.
 				let state = cx.global::<StateGlobal>().state.clone();
@@ -322,30 +318,8 @@ fn connect_button(
 					Ok(reply) => {
 						cx.spawn(async move |_cx| {
 							// Offline уже поставлен; ответ ждём с таймаутом 5 c,
-							// чтобы gpui-задача не висела вечно. Таймер — gpui
-							// (tokio::time::timeout в gpui-задаче паникует).
-							let mut timer = _cx
-								.update(|app| {
-									app.background_executor()
-										.timer(std::time::Duration::from_secs(5))
-								})
-								.fuse();
-							let mut reply = reply.fuse();
-							let result = futures::select! {
-								res = reply => match res {
-									Ok(res) => res,
-									Err(_) => {
-										Err(crate::chat::transport::TransportError::Connection(
-											t!("main.error.no_reply").into_owned(),
-										))
-									}
-								},
-								() = timer => {
-									Err(crate::chat::transport::TransportError::Connection(
-										t!("main.error.disconnect_timeout").into_owned(),
-									))
-								}
-							};
+							// чтобы gpui-задача не висела вечно (wait_disconnect).
+							let result = wait_disconnect(_cx, reply).await;
 							if let Err(err) = result {
 								tracing::warn!("[app] отмена подключения: {err}");
 							}

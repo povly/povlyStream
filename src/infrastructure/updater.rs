@@ -37,6 +37,15 @@ pub const RELEASES_REPO: &str = match option_env!("POVLY_RELEASES_REPO") {
 	None => "povly/povlyStream",
 };
 
+/// Ф4.6: открыть страницу релизов GitHub — общий fallback всех путей
+/// обновления, которые приложение не смогло выполнить само (AppImage,
+/// Flatpak, системная установка, провал терминала/pkexec).
+pub fn open_releases_page() {
+	crate::infrastructure::opener::open_in_browser(&format!(
+		"https://github.com/{RELEASES_REPO}/releases/latest"
+	));
+}
+
 /// Глобал: тег последнего найденного релиза — индикатор в шапке
 /// главного окна. `None` — проверки не было / новой версии нет.
 pub struct UpdateGlobal {
