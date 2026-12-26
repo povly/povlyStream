@@ -199,8 +199,9 @@ Meaning preservation: PASS — находки аудита перенесены 
   больше не важен, override `POVLY_THP_DISABLE=0`; (2) лимит арен
   `mallopt(M_ARENA_MAX=2)` до спавна воркеров — полевые данные: без
   лимита +94 МБ скачок до 530+ после пиков гифок, с лимитом плато
-  393 (override `POVLY_MALLOC_ARENA_MAX`); (3) `malloc_trim(0)` раз
-  в 60 с (поток malloc-trim). Сбои — в лог, не паника.
+  393 (override `POVLY_MALLOC_ARENA_MAX`); (3) `malloc_trim(0)` по таймеру — поток malloc-trim, дефолт
+  60 с, override `POVLY_MALLOC_TRIM_SECS` (0 — выключить; для слабых
+  ПК при заметных микрофризах от MADV_DONTNEED). Сбои — в лог, не паника.
 - [x] **Ф5.5 (M2, ЭКСПЕРИМЕНТ).** mimalloc за feature-флагом
   #[global_allocator]; A/B замер RSS Windows/Linux (heaptrack/VMMap);
   сливать только при подтверждённом выигрыше.

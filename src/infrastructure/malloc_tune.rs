@@ -10,19 +10,22 @@
 //!    «до 8×ядер», и после пиков GIF-декода каждая удерживает
 //!    освобождённые страницы — RSS растёт ступенями до 530+ МБ; при
 //!    `M_ARENA_MAX=2` — стабильное плато 393 МБ.
-//! 3. `malloc_trim(0)` раз в минуту возвращает freed-страницы арен ОС
+//! 3. `malloc_trim(0)` по таймеру возвращает freed-страницы арен ОС
 //!    после пиков (пункт M4 research'а, Ф5.4 плана).
 //!
 //! Переопределения: `POVLY_THP_DISABLE=0` (не глушить THP),
-//! `POVLY_MALLOC_ARENA_MAX` (1..=64). Сбои — в лог, не паника
-//! (разные ПК/дистры/ядра).
+//! `POVLY_MALLOC_ARENA_MAX` (1..=64), `POVLY_MALLOC_TRIM_SECS`
+//! (период trim'а, 0 — выключить). Сбои — в лог, не паника
+//! (разные ПК/дистры/ядра). Модуль полезен и при future-mimalloc:
+//! THP глушит и сегменты mimalloc, а mallopt/trim сдерживают glibc-
+//! сторону C-библиотек.
 
 /// Дефолт `M_ARENA_MAX`: main-арена + одна под воркеров.
 const DEFAULT_ARENA_MAX: i32 = 2;
 
-/// Период `malloc_trim(0)`: кадры, выселенные из LRU, оставляют
-/// freed-страницы в аренах — раз в минуту отдаём их ОС.
-const TRIM_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
+/// Дефолт периода `malloc_trim(0)` в секундах: кадры, выселенные из
+/// LRU, оставляют freed-страницы в аренах — раз в минуту отдаём их ОС.
+const DEFAULT_TRIM_SECS: u64 = 60;
 
 /// Лимит арен из `POVLY_MALLOC_ARENA_MAX` (валидация 1..=64) или дефолт.
 /// Отдельная чистая функция — тестируется без env.
@@ -32,15 +35,18 @@ fn arena_max_from(raw: Option<&str>) -> i32 {
 		.unwrap_or(DEFAULT_ARENA_MAX)
 }
 
-/// Глушить ли THP для процесса: по умолчанию да, `POVLY_THP_DISABLE=0`
-/// отменяет (для экспериментов A/B).
-fn thp_disable_requested(raw: Option<&str>) -> bool {
-	raw != Some("0")
+/// Период trim'а из `POVLY_MALLOC_TRIM_SECS`: 0 — выключить, иначе
+/// валидация 1..=3600; вне диапазона/мусор — дефолт. Чистая функция
+/// без env — удобно тестировать.
+fn trim_secs_from(raw: Option<&str>) -> u64 {
+	raw.and_then(|v| v.trim().parse::<u64>().ok())
+		.filter(|&s| s <= 3600)
+		.unwrap_or(DEFAULT_TRIM_SECS)
 }
 
-/// Вызвать один раз в начале `main()`, до спавна потоков: `mallopt`
-/// действует на арены, создаваемые ПОСЛЕ вызова, а воркеры gpui и
-/// tokio рождаются позже.
+/// Вызвать один раз в начале `main()`, после `logging::init()` (диагностика
+/// в лог) и до спавна потоков: `mallopt` действует на арены, создаваемые
+/// ПОСЛЕ вызова, а воркеры gpui и tokio рождаются позже.
 pub fn init() {
 	disable_thp_for_process();
 
@@ -50,10 +56,15 @@ pub fn init() {
 	let applied = unsafe { libc::mallopt(libc::M_ARENA_MAX, max) };
 	tracing::info!("[malloc] M_ARENA_MAX={max} (mallopt applied={applied})");
 
+	let secs = trim_secs_from(std::env::var("POVLY_MALLOC_TRIM_SECS").ok().as_deref());
+	if secs == 0 {
+		tracing::info!("[malloc] периодический trim выключен (POVLY_MALLOC_TRIM_SECS=0)");
+		return;
+	}
 	let spawned = std::thread::Builder::new()
 		.name("malloc-trim".into())
-		.spawn(|| loop {
-			std::thread::sleep(TRIM_INTERVAL);
+		.spawn(move || loop {
+			std::thread::sleep(std::time::Duration::from_secs(secs));
 			// SAFETY: `malloc_trim(0)` — возвращает freed-страницы арен ОС
 			// (MADV_DONTNEED); повторный доступ — обычный page fault.
 			let released = unsafe { libc::malloc_trim(0) };
@@ -82,9 +93,15 @@ fn disable_thp_for_process() {
 	}
 }
 
+/// Глушить ли THP для процесса: по умолчанию да, `POVLY_THP_DISABLE=0`
+/// отменяет (для экспериментов A/B).
+fn thp_disable_requested(raw: Option<&str>) -> bool {
+	raw != Some("0")
+}
+
 #[cfg(test)]
 mod tests {
-	use super::{arena_max_from, thp_disable_requested};
+	use super::{arena_max_from, thp_disable_requested, trim_secs_from};
 
 	#[test]
 	fn arena_default_without_env() {
@@ -112,5 +129,20 @@ mod tests {
 		assert!(thp_disable_requested(Some("")));
 		assert!(thp_disable_requested(Some("1")));
 		assert!(!thp_disable_requested(Some("0")));
+	}
+
+	#[test]
+	fn trim_default_and_override() {
+		assert_eq!(trim_secs_from(None), 60);
+		assert_eq!(trim_secs_from(Some("")), 60);
+		assert_eq!(trim_secs_from(Some("junk")), 60);
+		assert_eq!(trim_secs_from(Some("300")), 300);
+		assert_eq!(trim_secs_from(Some(" 5 ")), 5);
+	}
+
+	#[test]
+	fn trim_zero_disables_and_range_falls_back() {
+		assert_eq!(trim_secs_from(Some("0")), 0);
+		assert_eq!(trim_secs_from(Some("4000")), 60);
 	}
 }
