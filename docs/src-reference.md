@@ -47,6 +47,7 @@ src/
 │   ├── paths.rs           — APP_ID + каталоги конфига/кеша/данных (единая точка)
 │   ├── config.rs          — read_json/write_json_atomic: общий IO JSON-конфигов
 │   ├── ws.rs              — watchdog-чтение кадров WS (vk/goodgame)
+│   ├── malloc_tune.rs     — (linux-gnu) авто-тюнинг glibc malloc: THP/арены/trim
 │   ├── updater.rs         — установка обновлений (стриминг чанками, откат бинарника)
 │   └── update_check.rs / opener.rs / process.rs
 └── ui/
@@ -230,6 +231,7 @@ src/
 | `paths.rs` | `APP_ID` = `"povly-stream"` — единая точка имён: подкаталоги конфигов/кеша/данных, app_id окон (Wayland/X11), связь со `StartupWMClass` .desktop; `config_dir()`/`cache_dir()`/`data_dir()` строятся только здесь | литерал `"povly-stream"` и `dirs::*_dir().join(...)` повторялись в ~15 местах; смена имени — правка одной константы |
 | `config.rs` (pub(crate)) | `read_json` — толерантное чтение JSON-конфига: файла нет → `None` + DEBUG (штатный первый запуск), битый JSON/IO-ошибка → `None` + WARN; `write_json_atomic` — pretty-JSON → `<path>.tmp` → `rename` (параллельный читатель — страница оверлея, второй инстанс — никогда не видит полфайла) | паттерн read/write копировался во всех конфиг-файлах; прежний `fs::write` при обрыве оставлял обрезанный JSON, деградировавший при старте до дефолтов |
 | `ws.rs` (pub(crate)) | `next_frame_with_watchdog(stream, timeout, tag)` → `FrameOrTimeout` (Frame/Closed/Timeout) — чтение кадра WS с watchdog неактивности, WARN при истечении | общий хвост vk/goodgame (Task 3); EventSub держит свой вариант — другой тип ошибок сессии |
+| `malloc_tune.rs` (linux-gnu) | `init()` в начале `main()`: `prctl(PR_SET_THP_DISABLE)` — THP глушится для процесса (−150 МБ на системах `[always]`, рут не нужен); `mallopt(M_ARENA_MAX=2)` до спавна воркеров (без лимита арены держат freed-страницы пиков гифок: 530+ МБ против плато 393); поток `malloc-trim` — `malloc_trim(0)` раз в 60 с; overrides `POVLY_THP_DISABLE=0`, `POVLY_MALLOC_ARENA_MAX`; сбои — в лог, не паника | полевые данные 2026-12-26: THP=`[always]` + uncapped-арены = 530+ МБ на 24-ядерной машине; Windows/macOS/musl не затронуты (cfg-гейт) |
 | `http_client.rs` | мост gpui `http_client` → reqwest: запросы в tokio-рантайме приложения, тела буферизуются чанками с лимитом 16 МБ | `img(url)` gpui качает тем же клиентом, что и адаптеры |
 | `updater.rs` | скачивание архива/инсталлятора чанками (стриминг в файл — тело не буферизуется целиком); `fetch_checksums_text` — 404 → `None` (каналы без checksums.txt, не ошибка); `swap_binary` — `<bin>.old` → новый на место, провал копии возвращает старый (откат — после сбоя остаётся запускаемый файл); `open_releases_page` — фолбэк из настроек при неудаче обновления | обрыв посреди скачивания не оставляет битый бинарник; страницы релизов ведут из всех веток ошибки |
 | `process.rs` | `no_window`/`no_window_tokio` + `CREATE_NO_WINDOW`: спавн дочерних процессов (curl Kick, certutil/tar обновления, explorer) без консольных окон на Windows, no-op на других ОС | вспышки консоли на пару секунд при подключении/обновлении раздражали стримера |

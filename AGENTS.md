@@ -27,7 +27,7 @@ povly-stream/
 │   ├── app/              # каркас приложения: tokio-рантайм, хаб, окно (глобалы GPUI)
 │   ├── chat/             # ядро чата (фича): модели, порт ChatTransport, хаб
 │   ├── emotes/           # смайлы BTTV/7TV/FFZ/GoodGame: модели, порт EmoteProvider, кеш (память+диск)
-│   ├── infrastructure/   # кросс-модульная инфраструктура: логирование, HTTP-мост gpui→reqwest, общие пути (paths) и сборка HTTP-клиентов (http), JSON-конфиги (config), WS-хелперы (ws), открытие ссылок, проверка/установка обновлений, спавн процессов без консоли (CREATE_NO_WINDOW)
+│   ├── infrastructure/   # кросс-модульная инфраструктура: логирование, HTTP-мост gpui→reqwest, общие пути (paths) и сборка HTTP-клиентов (http), JSON-конфиги (config), WS-хелперы (ws), открытие ссылок, проверка/установка обновлений, спавн процессов без консоли (CREATE_NO_WINDOW), авто-тюнинг glibc malloc (malloc_tune: THP/арены/trim, linux-gnu)
 │   ├── kick/             # адаптер Kick: публичный API канала + Centrifugo-транспорт чата (гостевой JWT), фикстуры
 │   ├── overlay/          # OBS-оверлей: HTTP+WS-сервер (axum), редактор, пресеты тем, overlay.json
 │   ├── state/            # AppState: сообщения + статусы связей (Entity)
@@ -75,7 +75,7 @@ povly-stream/
 | `src/kick/` | Kick-чат: `api.rs` + `realtime.rs` (публичный API, guest-JWT) → Centrifugo-транспорт `transport.rs` |
 | `src/vk/` | VK Видео Live: `transport.rs` — Centrifugo v2, чтение анонимно |
 | `src/goodgame/` | GoodGame: `api.rs` (резолв канала), `models.rs` (кадры v2), `transport.rs` (WS-порт) |
-| `src/infrastructure/` | `logging.rs` — логи (tracing + мост `log`, переключатель на лету, ротация экспортов); `http_client.rs` — HTTP-мост gpui→reqwest; `http.rs` — общие UA/таймауты + сборка HTTP-клиентов (`client_builder`); `paths.rs` — APP_ID и каталоги конфига/кеша/данных; `config.rs` — толерантное чтение и атомарная запись JSON-конфигов; `ws.rs` — watchdog-чтение кадров WS (vk/goodgame); `opener.rs` — открытие ссылок; `update_check.rs`/`updater.rs` — проверка и установка обновлений; `process.rs` — спавн дочерних процессов без консольных окон (CREATE_NO_WINDOW) |
+| `src/infrastructure/` | `logging.rs` — логи (tracing + мост `log`, переключатель на лету, ротация экспортов); `http_client.rs` — HTTP-мост gpui→reqwest; `http.rs` — общие UA/таймауты + сборка HTTP-клиентов (`client_builder`); `paths.rs` — APP_ID и каталоги конфига/кеша/данных; `config.rs` — толерантное чтение и атомарная запись JSON-конфигов; `ws.rs` — watchdog-чтение кадров WS (vk/goodgame); `opener.rs` — открытие ссылок; `update_check.rs`/`updater.rs` — проверка и установка обновлений; `malloc_tune.rs` (linux-gnu) — авто-тюнинг памяти: THP-глушение `prctl`, лимит арен `mallopt`, `malloc_trim` по таймеру; `process.rs` — спавн дочерних процессов без консольных окон (CREATE_NO_WINDOW) |
 | `Cargo.toml` | Манифест пакета: имя, версия, зависимости |
 | `opencode.json` | Конфигурация MCP-серверов проекта |
 

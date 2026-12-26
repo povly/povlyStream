@@ -42,7 +42,7 @@ povly-stream/
 │   ├── chat/             # ядро чата (фича): модели, порт ChatTransport, хаб
 │   ├── emotes/           # смайлы BTTV/7TV/FFZ/GoodGame: модели, порт EmoteProvider, кеш (память+диск)
 │   ├── overlay/          # OBS-оверлей: HTTP+WS-сервер (axum), редактор, пресеты тем
-│   ├── infrastructure/   # кросс-модульная инфраструктура: логирование, HTTP-мост gpui→reqwest, общие пути (paths), сборка HTTP-клиентов (http), JSON-конфиги (config), WS-хелперы (ws), открытие ссылок, обновления
+│   ├── infrastructure/   # кросс-модульная инфраструктура: логирование, HTTP-мост gpui→reqwest, общие пути (paths), сборка HTTP-клиентов (http), JSON-конфиги (config), WS-хелперы (ws), открытие ссылок, обновления, авто-тюнинг glibc malloc (malloc_tune)
 │   ├── kick/             # адаптер Kick: публичный API канала + Centrifugo-транспорт чата (гостевой JWT)
 │   ├── state/            # AppState: сообщения + статусы подключений (GPUI Entity)
 │   ├── twitch/           # адаптер Twitch: IRC (twitch-irc), Helix REST, EventSub WS

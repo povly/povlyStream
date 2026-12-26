@@ -188,10 +188,19 @@ Meaning preservation: PASS — находки аудита перенесены 
   иначе clamp(ядра, 2..4). Файл: src/app/mod.rs:134.
 - [x] **Ф5.3 (M3).** Бюджеты кешей в настройки (imageCacheMb, diskCacheMb);
   в диагностику — живые: RSS, декодированные смайлы, строк в журнале.
-- [ ] **Ф5.4 (M4).** Linux: malloc_trim(0) по таймеру 60 с (cfg-гейт) —
+- [x] **Ф5.4 (M4).** Linux: malloc_trim(0) по таймеру 60 с (cfg-гейт) —
   только если Ф5.5 не принят.
   Решение (2026-12-26, пользователь «всё по рекомендации»): отложено
   до исхода A/B Ф5.5 — при принятом mimalloc не нужен.
+  Реализовано (2026-12-26, `src/infrastructure/malloc_tune.rs`, гейт
+  linux+gnu; mimalloc отклонён 857 vs 335 → trim актуален). Три
+  авто-фикса для разных ПК/дистров, без рута: (1) THP глушится для
+  процесса `prctl(PR_SET_THP_DISABLE)` — системный режим `[always]`
+  больше не важен, override `POVLY_THP_DISABLE=0`; (2) лимит арен
+  `mallopt(M_ARENA_MAX=2)` до спавна воркеров — полевые данные: без
+  лимита +94 МБ скачок до 530+ после пиков гифок, с лимитом плато
+  393 (override `POVLY_MALLOC_ARENA_MAX`); (3) `malloc_trim(0)` раз
+  в 60 с (поток malloc-trim). Сбои — в лог, не паника.
 - [x] **Ф5.5 (M2, ЭКСПЕРИМЕНТ).** mimalloc за feature-флагом
   #[global_allocator]; A/B замер RSS Windows/Linux (heaptrack/VMMap);
   сливать только при подтверждённом выигрыше.
