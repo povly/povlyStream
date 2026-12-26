@@ -95,9 +95,13 @@ pub fn init() {
 			// Установка порога также отключает dynamic adjustment (man mallopt).
 			let _ = unsafe { libc::mallopt(libc::M_TOP_PAD, TOP_PAD_KB * 1024) };
 			let top_pad_bytes = TOP_PAD_KB * 1024;
-			tracing::info!("[malloc] mmap-порог {kb} КБ ({threshold_bytes} Б), top-pad {TOP_PAD_KB} КБ ({top_pad_bytes} Б) (динамический порог glibc отключён, applied={applied})");
+			tracing::info!(
+				"[malloc] mmap-порог {kb} КБ ({threshold_bytes} Б), top-pad {TOP_PAD_KB} КБ ({top_pad_bytes} Б) (динамический порог glibc отключён, applied={applied})"
+			);
 		}
-		None => tracing::info!("[malloc] mmap-порог не тронут — динамическое поведение glibc (POVLY_MMAP_THRESHOLD_KB=0)"),
+		None => tracing::info!(
+			"[malloc] mmap-порог не тронут — динамическое поведение glibc (POVLY_MMAP_THRESHOLD_KB=0)"
+		),
 	}
 
 	let secs = trim_secs_from(std::env::var("POVLY_MALLOC_TRIM_SECS").ok().as_deref());
@@ -107,12 +111,14 @@ pub fn init() {
 	}
 	let spawned = std::thread::Builder::new()
 		.name("malloc-trim".into())
-		.spawn(move || loop {
-			std::thread::sleep(std::time::Duration::from_secs(secs));
-			// SAFETY: `malloc_trim(0)` — возвращает freed-страницы арен ОС
-			// (MADV_DONTNEED); повторный доступ — обычный page fault.
-			let released = unsafe { libc::malloc_trim(0) };
-			tracing::debug!("[malloc] trim released={released}");
+		.spawn(move || {
+			loop {
+				std::thread::sleep(std::time::Duration::from_secs(secs));
+				// SAFETY: `malloc_trim(0)` — возвращает freed-страницы арен ОС
+				// (MADV_DONTNEED); повторный доступ — обычный page fault.
+				let released = unsafe { libc::malloc_trim(0) };
+				tracing::debug!("[malloc] trim released={released}");
+			}
 		})
 		.is_ok();
 	if !spawned {
@@ -131,9 +137,13 @@ fn disable_thp_for_process() {
 	// принимает один аргумент (1 = disable), ошибки — отрицательный rc.
 	let rc = unsafe { libc::prctl(libc::PR_SET_THP_DISABLE, 1, 0, 0, 0) };
 	if rc == 0 {
-		tracing::info!("[malloc] THP отключён для процесса (PR_SET_THP_DISABLE) — без huge-page-инфляции RSS на системах [always]");
+		tracing::info!(
+			"[malloc] THP отключён для процесса (PR_SET_THP_DISABLE) — без huge-page-инфляции RSS на системах [always]"
+		);
 	} else {
-		tracing::warn!("[malloc] prctl(PR_SET_THP_DISABLE) не сработал (rc={rc}) — на системах THP=[always] возможна инфляция RSS; лечится системно: madvise");
+		tracing::warn!(
+			"[malloc] prctl(PR_SET_THP_DISABLE) не сработал (rc={rc}) — на системах THP=[always] возможна инфляция RSS; лечится системно: madvise"
+		);
 	}
 }
 
