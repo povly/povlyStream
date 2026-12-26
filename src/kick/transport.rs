@@ -398,9 +398,12 @@ fn parse_frame_value(value: serde_json::Value) -> Result<CentriFrame, KickError>
 	}
 
 	// Ответ на команду: id + один из ключей.
-	if let Some(id) = obj.get("id").and_then(|i| i.as_u64()) {
+	if let Some(id) = obj.get("id").and_then(serde_json::Value::as_u64) {
 		if let Some(err) = obj.get("error") {
-			let code = err.get("code").and_then(|c| c.as_u64()).unwrap_or(0);
+			let code = err
+				.get("code")
+				.and_then(serde_json::Value::as_u64)
+				.unwrap_or(0);
 			let message = err
 				.get("message")
 				.and_then(|m| m.as_str())
@@ -417,8 +420,8 @@ fn parse_frame_value(value: serde_json::Value) -> Result<CentriFrame, KickError>
 					.get("version")
 					.and_then(|v| v.as_str())
 					.map(String::from),
-				ping: connect.get("ping").and_then(|p| p.as_u64()),
-				ttl: connect.get("ttl").and_then(|t| t.as_u64()),
+				ping: connect.get("ping").and_then(serde_json::Value::as_u64),
+				ttl: connect.get("ttl").and_then(serde_json::Value::as_u64),
 			}
 		} else if obj.get("subscribe").is_some() {
 			CentriReply::SubscribeAck
@@ -505,7 +508,13 @@ fn map_badges(
 	identity: &Identity,
 	subscriber_badges: &std::collections::HashMap<u64, String>,
 ) -> Vec<Badge> {
-	let mut badges: Vec<Badge> = if !identity.badges_v2.is_empty() {
+	let mut badges: Vec<Badge> = if identity.badges_v2.is_empty() {
+		identity
+			.badges
+			.iter()
+			.map(|badge| map_badge_classic(&badge.r#type, badge.count))
+			.collect()
+	} else {
 		identity
 			.badges_v2
 			.iter()
@@ -527,24 +536,41 @@ fn map_badges(
 						title: badge.name.clone(),
 					});
 				}
-				// Уровень зрителя (фидбек 2026-12-22): картинки нет —
-				// рендерится медалью вида «Уровень N» (role_icon_specs).
-				if mapped.image.is_none()
-					&& let Some(level) = badge.level()
-				{
-					mapped.kind = BadgeKind::Other(format!("level-{level}"));
+				// Уровень зрителя (Ф5.3-репорт): без картинки — медаль «Уровень N» (role_icon_specs); с картинкой — титул «Уровень N».
+				if let Some(level) = badge.level() {
+					if mapped.image.is_none() {
+						mapped.kind = BadgeKind::Other(format!("level-{level}"));
+					} else {
+						mapped.image = mapped.image.map(|img| BadgeImage {
+							title: t!("chat.role.subscriber_level", level = level).to_string(),
+							..img
+						});
+					}
 				}
 				mapped
 			})
 			.collect()
-	} else {
-		identity
-			.badges
-			.iter()
-			.map(|badge| map_badge_classic(&badge.r#type, badge.count))
-			.collect()
 	};
 
+	// Репорт 2026-12-26 (дамп): саб-бейдж Kick шлёт ТОЛЬКО в классическом
+	// списке badges, badges_v2 его не несёт — дополняем kind'ами, которых
+	// в v2-списке нет (иначе саб пропадал).
+	for classic_badge in identity
+		.badges
+		.iter()
+		.map(|badge| map_badge_classic(&badge.r#type, badge.count))
+	{
+		let covered = badges.iter().any(|badge| {
+			badge.kind == classic_badge.kind
+				|| matches!(
+					(&badge.kind, &classic_badge.kind),
+					(BadgeKind::Subscriber, BadgeKind::Subscriber)
+				)
+		});
+		if !covered {
+			badges.push(classic_badge);
+		}
+	}
 	// Картинки саб-бейджей по месяцам (запрос 2026-12-21): тег несёт
 	// месяцы в version, URL — из ответа канала (channel-v2).
 	for badge in &mut badges {
@@ -583,8 +609,7 @@ pub(crate) fn map_message(
 	let badges = sender
 		.identity
 		.as_ref()
-		.map(|identity| map_badges(identity, subscriber_badges))
-		.unwrap_or_default();
+		.map_or_default(|identity| map_badges(identity, subscriber_badges));
 
 	let author = Author {
 		id: sender.id.to_string(),
@@ -633,10 +658,7 @@ pub(crate) fn map_message(
 pub(crate) fn map_delete(data: &serde_json::Value, slug: &str) -> Result<ChatEvent, KickError> {
 	let payload: DeleteMessageData = serde_json::from_value(data.clone())
 		.map_err(|err| KickError::Parse(format!("MessageDeletedEvent: {err}")))?;
-	let message_id = payload
-		.message
-		.map(|message| message.id)
-		.unwrap_or_default();
+	let message_id = payload.message.map_or_default(|message| message.id);
 	tracing::debug!(
 		message_id = %message_id,
 		"[kick.transport] сообщение удалено модератором"
@@ -676,7 +698,7 @@ pub(crate) fn map_subscription(
 pub(crate) fn map_banned(data: &serde_json::Value, slug: &str) -> Result<ChatEvent, KickError> {
 	let payload: UserBannedData = serde_json::from_value(data.clone())
 		.map_err(|err| KickError::Parse(format!("UserBannedEvent: {err}")))?;
-	let username = payload.user.map(|user| user.username).unwrap_or_default();
+	let username = payload.user.map_or_default(|user| user.username);
 	let text = match (payload.permanent, payload.duration) {
 		(Some(false), Some(minutes)) => t!(
 			"chat.event.kick_timeout",
@@ -711,7 +733,7 @@ fn str_field(data: &serde_json::Value, keys: &[&str]) -> Option<String> {
 /// Числовое поле из нескольких кандидатов.
 fn u64_field(data: &serde_json::Value, keys: &[&str]) -> Option<u64> {
 	keys.iter()
-		.find_map(|key| data.get(*key).and_then(|v| v.as_u64()))
+		.find_map(|key| data.get(*key).and_then(serde_json::Value::as_u64))
 }
 
 /// Имя актора: поле-строка ИЛИ вложенный объект `{username}`.
@@ -1308,8 +1330,7 @@ async fn pump(state: &mut Connected) -> Pump {
 				let code = frame.as_ref().map(|close| close.code);
 				let reason = frame
 					.as_ref()
-					.map(|close| close.reason.to_string())
-					.unwrap_or_default();
+					.map_or_default(|close| close.reason.to_string());
 				let terminal = close_code_is_terminal(code.map(u16::from));
 				tracing::warn!(
 					code = ?code,
@@ -1468,14 +1489,14 @@ fn dispatch_event(
 		"App\\Events\\StreamerIsLive" => {
 			let viewers = ["viewers", "viewer_count", "viewersCount"]
 				.iter()
-				.find_map(|key| data.get(key).and_then(|v| v.as_u64()))
+				.find_map(|key| data.get(key).and_then(serde_json::Value::as_u64))
 				.or_else(|| {
 					[
 						"/channel/livestream/viewers",
 						"/channel/livestream/viewer_count",
 					]
 					.iter()
-					.find_map(|ptr| data.pointer(ptr).and_then(|v| v.as_u64()))
+					.find_map(|ptr| data.pointer(ptr).and_then(serde_json::Value::as_u64))
 				});
 			tracing::info!(
 				slug = %slug,
@@ -1598,6 +1619,64 @@ mod tests {
 		};
 		assert_eq!(*platform, Platform::Kick);
 		text.clone()
+	}
+
+	#[test]
+	fn badges_v2_plus_classic_merge_subscriber() {
+		// Репорт 2026-12-26 (дамп): саб только в classic badges, v2 несёт
+		// кастомный бейдж и уровень с готовой картинкой. Ожидаем 3 бейджа:
+		// кастом (image_url), уровень (image_url + титул «Уровень N»),
+		// саб (картинка из каталога канала по месяцам).
+		let identity = Identity {
+			color: Some("#FFFFFF".to_owned()),
+			badges: vec![KickBadgeClassic {
+				r#type: "subscriber".to_owned(),
+				count: Some(3),
+			}],
+			badges_v2: vec![
+				KickBadgeV2 {
+					name: "rs_ags_blade".to_owned(),
+					badge_type: Some("global".to_owned()),
+					selected: Some(true),
+					count: None,
+					image_url: Some(
+						"https://ext.cdn.kick.com/chat/badges/rs_ags_blade_26f41c3c.png".to_owned(),
+					),
+					metadata: None,
+				},
+				KickBadgeV2 {
+					name: "level".to_owned(),
+					badge_type: Some("global".to_owned()),
+					selected: Some(true),
+					count: None,
+					image_url: Some("https://ext.cdn.kick.com/chat/badges/56_x.png".to_owned()),
+					metadata: Some(KickBadgeMetadata {
+						level: Some(serde_json::json!(56)),
+					}),
+				},
+			],
+		};
+
+		let mut subscriber_badges = HashMap::new();
+		subscriber_badges.insert(3, "https://files.kick.com/sub-3.png".to_owned());
+		let badges = map_badges(&identity, &subscriber_badges);
+
+		assert_eq!(badges.len(), 3, "кастом + уровень + саб");
+		assert!(badges[0].image.is_some(), "кастомный бейдж v2 с картинкой");
+		let title = badges[1].image.as_ref().map(|img| img.title.as_str());
+		assert!(
+			title == Some("Level 56") || title == Some("Уровень 56"),
+			"титул уровня человекочитаем: {title:?}"
+		);
+		assert!(
+			matches!(badges[2].kind, BadgeKind::Subscriber),
+			"саб из classic"
+		);
+		assert_eq!(
+			badges[2].image.as_ref().map(|img| img.url.as_str()),
+			Some("https://files.kick.com/sub-3.png"),
+			"картинка саба из каталога по месяцам"
+		);
 	}
 
 	#[test]
@@ -2028,7 +2107,7 @@ mod tests {
 			system_parts(&map_gifted_subscriptions(&gifted, "xqc").expect("событие"));
 		assert!(accent, "подарки — акцентные");
 		assert!(
-			text.contains("щедрый") && text.contains("5"),
+			text.contains("щедрый") && text.contains('5'),
 			"текст: {text}"
 		);
 
@@ -2160,7 +2239,7 @@ mod tests {
 	/// future уносит `state` с открытым сокетом; внешний таймаут на
 	/// весь прогон (60 с).
 	#[test]
-	#[ignore]
+	#[ignore = "живой WS-флоу Kick — запуск только вручную"]
 	fn kick_live_probe() {
 		let _ = tracing_subscriber::fmt()
 			.with_max_level(tracing::Level::DEBUG)
@@ -2178,12 +2257,11 @@ mod tests {
 			}
 			let probe = async {
 				loop {
-					match transport.next_event().await {
-						Some(event) => println!("EVENT: {event:?}"),
-						None => {
-							println!("PROBE: поток закрыт");
-							return;
-						}
+					if let Some(event) = transport.next_event().await {
+						println!("EVENT: {event:?}");
+					} else {
+						println!("PROBE: поток закрыт");
+						return;
 					}
 				}
 			};

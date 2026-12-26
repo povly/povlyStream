@@ -59,6 +59,7 @@ chat:
     vip: "VIP"
     subscriber: "Подписчик"
     subscriber_months: "Подписчик: %{months} мес."
+    subscriber_level: "Уровень %{level}"
     sub_gifter: "Подарил подписки"
     premium: "Twitch Prime"
     founder: "Основатель канала"
