@@ -1,17 +1,1 @@
 /target
-vendor/gpui/target
-vendor/gpui_platform_windows/target
-
-# локальная сборка пакетов (nfpm-тесты перед тегом)
-/povly-stream-linux-amd64/
-*.deb
-*.rpm
-*-setup.exe
-
-# Python кеш
-__pycache__/
-/node_modules/
-dist/
-
-# Локальные heaptrack-профили (замеры памяти)
-/heaptrack.*
