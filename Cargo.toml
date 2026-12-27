@@ -7,8 +7,18 @@ license = "GPL-3.0"
 # Ф5.5 вердикт (2026-12-26): mimalloc 3.7.3 на живой сессии 5 чатов
 # дал RSS 857 МБ за 40 секунд (glibc — 335 на том же этапе) —
 # отклонён; фича оставлена выключенной для будущих проверок.
+# Task 4 (память): повтор A/B с тюнингом (ARENA_RESERVE=64M и др. —
+# подозрение: дефолтный 1-ГиБ виртуальный резерв) + кандидат jemalloc
+# с пресетом memory-priority (TUNING.md). Вердикт A/B — сюда же.
 [features]
 mimalloc = ["dep:mimalloc"]
+# Гейт linux-gnu у опциональных депов в [target…] ниже; пресет —
+# malloc_tune::init_allocator_preset() через jemalloc_ctl.
+jemalloc = [
+  "dep:tikv-jemallocator",
+  "dep:tikv-jemalloc-ctl",
+  "tikv-jemallocator/background_threads_runtime_support",
+]
 
 [dependencies]
 gpui-kit = "1.0.0"
@@ -62,6 +72,10 @@ axum = { version = "0.8", features = ["ws"] }
 # Гейт gnu: musl этих символов не имеет, Windows/macOS не затрагивает.
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
 libc = "0.2"
+# Task 4 (память): аллокатор jemalloc за фичей jemalloc — A/B против
+# glibc-базлайна; пресет memory-priority применяется в рантайме.
+tikv-jemallocator = { version = "0.8", optional = true }
+tikv-jemalloc-ctl = { version = "0.8", optional = true }
 
 [build-dependencies]
 # Windows: иконка + VERSIONINFO в exe (build.rs → packaging/windows/*.rc).
@@ -72,6 +86,16 @@ embed-resource = "3.0"
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+# Профиль для локального профилирования (heaptrack/perf): release
+# с символами — отчёты читаются, адреса разыменовываются. Сборка:
+# cargo build --profile profiling → target/profiling/povly-stream.
+# Бинарь крупный (~230 МБ) и медленнее — в релизы не попадает
+# (CI/release собирают обычный release).
+[profile.profiling]
+inherits = "release"
+strip = false
+debug = "line-tables-only"
 
 [patch.crates-io]
 # Локальные патчи gpui: анимация GIF в неактивном/перекрытом окне + LRU-кеш
