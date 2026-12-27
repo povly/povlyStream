@@ -77,7 +77,7 @@ Meaning preservation: PASS — запрос переформулирован в 
   (depends on 1)
 
 ### Phase 3: Аллокаторы (эксперимент за флагами)
-- [ ] Task 4: A/B аллокаторов. Добавить optional-фичу jemalloc = ["dep:tikv-jemallocator", "dep:tikv-jemalloc-ctl"] (гейт linux-gnu в [target…], как у libc): #[cfg(all(feature="jemalloc", target_os="linux", target_env="gnu"))] глобальный аллокатор + runtime-пресет через tikv_jemalloc_ctl при старте: background_thread=true, narenas=2, dirty_decay_ms=5000, muzzy_decay_ms=5000, tcache_max=4096 (значения из TUNING.md memory-priority; лог [malloc] применённых опций + ошибки ctl — WARN). Для mimalloc-тюнинга: в malloc_tune.rs (или main.rs до старта) при feature="mimalloc" выставить MIMALLOC_ARENA_RESERVE=64M, MIMALLOC_PURGE_DELAY=0, MIMALLOC_EAGER_COMMIT=0, MIMALLOC_THP=0 до первых крупных аллокаций; лог [malloc] факта. Прогнать Task-1-методикой оба варианта на живой сессии; вердикт (оставляем glibc / берём фичу в дефолт сборки) записать в комментарий Cargo.toml рядом с существующим Ф5.5 — по образцу прежнего вердикта. Фичи в дефолтную сборку НЕ включать без победы в A/B.
+- [x] Task 4: A/B аллокаторов. Добавить optional-фичу jemalloc = ["dep:tikv-jemallocator", "dep:tikv-jemalloc-ctl"] (гейт linux-gnu в [target…], как у libc): #[cfg(all(feature="jemalloc", target_os="linux", target_env="gnu"))] глобальный аллокатор + runtime-пресет через tikv_jemalloc_ctl при старте: background_thread=true, narenas=2, dirty_decay_ms=5000, muzzy_decay_ms=5000, tcache_max=4096 (значения из TUNING.md memory-priority; лог [malloc] применённых опций + ошибки ctl — WARN). Для mimalloc-тюнинга: в malloc_tune.rs (или main.rs до старта) при feature="mimalloc" выставить MIMALLOC_ARENA_RESERVE=64M, MIMALLOC_PURGE_DELAY=0, MIMALLOC_EAGER_COMMIT=0, MIMALLOC_THP=0 до первых крупных аллокаций; лог [malloc] факта. Прогнать Task-1-методикой оба варианта на живой сессии; вердикт (оставляем glibc / берём фичу в дефолт сборки) записать в комментарий Cargo.toml рядом с существующим Ф5.5 — по образцу прежнего вердикта. Фичи в дефолтную сборку НЕ включать без победы в A/B.
   LOGGING: [malloc] INFO применённые пресеты (какой аллокатор активен), WARN ошибки ctl/env.
   Tests: юнит-тесты валидации пресетов; компиляция с --features jemalloc и --features mimalloc локально.
   Files: Cargo.toml, src/main.rs, src/infrastructure/malloc_tune.rs
@@ -144,12 +144,27 @@ Meaning preservation: PASS — запрос переформулирован в 
   Acceptance: RSS-дельта ≤5МБ после 10 циклов 50 GIF; ни одного detached strong-handle цикла в grep-отчёте.
   (depends on 1)
 
+### Phase 7b: Нулевые аллокации рендера и приёма (запрошено пользователем 2026-12-27, по находкам heaptrack)
+- [ ] Task 14: Кеш строк рендера и статические переводы. message_row::format (src/ui/views/chat_panel.rs) пересобирает текст строки на каждый кадр (heaptrack: цепочка t! → AtomicStr::from → String::to_owned — 52,9 млн вызовов за 11 мин; в короткой сессии — 9,2 млн = 39% пика кучи). Готовая строка кешируется во view-model сообщения (сборка при приходе/первой отрисовке), инвалидация при смене языка; горячие t!() рендера → &'static str через хелпер (match en/ru). Модели и сокет-парсинг не трогать (это Task 15).
+  LOGGING: [ui.render] DEBUG при инвалидации кеша (смена языка).
+  Tests: юнит-тест кеша (формат один раз — счётчик пересборок в тесте); тест статических строк en/ru.
+  Files: src/ui/views/chat_panel.rs, src/ui/view_models.rs, docs/src-reference.md
+  Acceptance: cargo test; heaptrack до/после (cargo build --profile profiling, одинаковый сценарий ~6 мин): вызовы цепочки to_owned/t! 9,2 млн → ~0.
+  (depends on 12)
+- [ ] Task 15: Zero-copy приём и общие строки моделей. Модели chat::models (ники/тексты/ID): String → Arc<str>; адаптеры twitch/kick/youtube/vk/goodgame — borrowed-парсинг #[serde(borrow)]/&str + Cow прямо из кадра WS (tokio-tungstenite Text = Utf8Bytes/Bytes-рефкаунт — заимствование без копии); аллокация ровно одна (Arc<str>) на сохраняемое поле при приходе; emotes::tokenize работает с Arc<str> без промежуточных копий. Граница: gpui-внутренние аллокации кадра не входят в скоуп (форк движка — вне плана).
+  LOGGING: DEBUG первого borrowed-парсинга каждого адаптера (одноразовый).
+  Tests: фикстуры адаптеров на Arc<str>-моделях (обновить существующие); тест Cow-ветки для экранированных строк.
+  Files: src/chat/models.rs, src/twitch/, src/kick/, src/youtube/, src/vk/, src/goodgame/, src/state/, src/emotes/tokenize.rs, docs/src-reference.md
+  Acceptance: cargo test; heaptrack-трак приёма: 1–2 аллокации на сообщение (to_owned-вызовы в траке приёма); RSS-плато не хуже базлайна.
+  ROI-заметка: чурн приёма — единицы/сек; главный выигрыш — клоны становятся refcount-увеличениями по всему пайплайну (модели ↔ state ↔ UI ↔ оверлей).
+  (depends on 14)
+
 ### Phase 8: Документация (чекпоинт)
 - [ ] Task 13: Доки-чекпоинт (обязательный, Docs: yes). docs/optimizations.md — новый раздел «Память (рантайм)»: сводка ресёрча (таблица «приём → источник → применили/отклонили»), Baseline + результаты A/B аллокаторов, методика повторных замеров. Синхронизация по правилам: docs/src-reference.md (ws.rs/images.rs/cache.rs/state/malloc_tune/transport изменения), docs/app-guide.md (настройки imageCacheMb/карточки), docs/how-it-works.md (vendor-патч дифф, если менялся), .ai-factory/DESCRIPTION.md + AGENTS.md — только если менялась структура файлов.
   LOGGING: n/a.
   Files: docs/optimizations.md, docs/src-reference.md, docs/app-guide.md, docs/how-it-works.md (по факту), .ai-factory/DESCRIPTION.md (по факту)
   Acceptance: grep по изменённым константам не находит расхождений с доками (метод «Синхронизация» из rules/base.md).
-  (depends on 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)
+  (depends on 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15)
 
 ## Commit Plan
 - **Commit 1** (после Task 2-3): "feat(infrastructure): cap websocket buffers and http connection pools"
@@ -158,6 +173,8 @@ Meaning preservation: PASS — запрос переформулирован в 
 - **Commit 4** (после Task 6-8): "feat(emotes,state): bound emote caches and dictionary with true recency"
 - **Commit 5** (после Task 9-10): "feat(ui): lower default image budget to 64MB and cap user cards"
 - **Commit 6** (после Task 11-12): "feat(infrastructure): event-driven malloc_trim; fix findings from engine audit"
+- **Commit 8** (после Task 14): "perf(ui): cache formatted message rows and use static translations"
+- **Commit 9** (после Task 15): "refactor(chat): zero-copy ws parsing with shared-string models"
 - **Commit 7** (после Task 13): "docs: runtime memory section with allocator A/B results"
 
 ## Baseline Results (Task 1, 2026-12-27)
@@ -179,6 +196,15 @@ Meaning preservation: PASS — запрос переформулирован в 
 - Сессия №1 (strip-бинарь, без символов, ~11 мин): peak heap 685.43M, leaked 669.35M — только контекст (отчёт heaptrack.povly-stream.227757.zst).
 - heap-цифры не включают GPU-атлас драйвера: разница «RSS 1.2 ГБ − куча ~0.35–0.69 ГБ» — текстуры/драйвер.
 - Бинарь сессии №2 собран временно с debug=line-tables-only, strip=false (только --config, Cargo.toml не менялся); обычная сборка снова strip.
+
+### A/B аллокаторов (Task 4, 2026-12-27, сессии ~33 мин, 5 чатов, один ПК)
+| Вариант | Плато (медиана 15 мин) | Макс | Рост |
+|---|---|---|---|
+| glibc (базлайн) | 1146 МБ | 1235 МБ | +40 МБ/10 мин |
+| jemalloc memory-priority | **821 МБ** | **853 МБ** | плато плоское (818→799) |
+| mimalloc тюнинг (env при старте) | ~896 МБ | 1112 МБ | не стабилизировался (902→976) |
+
+Вердикт: победил jemalloc (−28% плато, −31% макс) — включён в default-фичи (гейт linux-gnu, рантайм-пресет в malloc_tune). mimalloc с тюнингом лучше базлайна (вердикт Ф5.5 исправлен), но проигрывает — фича опциональна. Отчёты: /tmp/opencode/ab-jemalloc-rss.csv, /tmp/opencode/ab-mimalloc-rss.csv; бинари /tmp/opencode/ab/.
 
 ### Выводы для задач
 - Сегменты очередей (172M пик) → аудит pump/state на backlog при connect-бурсте (Task 12).

@@ -43,6 +43,47 @@ const DEFAULT_TRIM_SECS: u64 = 60;
 /// меньше — меньше удержание после роста кучи.
 const TOP_PAD_KB: i32 = 64;
 
+// ─── Task 4 (память): пресеты аллокаторов A/B (memory-optimization) ───
+
+/// Пресет jemalloc «memory-priority» (TUNING.md): 2 арены вместо
+/// «до 8×ядер». Рантайм-mallctl `arenas.narenas` — read-only (man 5.4),
+/// поэтому применяется через MALLOC_CONF при запуске процесса.
+/// Без фичи `jemalloc` используются только тестами —
+/// предупреждение dead_code глушим осознанно.
+#[allow(dead_code)]
+pub const JE_NARENAS: u32 = 2;
+
+/// Decay грязных страниц: 5 с (TUNING.md memory-priority). Рантайм-
+/// mallctl `arenas.dirty_decay_ms` — rw в jemalloc 5.4.
+#[allow(dead_code)]
+pub const JE_DIRTY_DECAY_MS: i64 = 5000;
+
+/// Decay muzzy-страниц: 5 с (`arenas.muzzy_decay_ms` — rw).
+#[allow(dead_code)]
+pub const JE_MUZZY_DECAY_MS: i64 = 5000;
+
+/// tcache_max: 4096 Б на size-class (TUNING.md). Только opt при
+/// инициализации — через MALLOC_CONF при запуске; здесь значение
+/// для лога/теста и строки запуска.
+#[allow(dead_code)]
+pub const JE_TCACHE_MAX: usize = 4096;
+
+/// Пресет mimalloc (Task 4): виртуальный резерв арены 64 МиБ вместо
+/// дефолтного 1 ГиБ — подозреваемый №1 по вердикту Ф5.5 (857 МБ RSS).
+/// В сборках без фичи `mimalloc` используются только тестами —
+/// предупреждение dead_code глушим осознанно.
+#[allow(dead_code)]
+pub const MI_ARENA_RESERVE: &str = "64M";
+/// Пурж немедленный: отдавать страницы ОС без задержки.
+#[allow(dead_code)]
+pub const MI_PURGE_DELAY: &str = "0";
+/// Без eager-commit резерва: физические страницы только по факту касания.
+#[allow(dead_code)]
+pub const MI_EAGER_COMMIT: &str = "0";
+/// THP для сегментов mimalloc — глушим (аналог PR_SET_THP_DISABLE).
+#[allow(dead_code)]
+pub const MI_THP: &str = "0";
+
 /// Лимит арен из `POVLY_MALLOC_ARENA_MAX` (валидация 1..=64) или дефолт.
 fn arena_max_from(raw: Option<&str>) -> i32 {
 	raw.and_then(|v| v.trim().parse::<i32>().ok())
@@ -73,10 +114,85 @@ fn trim_secs_from(raw: Option<&str>) -> u64 {
 		.unwrap_or(DEFAULT_TRIM_SECS)
 }
 
+/// Task 4 (память): лог активного аллокатора + пресет за фичами.
+/// jemalloc — рантайм-часть через jemalloc_ctl (mallctl), ошибки ctl —
+/// WARN; init-часть (narenas, tcache_max) — через MALLOC_CONF при
+/// запуске процесса (строка в логе). mimalloc — env-пресет, который
+/// читается аллокатором при первой аллокации ДО main (см. WARN).
+pub fn init_allocator_preset() {
+	#[cfg(all(feature = "jemalloc", target_os = "linux", target_env = "gnu"))]
+	apply_jemalloc_preset();
+
+	#[cfg(feature = "mimalloc")]
+	apply_mimalloc_preset();
+
+	#[cfg(all(not(feature = "jemalloc"), not(feature = "mimalloc")))]
+	tracing::info!(
+		"[malloc] аллокатор: glibc (std; фичи jemalloc/mimalloc выключены — базлайн A/B)"
+	);
+}
+
+/// Пресет jemalloc (фича `jemalloc`, linux-gnu): рантайм-применимое —
+/// сейчас, init-опции — строкой запуска в лог.
+#[cfg(all(feature = "jemalloc", target_os = "linux", target_env = "gnu"))]
+fn apply_jemalloc_preset() {
+	tracing::info!(
+		"[malloc] аллокатор: jemalloc (фича jemalloc) — пресет memory-priority; рантайм: background_thread=true, dirty/muzzy decay={JE_DIRTY_DECAY_MS}/{JE_MUZZY_DECAY_MS} мс; init-опции при запуске: MALLOC_CONF=\"narenas:{JE_NARENAS},tcache_max:{JE_TCACHE_MAX},dirty_decay_ms:{JE_DIRTY_DECAY_MS},muzzy_decay_ms:{JE_MUZZY_DECAY_MS},background_thread:true\""
+	);
+	if let Err(err) = tikv_jemalloc_ctl::background_thread::write(true) {
+		tracing::warn!("[malloc] jemalloc background_thread=true не применился: {err}");
+	}
+	// SAFETY: raw::write — mallctl по NUL-имени, типы по ману jemalloc
+	// 5.4: `arenas.dirty/muzzy_decay_ms` — ssize_t (rw в 5.4).
+	if let Err(err) = unsafe {
+		tikv_jemalloc_ctl::raw::write::<libc::ssize_t>(
+			b"arenas.dirty_decay_ms\0",
+			JE_DIRTY_DECAY_MS as libc::ssize_t,
+		)
+	} {
+		tracing::warn!(
+			"[malloc] jemalloc dirty_decay_ms={JE_DIRTY_DECAY_MS} не применилось: {err}"
+		);
+	}
+	// SAFETY: см. выше — тот же mallctl-механизм, ssize_t.
+	if let Err(err) = unsafe {
+		tikv_jemalloc_ctl::raw::write::<libc::ssize_t>(
+			b"arenas.muzzy_decay_ms\0",
+			JE_MUZZY_DECAY_MS as libc::ssize_t,
+		)
+	} {
+		tracing::warn!(
+			"[malloc] jemalloc muzzy_decay_ms={JE_MUZZY_DECAY_MS} не применилось: {err}"
+		);
+	}
+}
+
+/// Пресет mimalloc (фича `mimalloc`): env-переменные читаются аллокатором
+/// при первой аллокации — раньше main; выставляем из кода best-effort
+/// и явно предупреждаем про запуск процесса с переменными.
+#[cfg(feature = "mimalloc")]
+fn apply_mimalloc_preset() {
+	tracing::info!(
+		"[malloc] аллокатор: mimalloc (фича mimalloc) — env-пресет: ARENA_RESERVE={MI_ARENA_RESERVE}, PURGE_DELAY={MI_PURGE_DELAY}, EAGER_COMMIT={MI_EAGER_COMMIT}, THP={MI_THP}"
+	);
+	// SAFETY: env::set_var в Rust 2024 — unsafe (чтение env в других
+	// потоках); гонки нет — init() выполняется до спавна воркеров.
+	unsafe {
+		std::env::set_var("MIMALLOC_ARENA_RESERVE", MI_ARENA_RESERVE);
+		std::env::set_var("MIMALLOC_PURGE_DELAY", MI_PURGE_DELAY);
+		std::env::set_var("MIMALLOC_EAGER_COMMIT", MI_EAGER_COMMIT);
+		std::env::set_var("MIMALLOC_THP", MI_THP);
+	}
+	tracing::warn!(
+		"[malloc] mimalloc читает MIMALLOC_* при ПЕРВОЙ аллокации (до main): для гарантии пресета задавайте переменные при запуске процесса (как в A/B-сессии)"
+	);
+}
+
 /// Вызвать один раз в начале `main()`, после `logging::init()` (диагностика
 /// в лог) и до спавна потоков: `mallopt` действует на арены, создаваемые
 /// ПОСЛЕ вызова, а воркеры gpui и tokio рождаются позже.
 pub fn init() {
+	init_allocator_preset();
 	disable_thp_for_process();
 
 	let max = arena_max_from(std::env::var("POVLY_MALLOC_ARENA_MAX").ok().as_deref());
@@ -155,7 +271,29 @@ fn thp_disable_requested(raw: Option<&str>) -> bool {
 
 #[cfg(test)]
 mod tests {
-	use super::{arena_max_from, mmap_threshold_kb_from, thp_disable_requested, trim_secs_from};
+	use super::{
+		arena_max_from, mmap_threshold_kb_from, thp_disable_requested, trim_secs_from,
+		JE_DIRTY_DECAY_MS, JE_MUZZY_DECAY_MS, JE_NARENAS, JE_TCACHE_MAX, MI_ARENA_RESERVE,
+		MI_EAGER_COMMIT, MI_PURGE_DELAY, MI_THP,
+	};
+
+	/// Пресет jemalloc — значения из TUNING.md memory-priority (план Task 4).
+	#[test]
+	fn jemalloc_preset_matches_tuning_md() {
+		assert_eq!(JE_NARENAS, 2);
+		assert_eq!(JE_DIRTY_DECAY_MS, 5000);
+		assert_eq!(JE_MUZZY_DECAY_MS, 5000);
+		assert_eq!(JE_TCACHE_MAX, 4096);
+	}
+
+	/// Пресет mimalloc — значения из плана Task 4 (тюнинг против Ф5.5).
+	#[test]
+	fn mimalloc_preset_matches_plan() {
+		assert_eq!(MI_ARENA_RESERVE, "64M");
+		assert_eq!(MI_PURGE_DELAY, "0");
+		assert_eq!(MI_EAGER_COMMIT, "0");
+		assert_eq!(MI_THP, "0");
+	}
 
 	#[test]
 	fn arena_default_without_env() {

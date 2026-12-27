@@ -19,6 +19,11 @@ mod ui;
 mod vk;
 mod youtube;
 
+// Task 4 (память, A/B): фичи аллокаторов взаимоисключающие —
+// каждая определяет #[global_allocator], две сразу = ошибка компиляции.
+#[cfg(all(feature = "jemalloc", feature = "mimalloc"))]
+compile_error!("фичи jemalloc и mimalloc взаимоисключающие (два global_allocator)");
+
 fn main() {
 	// Ф5.5 (M2, эксперимент): аллокатор mimalloc — только за флагом
 	// (--features mimalloc); A/B замер RSS, дефолтная сборка — std.
@@ -26,6 +31,14 @@ fn main() {
 	{
 		#[global_allocator]
 		static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+	}
+
+	// Task 4 (память, A/B): jemalloc — за флагом, гейт linux-gnu;
+	// пресет memory-priority — malloc_tune::init_allocator_preset().
+	#[cfg(all(feature = "jemalloc", target_os = "linux", target_env = "gnu"))]
+	{
+		#[global_allocator]
+		static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 	}
 
 	crate::ui::locale::restore();
