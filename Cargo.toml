@@ -1,7 +1,7 @@
-[package]
-name = "povly-stream"
-version = "1.0.0"
-edition = "2024"
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+default-members = ["crates/app"]
 
-[dependencies]
+[workspace.dependencies]
 gpui-kit = "1.1.0"
