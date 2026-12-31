@@ -1,0 +1,13 @@
+{
+  "configurations": [
+    {
+      "name": "Debug executable 'app'",
+      "type": "lldb",
+      "request": "launch",
+      "cargo": {
+        "args": ["run", "--bin=app", "--package=app"]
+      },
+      "args": []
+    }
+  ]
+}

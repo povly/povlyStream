@@ -6,3 +6,5 @@ edition = "2024"
 [dependencies]
 gpui-kit = { workspace = true }
 shared = { path = "../shared"}
+rust-embed = { workspace = true, features = ["include-exclude"] }
+rust-i18n = { workspace = true }

@@ -1,0 +1,7 @@
+_version: 2
+test:
+  en: Test
+  ru: Тест
+translate:
+  en: Translate
+  ru: Перевод
