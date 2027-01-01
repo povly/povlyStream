@@ -2,6 +2,7 @@ use crate::layout::model::LayoutModel;
 use gpui_kit::component::Icon;
 use gpui_kit::component::label::Label;
 use gpui_kit::*;
+use gpui_fps::fps_monitor;
 
 pub struct LayoutView {
     model: Entity<LayoutModel>,
@@ -21,7 +22,7 @@ impl LayoutView {
 }
 
 impl Render for LayoutView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let count = self.model.read(cx).platforms.len();
 
         div()
@@ -30,6 +31,7 @@ impl Render for LayoutView {
             .justify_center()
             .items_center()
             .size_full()
+						.child(fps_monitor(window, cx))
             .child(Label::new(count.to_string()))
             .child(rust_i18n::t!("test"))
             .child(Icon::default().path("icon/platforms/twitch.svg"))
